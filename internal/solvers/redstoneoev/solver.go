@@ -66,6 +66,7 @@ type Solver struct {
 	// Admission happens on the WS reader before spawning; at most one decision runs.
 	auctionBusy    atomic.Bool
 	auctionWorkers sync.WaitGroup
+	stateRefreshes observability.Retries // the ops loop's refresh; startup failures stay Error
 
 	// replayer re-runs our failed settlements to name the revert; nil disables it. replayBusy admits one
 	// replay at a time and replays joins them on shutdown.

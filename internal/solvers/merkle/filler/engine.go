@@ -334,6 +334,9 @@ func runFillLoop[T any](ctx context.Context, e *Engine, next func(context.Contex
 	}
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
+	// next only refreshes and plans awards, and the next poll retries it; a fill that cannot start
+	// and the fill's own submission and tracking log at Error every time.
+	var reads observability.Retries
 	var fill <-chan bool
 	defer func() {
 		if fill != nil {
@@ -347,13 +350,19 @@ func runFillLoop[T any](ctx context.Context, e *Engine, next func(context.Contex
 			defer func() { end(err) }()
 			return next(run, idle)
 		}()
+		var startErr error
 		if idle {
-			var startErr error
 			fill, startErr = start(ctx, work)
-			err = errors.Join(err, startErr)
 		}
-		if err != nil && ctx.Err() == nil {
-			observability.Log(ctx).Error(err, "Merkle award iteration failed")
+		if ctx.Err() == nil {
+			if err == nil {
+				reads.Ok(ctx)
+			} else {
+				reads.Fail(ctx, err, "Merkle award iteration failed")
+			}
+			if startErr != nil {
+				observability.Log(ctx).Error(startErr, "Merkle award iteration failed")
+			}
 		}
 		select {
 		case <-ctx.Done():
