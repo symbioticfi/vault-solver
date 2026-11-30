@@ -136,7 +136,9 @@ executor, as it would make them), and adds them to the cash. Nothing is simulate
 Aave V4 spokes on one hub withdraw from the same hub liquidity, and each spoke's limit
 reports all of it, so those limits are capped together at the hub asset's liquidity
 (`Spoke.getReserve`, then `Hub.getAssetLiquidity`, at the same block) instead of being
-added. Sources of any other kind that share liquidity are still counted in full each.
+added. That cap is the only sharing the estimate knows about: other kinds of sources
+that share liquidity are still counted in full each here. The replay above has no such
+gap, since it detects nothing and simply runs the withdrawals.
 The same estimate is what rfq-backend publishes as `maxAssets`, and the package is
 shared so other Merkle solvers can use it. Both figures hold at one block: a source
 can pay less by mint time, in which case the mint reverts on the recipe's own checks

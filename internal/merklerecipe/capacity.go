@@ -47,8 +47,8 @@ var spokeLiquiditySelector = aaveV4.PackLiquidity(common.Address{}, new(big.Int)
 //
 // The result is an estimate at one block: the executor still enforces every step when it runs, and
 // a source can pay less by then. Sources of any other kind that share liquidity are still counted
-// in full each. An error means the recipe's funding could not be read this way;
-// callers fall back to cash.
+// in full each; SimulatedFunding, which runs the withdrawals, has no such gap and is preferred. An
+// error means the recipe's funding could not be read this way; callers fall back to cash.
 func FundingCapacity(ctx context.Context, chain provider.Reader, executor common.Address, block *big.Int, recipe recipes.Recipe, token, account common.Address, cash *big.Int) (*big.Int, error) {
 	found, err := scanFunding(recipe, token, account)
 	if err != nil {
