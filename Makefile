@@ -332,7 +332,7 @@ refresh-rfq-merkle-fixture: ## Re-vendor pinned canonical EVM fixture artifacts 
 .PHONY: test-rfq-merkle-anvil
 test-rfq-merkle-anvil: ## Execute canonical RFQ outer settlement boundaries on local Anvil
 	@command -v anvil >/dev/null
-	go test -race -tags integration -run '^TestAnvil(ConnectorOuterFillCanonicalBoundaries|SplitConnectorOrder)$$' -v ./internal/solvers/merkle/rfq
+	go test -race -tags integration -run '^TestAnvil(ConnectorOuterFillCanonicalBoundaries|SplitConnectorOrder|TwoAwardsIn12SecondBlock)$$' -v ./internal/solvers/merkle/rfq
 
 .PHONY: test-merkle-funding-anvil
 test-merkle-funding-anvil: ## Replay shared-liquidity funding steps through the SDK prefix lens on local Anvil

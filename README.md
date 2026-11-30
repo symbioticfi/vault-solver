@@ -125,7 +125,9 @@ One award can use multiple connectors, with capacity shared by funding account a
 Each recipe uses the connector's full rounded payout, which must cover the signed
 order output together with the other legs.
 A Merkle filler keeps polling for awards and reserving their payouts during signing and
-confirmation. It quotes against the unreserved balance and submits fills sequentially.
+confirmation. It quotes against the unreserved balance and can send independently
+validated awards together for inclusion in one block. Each award owns its spend
+reservation and its transaction receipt.
 Quoting starts after the first completed reservation refresh and pauses if it goes stale for
 two minutes. Fill preparation has a separate timeout.
 `quoteOnly: true` still requires `curator.url` to discover permitted routes at

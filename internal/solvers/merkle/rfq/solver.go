@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-errors/errors"
+	"github.com/symbioticfi/merkle-executor/sdk/transaction"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/reactor"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
@@ -80,7 +81,15 @@ func New(cfg Config, deps solver.Deps, observeOrderPoll func(time.Time)) (*Solve
 	return &Solver{Engine: engine, backend: newBackendClient(cfg.BackendURL), tokenPolicy: cfg.TokenPolicy, observeOrderPoll: observeOrderPoll}, nil
 }
 
-func (s *Solver) Run(ctx context.Context) error { return s.Engine.Run(ctx, s.pollAwards) }
+func (s *Solver) Run(ctx context.Context) error {
+	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok {
+		return s.RunAwardBatches(ctx, sender, s.pollAwardBatch)
+	}
+	if !s.Sends() {
+		return s.RunAwardBatches(ctx, nil, s.pollAwardBatch)
+	}
+	return s.Engine.Run(ctx, s.pollAwards)
+}
 
 // CanQuote requires a healthy execution lane and a recent successful award refresh.
 func (s *Solver) CanQuote(now time.Time) bool {

@@ -210,6 +210,10 @@ func (e *Engine) Poll(ctx context.Context) (outcome *Outcome, err error) {
 	if err != nil || result == nil {
 		return nil, e.Workflow.Explain(err)
 	}
+	return e.finalize(ctx, intent, result)
+}
+
+func (e *Engine) finalize(ctx context.Context, intent *Intent, result *transaction.ExecutionResult) (*Outcome, error) {
 	if result.Hash == (common.Hash{}) || result.Execution == nil || result.Execution.TxHash != result.Hash {
 		return nil, errors.New("fill sender returned invalid execution identity")
 	}

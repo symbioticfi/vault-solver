@@ -125,8 +125,9 @@ The complete outer fill simulation must still succeed before admission.
 The canonical `LLExecuting` recipe checks the exact payout for each leg.
 An order can pay multiple recipients in the same output token.
 
-Only one fill is admitted at a time. Its awarded order, immutable calldata and
-deadline stay in RAM through ambiguous submission. Each signed original and
+Individual fills use separate transactions, and the SDK can send eligible awards
+with consecutive nonces for one block. The awarded order, immutable calldata and
+deadline of each stay in RAM through ambiguous submission. Each signed original and
 replacement is captured before broadcast through the process transaction manager.
 The earlier order/discount deadline bounds unsigned sending and replacement.
 Resumption observes the same signed attempts and nonce without fetching new terms;
@@ -136,8 +137,8 @@ Settle old work before upgrading and use one active process per signer.
 
 Quote inventory must match the verified recipe connector, RWA, account and asset.
 Quotes subtract queued payouts and signed spends by funding account and asset.
-The worker replans and simulates one fill at a time, then replaces its own estimate
-with the exact spend. Unsigned failures and reverts restore the estimate for open
+The worker replans and simulates each fill, then replaces its estimate with the
+exact spend before sizing the next award. Unsigned failures and reverts restore the estimate for open
 awards. Holds expire at the signed deadline or when a complete poll omits the award.
 Unresolved signed spends stay reserved. A confirmed spend is deducted until the
 inventory reflects inclusion, and its watermark rejects older snapshots.
@@ -161,10 +162,11 @@ invalid backend capacity fail closed; execution still requires the full outer se
 
 Tests cover signed award sizing, route capacity, unchanged recipe/permissions,
 complete outer simulation, immediate/missing/delayed AccessManager grants, revoked
-roles, reorgs, RAM intent retention, sequential
-admission and retries without new API terms. `make test-rfq-merkle-anvil` executes
+roles, reorgs, RAM intent retention, per-award receipt tracking and retries
+without new API terms. `make test-rfq-merkle-anvil` executes
 the complete outer fill against pinned canonical Reactor, Executor, RecipeExecutor,
-MerkleAccount, LiquidLaneConnector and OpenZeppelin AccessManager bytecode with real EIP-712 signatures. It
+MerkleAccount, LiquidLaneConnector and OpenZeppelin AccessManager bytecode with real EIP-712 signatures.
+It checks two different awards filling in one 12-second block and settling independently. It
 checks successful simulation and mined settlement, invalid signed economics,
 funding lost after the capacity observation, an unauthorized sending EOA, and
 manager-routed settlement with missing authorization or invalid signatures.
