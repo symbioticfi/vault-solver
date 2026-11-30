@@ -161,10 +161,13 @@ itself (remembered by offer ID in RAM) does not, so the auction is bid on again 
 the cause clears; after a restart, or if 3F refuses the new bid, the cancelled row
 blocks it again.
 
-An unaccepted (`SUBMITTED`) offer follows capacity. Each pass, after cancellations and
-retries, the bot re-posts one such offer under its own nonce when a larger principal
-now fits (`min(capacity + its principal, maxPrincipal, amountRequested)`) or when its
-return sits above the current price. 3F keys an update on auction, maker and nonce. An
+An unaccepted (`SUBMITTED`) offer is judged in one place each pass (`review`): it is
+withdrawn when the market can no longer support it (reserved cash or budget above
+what is there, an ineligible request, a changed recipe, or terms no price can fix),
+re-posted when better terms fit, and otherwise left alone. Withdrawals go first, then
+retries of unknown posts, then one re-post. Better terms are a larger principal that
+now fits (`min(capacity + its principal, maxPrincipal, amountRequested)`), a return
+above the current price, or terms that no longer fit but can be re-priced. 3F keys an update on auction, maker and nonce. An
 offer is never shrunk and an accepted offer is never touched. This covers every
 unaccepted offer on an eligible request with this market's funding asset, including
 ones made in the curator UI, because after a restart the bot cannot tell them apart.
@@ -173,7 +176,7 @@ intent's terms. While the outcome is unknown the larger principal stays reserved
 API row may carry either set of terms, and the same re-post is retried. A refusal
 (4xx, including 409) or a response naming another offer stops further re-posts of
 that offer and leaves it at its listed terms. Unaccepted commitments within authenticated cancellation scope that exceed
-cash/budget or the bot's changed terms are cancelled before new offers are created.
+cash/budget, or whose terms no re-post can fix, are cancelled before new offers are created.
 At zero remaining pair budget, the native check cannot attest a UI
 request without a retained intent: the canonical `ThreeFPolicy.consume` requires positive principal and
 `AssetRateLimits.consume` rejects disabled or exhausted budgets. The bot therefore

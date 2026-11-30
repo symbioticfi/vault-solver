@@ -847,7 +847,7 @@ func TestZeroBudgetCancellationRequiresDurableOwnership(t *testing.T) {
 	}
 }
 
-func TestCancelReasonNamesCondition(t *testing.T) {
+func TestReviewNamesWithdrawalCondition(t *testing.T) {
 	request := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	auction := testAuction(testMarket(), 1, request)
 	amount := big.NewInt(100000)
@@ -882,17 +882,28 @@ func TestCancelReasonNamesCondition(t *testing.T) {
 		{"budget shrank", func(_ *offerMarket, _ *liveOffer, _ **intent, _, pair *big.Int) {
 			pair.SetInt64(1000001)
 		}, "reserved budget 1000001 exceeds policy budget 1000000"},
-		{"terms stale", func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
+		{"terms that a re-post can fix are not withdrawn", func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
 			offer.expectedReturn = new(big.Int).Add(maximum, big.NewInt(1))
+		}, ""},
+		{"terms no price can fix", func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
+			m.MinimumYield1e8 = big.NewInt(30000) // 30 on 100000, above the auction maximum of 20
+		}, "terms no longer fit: return " + maximum.String() + " is below policy minimum 30"},
+		{"stale terms on a closed auction", func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
+			offer.dto.Status, offer.expectedReturn = "CLOSED", new(big.Int).Add(maximum, big.NewInt(1))
 		}, "terms no longer fit: return " + new(big.Int).Add(maximum, big.NewInt(1)).String() + " exceeds auction maximum " + maximum.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := testMarket()
-			offer := liveOffer{dto: threef.OfferDto{RequestId: request.Hex()}, id: 12, auctionID: 1, asset: m.Asset, amount: amount, expectedReturn: maximum}
+			offer := liveOffer{dto: threef.OfferDto{RequestId: request.Hex(), AuctionId: 1, Nonce: "10"}, id: 12, auctionID: 1, asset: m.Asset, amount: amount, expectedReturn: maximum}
 			var previous *intent
 			cash, pair := big.NewInt(100000), big.NewInt(100000)
 			tc.edit(&m, &offer, &previous, cash, pair)
-			got, err := cancelReason(m, offer, previous, auction, cash, pair)
+			reviewed := auction
+			if offer.dto.Status == "CLOSED" { // the case closes the auction, not the offer
+				reviewed.Status = "CLOSED"
+			}
+			bot := &offerBot{Client: &fakeClient{}, ExpiryBuffer: time.Hour}
+			got, _, err := bot.review(m, offer, previous, reviewed, cash, pair, new(big.Int))
 			if err != nil || got != tc.want {
 				t.Fatalf("reason=%q err=%v, want %q", got, err, tc.want)
 			}
@@ -999,6 +1010,7 @@ func TestTickResizesListedOffers(t *testing.T) {
 	}{
 		{"grows an offer made elsewhere", "SUBMITTED", "600000", "116", "10000000", []string{"800001", "155"}},
 		{"lowers a return above the current price", "SUBMITTED", "800001", "158", "10000000", []string{"800001", "155"}},
+		{"re-prices terms that no longer fit instead of cancelling", "SUBMITTED", "800001", "200", "10000000", []string{"800001", "155"}},
 		{"keeps an offer at the current terms", "SUBMITTED", "800001", "155", "10000000", nil},
 		{"never shrinks to a smaller request", "SUBMITTED", "600000", "116", "500000", nil},
 		{"leaves an accepted offer alone", "AWAITING_MINT", "600000", "116", "10000000", nil},
