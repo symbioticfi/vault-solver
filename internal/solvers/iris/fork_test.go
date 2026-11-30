@@ -36,6 +36,7 @@ import (
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 
 	"github.com/symbioticfi/vault-solver/api/bindings/iris/blm"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 // Mainnet addresses (iris-core deployments/1.json, Aave Core, Morpho Blue). The account is the
@@ -253,32 +254,39 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	})
 	var spare quoteResponse
 	var spareRequest quoteRequest
-	t.Run("13 one lane", func(t *testing.T) {
+	t.Run("13 firm quotes sign in one transaction", func(t *testing.T) {
+		// The recipes top up to one bond. Prefund the joint exposure for this batch.
+		f.setUSDC(forkAccount, big.NewInt(10_000e6))
+		before := f.nonce(forkSigner)
 		var wg sync.WaitGroup
+		requests := []quoteRequest{f.request("lane-a"), f.request("lane-b")}
+		requests = append(requests, requests[0])
 		results := make([]struct {
 			status int
 			body   []byte
-		}, 2)
-		requests := []quoteRequest{f.request("lane-a"), f.request("lane-b")}
+		}, len(requests))
 		for i := range results {
 			wg.Go(func() { results[i].status, results[i].body = f.post(t, "/quote", requests[i], forkAuthValue) })
 		}
 		wg.Wait()
-		signed := slices.IndexFunc(results, func(r struct {
-			status int
-			body   []byte
-		}) bool {
-			return r.status == http.StatusOK
-		})
-		if signed < 0 {
-			t.Fatalf("no quote signed: %s / %s", results[0].body, results[1].body)
+		for i, result := range results {
+			if result.status != http.StatusOK {
+				t.Fatalf("quote %d: %d %s", i, result.status, result.body)
+			}
+			var response quoteResponse
+			mustJSON(t, result.body, &response)
+			q := f.quote(t, requests[i], response)
+			raw := f.call(forkAccount, accountBinding.PackIsValidSignature(f.digest(t, q), nil))
+			magic, err := accountBinding.UnpackIsValidSignature(raw)
+			must(t, err)
+			equal(t, erc1271Magic, magic)
 		}
-		mustJSON(t, results[signed].body, &spare)
-		spareRequest = requests[signed]
-		other := results[1-signed]
-		if other.status != http.StatusNotFound || !bytes.Contains(other.body, []byte("solver_busy")) {
-			t.Fatalf("second request: %d %s", other.status, other.body)
-		}
+		equal(t, before+1, f.nonce(forkSigner), "shared signing transaction")
+		mustJSON(t, results[0].body, &spare)
+		spareRequest = requests[0]
+		var retry quoteResponse
+		mustJSON(t, results[2].body, &retry)
+		equal(t, spare.Nonce, retry.Nonce, "identical request retains its original signature")
 	})
 	t.Run("14 recipe and keeper changes", func(t *testing.T) {
 		discovered := strings.Count(f.logs.String(), "iris markets discovered")
@@ -357,12 +365,133 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	})
 }
 
+// TestForkIrisSignsBatchIn12SecondSlot runs each delivery path with a 12-second
+// slot and the production response window. The test waits for both replies
+// before mining another block.
+func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
+	endpoint := os.Getenv("ETH_RPC_URL_MAINNET")
+	if endpoint == "" {
+		t.Skip("set ETH_RPC_URL_MAINNET to fork mainnet")
+	}
+	f := newForkEVM(t, endpoint)
+	f.setup()
+	// Give Morpho a direct route while Aave continues through the AccessManager.
+	f.send(forkAdmin, f.morpho, executorBinding.PackSetCaller(forkSigner))
+	f.setUSDC(forkAccount, big.NewInt(10_000e6))
+	timing := Timing{
+		BlockTime: defaultBlockTime, SubmitLead: defaultSubmitLead, QuoteTTL: defaultQuoteTTL,
+		DeadlineWindow: defaultDeadlineWindow, ResponseBudget: defaultResponseBudget,
+	}
+	f.relayBundles = make(chan testutil.Bundle, 2)
+	f.startSolverWithTiming(timing)
+
+	t.Run("multicall", func(t *testing.T) { f.signIn12SecondSlot(t, timing, false) })
+	t.Run("separate transactions", func(t *testing.T) { f.signIn12SecondSlot(t, timing, true) })
+}
+
+func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool) {
+	t.Helper()
+	const parentTipWei = 1_000_000_000
+	f.rpcCall("evm_setAutomine", false)
+	parentTime := max(time.Now().Unix()+1, int64(f.head().Time)+1)
+	// The parent's only transaction sets a known default tip above the old Iris cap.
+	f.rpcCall("eth_sendTransaction", map[string]any{
+		"from": forkAdmin, "to": forkAdmin, "gas": "0x5208",
+		"maxPriorityFeePerGas": hexutil.EncodeUint64(parentTipWei),
+		"maxFeePerGas":         hexutil.EncodeUint64(1000e9),
+	})
+	f.rpcCall("evm_setNextBlockTimestamp", parentTime)
+	f.rpcCall("evm_mine")
+	parent := f.head()
+	slot := time.Unix(parentTime, 0).Add(timing.BlockTime)
+	deadline := slot.Add(timing.DeadlineWindow)
+	nonce := f.nonce(forkSigner)
+
+	type reply struct {
+		request quoteRequest
+		status  int
+		body    []byte
+		at      time.Time
+	}
+	replies := make(chan reply, 2)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	requests := []quoteRequest{f.request("first-in-slot"), f.request("second-in-slot")}
+	txCount := uint64(1)
+	if separate {
+		requests[1].VenueBitmap, requests[1].Debt, requests[1].Duration = "2", "4000000000", strconv.Itoa(7*86400)
+		txCount = 2
+	}
+	for _, request := range requests {
+		wg.Go(func() {
+			status, body := f.post(t, "/quote", request, forkAuthValue)
+			replies <- reply{request: request, status: status, body: body, at: time.Now()}
+		})
+	}
+	// Mine exactly at the target timestamp and do not mine a successor even if
+	// the solver waits. A descendant requirement must fail this regression.
+	time.Sleep(time.Until(slot))
+	f.rpcCall("evm_setNextBlockTimestamp", slot.Unix())
+	f.rpcCall("evm_mine")
+	signingBlock := f.head()
+	equal(t, parent.Number.Uint64()+1, signingBlock.Number.Uint64(), "first block after the parent")
+	equal(t, uint64(slot.Unix()), signingBlock.Time, "12-second slot timestamp")
+
+	signingTxs := make(map[common.Hash]struct{})
+	var previousDigest common.Hash
+	for range 2 {
+		select {
+		case answer := <-replies:
+			if answer.status != http.StatusOK || !answer.at.Before(deadline) {
+				t.Fatalf("quote %s returned at %s, window ends %s: %d %s\n%s",
+					answer.request.RequestID, answer.at.UTC(), deadline.UTC(), answer.status, answer.body, f.logs.String())
+			}
+			var response quoteResponse
+			mustJSON(t, answer.body, &response)
+			q := f.quote(t, answer.request, response)
+			equal(t, slot.Add(timing.QuoteTTL).Unix(), q.Deadline.Int64(), "deadline from the signing slot")
+			digest := f.digest(t, q)
+			if digest == previousDigest {
+				t.Fatal("the two requests returned the same quote digest")
+			}
+			previousDigest = digest
+			logs, err := f.client.FilterLogs(f.ctx, ethereum.FilterQuery{
+				BlockHash: new(signingBlock.Hash()), Addresses: []common.Address{forkAccount},
+				Topics: [][]common.Hash{{f.abis["MerkleAccount"].Events["Sign"].ID}, {digest}},
+			})
+			must(t, err)
+			equal(t, 1, len(logs), "one matching signature log in the signing block")
+			signingTxs[logs[0].TxHash] = struct{}{}
+			t.Logf("quote %s confirmed %s after slot start, with %s left in the response window",
+				answer.request.RequestID, answer.at.Sub(slot), deadline.Sub(answer.at))
+		case <-time.After(time.Until(slot.Add(timing.ResponseBudget))):
+			t.Fatalf("no quote reply before the test budget\n%s", f.logs.String())
+		}
+	}
+	equal(t, txCount, uint64(len(signingTxs)), "distinct transactions for both quote digests")
+	bundle := testutil.ReceivedBundle(t, f.relayBundles, time.Second)
+	equal(t, signingBlock.Number.Uint64(), uint64(bundle.Block), "mock builder target")
+	equal(t, txCount, uint64(len(bundle.Transactions)), "mock builder transaction count")
+	for i, raw := range bundle.Transactions {
+		var tx types.Transaction
+		must(t, tx.UnmarshalBinary(raw))
+		if _, ok := signingTxs[tx.Hash()]; !ok {
+			t.Fatalf("mock builder received a different signed transaction: %s", tx.Hash())
+		}
+		equal(t, nonce+uint64(i), tx.Nonce(), "consecutive nonces in the signing block")
+		equal(t, big.NewInt(parentTipWei), tx.GasTipCap(), "SDK default tip from the signing parent")
+	}
+
+	equal(t, signingBlock.Hash(), f.head().Hash(), "both quotes returned before any successor")
+}
+
 type forkEVM struct {
 	t                         *testing.T
 	ctx                       context.Context
 	rpc                       *rpc.Client
 	client                    *ethclient.Client
 	endpoint                  string
+	relayBundles              chan testutil.Bundle
 	artifacts                 map[string]forkArtifact
 	abis                      map[string]abi.ABI
 	iris, pool                abi.ABI
@@ -626,6 +755,13 @@ func (f *forkEVM) setRecipe(executor common.Address, encoded []byte) {
 }
 
 func (f *forkEVM) startSolver() {
+	f.startSolverWithTiming(Timing{
+		BlockTime: forkBlockTime * time.Second, SubmitLead: 3 * time.Second,
+		QuoteTTL: defaultQuoteTTL, DeadlineWindow: 10 * time.Second, ResponseBudget: 20 * time.Second,
+	})
+}
+
+func (f *forkEVM) startSolverWithTiming(timing Timing) {
 	t := f.t
 	curator := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/"+f.tree.Root.Hex()) {
@@ -645,9 +781,12 @@ func (f *forkEVM) startSolver() {
 	}
 	f.server = "127.0.0.1:" + strconv.Itoa(freePort(t))
 	f.metrics = "127.0.0.1:" + strconv.Itoa(freePort(t))
+	relayURL := testutil.BundleRelay(t, f.client, f.relayBundles)
 	config := `chain:
   rpcUrl: ` + f.endpoint + `
   chainId: 1
+  writeRpcUrl: http://127.0.0.1:1
+  bundleRelayUrls: [` + strconv.Quote(relayURL) + `]
 signer:
   keyEnv: IRIS_FORK_SIGNER_KEY
 txManager:
@@ -674,12 +813,11 @@ solvers:
         defaultFixedRate: "` + strconv.Itoa(forkRate) + `"
         maxBond: "1000000000"
       timing:
-        blockTime: ` + strconv.Itoa(forkBlockTime) + `s
-        submitLead: 3s
-        quoteTtl: 2m
-        # Mining a block that touches fresh mainnet state can take several seconds on a fork.
-        deadlineWindow: 10s
-        responseBudget: 20s
+        blockTime: ` + timing.BlockTime.String() + `
+        submitLead: ` + timing.SubmitLead.String() + `
+        quoteTtl: ` + timing.QuoteTTL.String() + `
+        deadlineWindow: ` + timing.DeadlineWindow.String() + `
+        responseBudget: ` + timing.ResponseBudget.String() + `
 `
 	path := filepath.Join(dir, "iris.yaml")
 	must(t, os.WriteFile(path, []byte(config), 0o600))

@@ -125,7 +125,9 @@ One award can use multiple connectors, with capacity shared by funding account a
 Each recipe uses the connector's full rounded payout, which must cover the signed
 order output together with the other legs.
 A Merkle filler keeps polling for awards and reserving their payouts during signing and
-confirmation. It quotes against the unreserved balance and submits fills sequentially.
+confirmation. It quotes against the unreserved balance and can send independently
+validated awards together for inclusion in one block. Each award owns its spend
+reservation and its transaction receipt.
 Quoting starts after the first completed reservation refresh and pauses if it goes stale for
 two minutes. Fill preparation has a separate timeout.
 `quoteOnly: true` still requires `curator.url` to discover permitted routes at
@@ -521,11 +523,15 @@ is returned, and Iris pulls the bond from the account at `take`.
   simulates the recipe (which draws any bond shortfall from the curator's funding venues) for
   the passing markets, sends the cheapest
   that passes, and returns the quote once the receipt shows the digest is valid. Iris uses
-  the SDK's default fee policy. The signature field is 65 zero bytes. One quote is signed
-  at a time; others decline with `solver_busy`, as does a request while the transaction
-  manager is busy. A signature that
-  misses its window is dropped by the shared transaction manager rather than holding the
-  signer.
+  the SDK's default fee policy. Firm requests wait within their response budget. Compatible
+  calls share a multicall and independent calls use consecutive nonces in one target block.
+  Identical in-flight requests share their attempt. The signature field is 65 zero bytes.
+- Merkle senders use the SDK's mainnet builders and access-list comparison. They read
+  nonce, funding and receipts through `rpcUrl`. Set `chain.bundleRelayUrls` to replace
+  the built-in routes and `chain.bundleAuthKeyEnv` for a persistent authentication identity.
+  Built-in delivery adds one Flashbots Protect Fast and MEV Blocker Fast attempt for
+  fresh standalone sends without a business deadline or fixed target. Flashbots has a
+  two-block cap. MEV Blocker Fast exposes no block cap.
 - `POST /quote/indicative` returns the same terms unsigned, after the same checks and a
   simulation of the signing recipe within `txManager.maxGas` (nothing is sent), all in one RPC batch. Declines are `404` with a
   `reasons` entry, such as `no_market`, `above_market_limits`, `rate_above_max_fixed_rate`
@@ -535,8 +541,8 @@ is returned, and Iris pulls the bond from the account at `take`.
   response if it lands early, and declines a quote mined in a later slot. `submitLead` must
   cover the route and simulation RPCs as well as propagation; a signature that is not ready
   before its slot starts is declined unsent (`slot_missed`).
-  This needs `txManager.confirmations` of at most 1 and an IRIS response timeout above
-  `timing.responseBudget` (the IRIS default is 5 s; `overrides.timeout` allows up to 60 s).
+  Iris checks canonical inclusion in the signing block and rechecks the block hash and
+  account signature before replying. The coordinator timeout must cover `timing.responseBudget`.
 - `server.authHeader` and `server.authValueEnv` are required, because every firm request
   costs gas. Put the same header in the IRIS registry entry's `headers`.
 - Metrics: `iris_quote_requests_total{kind,outcome}` and `iris_quote_duration_seconds{kind}`.
@@ -1107,8 +1113,8 @@ retries; upstream timeouts and retries inside eRPC must be configured separately
 URL Basic credentials belong to each endpoint: fallback requests use the fallback's own userinfo,
 and receive no Authorization header when that URL has none.
 Normal signed broadcasts and latest mined admission nonce reads
-are pinned to `writeRpcUrl`, or the primary `rpcUrl` when it is omitted, and never fall over across
-endpoints. Every business transaction and its fee replacements use that write route.
+for the native manager are pinned to `writeRpcUrl`, or the primary `rpcUrl` when it is omitted, and never fall over across
+endpoints. Native fee replacements use the same route.
 Sender balance and nonce telemetry (the periodic account snapshot behind the `solver_bot_txmanager_account_*`
 metrics) always uses the read RPC, never `writeRpcUrl`, so a submission relay that rate-limits reads cannot
 stall it; broadcasts, admission nonce reads and replacement nonce checks reach the write endpoint.
