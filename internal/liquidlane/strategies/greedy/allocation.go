@@ -23,6 +23,13 @@ type allocator struct {
 	sources []source
 }
 
+func (r *allocationResult) add(leg strategies.QuoteAllocation, progress *big.Int) {
+	r.Allocations = append(r.Allocations, leg)
+	r.TotalAmountIn.Add(r.TotalAmountIn, leg.AmountIn)
+	r.TotalAmountOut.Add(r.TotalAmountOut, leg.AmountOut)
+	r.Remaining.Sub(r.Remaining, progress)
+}
+
 func newAllocator(candidates []liquidlane.QuoteCandidate) allocator {
 	return allocator{sources: buildSources(candidates)}
 }
@@ -54,10 +61,7 @@ func (a allocator) allocate(request allocationRequest) allocationResult {
 		if leg.AmountIn == nil {
 			break
 		}
-		result.Allocations = append(result.Allocations, leg)
-		result.TotalAmountIn.Add(result.TotalAmountIn, leg.AmountIn)
-		result.TotalAmountOut.Add(result.TotalAmountOut, leg.AmountOut)
-		result.Remaining.Sub(result.Remaining, demand.progress(leg))
+		result.add(leg, demand.progress(leg))
 		used[leg.Candidate.Route.ID] = true
 	}
 	return result

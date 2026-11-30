@@ -69,6 +69,11 @@ func solveExactInputQuote(
 	allocation := allocator.allocate(allocationRequest{
 		amount: amountIn, maxRoutes: maxRoutes, inputPolicy: task.InputPolicy,
 	})
+	if allocation.Remaining.Sign() != 0 && task.InputPolicy == strategies.RejectUncoveredInput {
+		if repaired := allocator.rebalanceInput(amountIn, maxRoutes); repaired != nil {
+			allocation = *repaired
+		}
+	}
 	if len(allocation.Allocations) == 0 {
 		reason := "no-allocation"
 		if len(allocator.sources) > 0 {

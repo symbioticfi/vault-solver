@@ -144,3 +144,49 @@ func TestExactOutputFinalSlotUsesCoveringRoute(t *testing.T) {
 		t.Fatalf("quote = %+v, err %v; want full output using the covering route in the final slot", quote, err)
 	}
 }
+
+func TestExactInputResizesEarlierLegForAnotherRoutesMinimum(t *testing.T) {
+	a := liquidlane.Route{ID: "connector-a", TokenInDecimals: 6, TokenOutDecimals: 6}
+	b := liquidlane.Route{ID: "connector-b", TokenInDecimals: 6, TokenOutDecimals: 6}
+	flat := tierInventory(a, 1, 0, liquidlane.OracleRange{})
+	flat.MaxAssets = big.NewInt(70_000_000_000)
+	// Only B's second tier is live. Its first tier's signed discount is below the
+	// connector's current minimum and was excluded during inventory discovery.
+	aboveCutoff := tierInventory(b, 2, 2_000_000, liquidlane.OracleRange{Min: big.NewInt(25_000_000_001)})
+	aboveCutoff.MaxAssets = big.NewInt(70_000_000_000)
+	candidates := []liquidlane.QuoteCandidate{
+		*NewQuoteCandidate(flat, flat.MaxAssets),
+		*NewQuoteCandidate(aboveCutoff, aboveCutoff.MaxAssets),
+	}
+	quote, err := SolveQuote(strategies.QuoteTask{
+		ExactInput: big.NewInt(90_000_000_000), Candidates: candidates, MaxRoutes: 2,
+	})
+	if err != nil || quote == nil || len(quote.Allocations) != 2 {
+		t.Fatalf("90,000 input quote = %+v, err %v; want feasible split", quote, err)
+	}
+	first, second := quote.Allocations[0], quote.Allocations[1]
+	if first.Candidate.Route.ID != a.ID || first.AmountIn.Int64() != 64_999_999_999 ||
+		second.Candidate.Route.ID != b.ID || second.AmountIn.Int64() != 25_000_000_001 ||
+		quote.GrossAmountOut.Int64() != 89_499_999_999 {
+		t.Fatalf("allocations = %+v; gross %s", quote.Allocations, quote.GrossAmountOut)
+	}
+
+	// A wider alternative on A is unusable with B. The solver can move to A's
+	// smaller interval but can never use both alternatives in the same split.
+	wider := tierInventory(a, 3, 0, liquidlane.OracleRange{Min: big.NewInt(70_000_000_001)})
+	wider.MaxAssets = big.NewInt(80_000_000_000)
+	candidates = append([]liquidlane.QuoteCandidate{*NewQuoteCandidate(wider, wider.MaxAssets)}, candidates...)
+	task := strategies.QuoteTask{
+		ExactInput: big.NewInt(90_000_000_000), Candidates: candidates, MaxRoutes: 2,
+	}
+	quote, err = SolveQuote(task)
+	if err != nil || quote == nil || len(quote.Allocations) != 2 ||
+		quote.Allocations[0].Candidate.ID != first.Candidate.ID || quote.Allocations[1].Candidate.ID != second.Candidate.ID {
+		t.Fatalf("quote with wider alternative = %+v, err %v; want the same two routes", quote, err)
+	}
+	task.MaxRoutes = 1
+	quote, err = SolveQuote(task)
+	if err != nil || quote != nil {
+		t.Fatalf("single-route quote = %+v, err %v; want decline", quote, err)
+	}
+}

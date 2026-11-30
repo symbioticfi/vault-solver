@@ -715,8 +715,9 @@ limits at the snapshot price, then prices them through the existing route and
 shared funding constraints. Resolution sends the configured recipe executor.
 The solver compares the returned hash to the active recipe and verifies the
 gross payout of the actual leg before it assembles and simulates the swap.
-The greedy split can miss a feasible allocation that needs an earlier leg
-resized to reach another connector's minimum input.
+When a strict greedy split leaves input uncovered and a route has a minimum
+input, the solver searches up to 1,024 candidate choices for a feasible split.
+It can decline a feasible split if that search reaches its budget first.
 
 Full Merkle RFQ deployments poll and reserve queued awards while the SDK transaction
 manager signs and reconciles the single in-flight fill. Queued payouts reduce quote capacity by
