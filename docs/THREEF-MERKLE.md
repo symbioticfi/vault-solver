@@ -23,6 +23,50 @@ solvers:
 `apiKeyEnv` names the environment variable holding the 3F BF API key; the solver refuses
 to start when it is unset. The Curator permission service needs no API credential.
 
+## Other chains
+
+`chains` lets the same account bid on 3F auctions on other OP Stack chains with Circle
+CCTP v2 (Base first). The design, the cash ledger and the startup checks are in
+[THREEF-BASE-PLAN.md](THREEF-BASE-PLAN.md); this is what an operator sets and should
+expect.
+
+```yaml
+      attestationUrl: https://iris-api.circle.com
+      chains:
+        - chainId: 8453
+          rpcUrl: ${BASE_RPC_URL}
+          manager: "0x..."        # AccessManager on that chain, the 3F maker there
+          policy: "0x..."         # ThreeFPolicy on that chain
+          fundExecutor: "0x..."   # Ethereum RecipeExecutor, fund recipe
+          mintExecutor: "0x..."   # Ethereum RecipeExecutor, mint recipe
+          apiKeyEnv: THREEF_BASE_API_KEY
+          maxFeeGwei: 0.5
+          # broker: "0x..."       # only if 3F registered another facilitator for this key
+```
+
+- 3F knows two addresses per API key: the facilitator the key belongs to (`broker`) and
+  the maker that mints. On that chain the maker is always `manager`. The facilitator is
+  the solver's `broker` unless the chain entry sets its own, for example when 3F
+  registers the manager itself as the facilitator there. Startup checks both against
+  what 3F reports for the key.
+- The account acts on that chain through `manager`, which it controls from Ethereum by
+  its portal alias. A won request takes three transactions: the fund recipe burns USDC
+  on Ethereum through CCTP, the signer delivers it on the chain (`receiveMessage`), and
+  the mint recipe sends one portal deposit that mints from the manager's balance.
+- **The signer needs native token on that chain** for the delivery. It is the only
+  transaction sent there; `maxFeeGwei` caps its fee and `confirmations` (default 1) is
+  how deep it must be. Startup logs an error when the balance is zero.
+- Offers on every chain are sized from one ledger of the shared funding token, so the
+  same USDC is not promised twice. If a chain's RPC, its 3F route or Circle cannot be
+  read, offers in that token are left as they are on every chain until it can; offers in
+  other tokens and all mints carry on.
+- A bridge is not started for a request whose mint deadline is closer than
+  `bridgeCutoff` (default 40 minutes); that is logged as a missed window.
+- Startup fails unless both executors serve the Ethereum mint executor's account and
+  caller, the recipes are the fund and mint recipes for `manager` and `policy`, the
+  account's alias is an immediate admin of `manager`, the chain is the CCTP domain the
+  fund recipe burns towards, and 3F and the policy there name `manager` as the maker.
+
 The account is the maker. A dedicated, 3F-approved BF EOA and API key serve one
 curator/default account. The executor's account and caller are discovered together at a
 pinned block; its account must be the default maker. The caller may be the process
@@ -184,12 +228,12 @@ null or zero period uses the unscaled comparison. The policy
 floor is not annualized. One unsigned PUSH POST uses the BF as wire `maker`, omits
 `chainId`, `executionMode` and signatures, and sets `useCallback:false`. The API
 stores the account as maker. An offer expires at the auction's `solve_start_time` plus
-`offerExpiryBuffer` (default 4 hours: two of solve-window slack, as the non-Merkle
-solver uses, plus the two-hour mint lease), or at now plus the buffer when the solve
-start is missing or past. On chain the expiration is independent of the mint lease:
-`Request.mint` reads only the authorized amounts, and only the pull path
-(`Request.consume`) checks `offer.expiration`. The lease is enforced by 3F off chain,
-so the buffer also covers it rather than rely on that. Unaccepted offers reserve their full principal;
+`offerExpiryBuffer` (default 2 hours, as the non-Merkle solver uses), or at now plus the buffer when the solve
+start is missing or past. The expiration only has to outlast acceptance: 3F confirmed
+the mint window is separate and starts when the engine accepts the offer, and on
+chain `Request.mint` reads only the authorized amounts (only the pull path,
+`Request.consume`, checks `offer.expiration`). So the buffer is only the time the
+engine may take to accept after the solve starts, and it is the same on every chain. Unaccepted offers reserve their full principal;
 accepted mint windows reserve their pending principal. Manual UI cancellations
 suppress automatic replacement for that auction. A cancellation this process made
 itself (remembered by offer ID in RAM) does not, so the auction is bid on again once
@@ -294,9 +338,20 @@ separate validation; local fixtures do not establish them.
 
 ## Open items
 
-- [ ] Confirm with 3F that a POST under an existing nonce updates an unsigned API-key
-      PUSH offer. 3F confirmed it for signed PULL offers (`docs/3F-PLAN.md`); their API
-      text says a signed PUSH retry must carry identical terms. If 3F refuses the update, the bot logs it once
-      per offer and keeps the offer at its listed terms.
-- [ ] Confirm with 3F whether an accepted offer's mint lease is cut short when the
-      offer's `expiration` passes. The contract does not check it.
+- [x] 3F confirmed (2026-11-30) that an API-key PUSH offer is resized by posting again
+      with the same `auctionId`, maker and nonce while it is still `SUBMITTED` and not
+      accepted, with `expectedReturn` updated to keep the rate. The "identical terms"
+      rule in their API text is for signed PUSH offers only. A refused update is still
+      logged once per offer and leaves the offer at its listed terms.
+- [x] 3F confirmed (2026-11-30) that `expiration` only has to cover the time until the
+      engine accepts the offer. The mint window is separate: it starts at acceptance,
+      includes the time their authorization transaction takes to confirm, and is read
+      from `mintDeadline` once the offer is `AWAITING_MINT`.
+- The mint window is 2 hours from acceptance today (confirmed 2026-11-30; 3F may change
+  it). 3F's docs (docs.3f.xyz, "Multi-Maker Signed PUSH" and "Onboarding, Acceptance
+  timeout") define it per offer rather than as a constant: `mintDeadline` is "the
+  effective deadline for funding after acceptance, returned by the API", and an offer
+  not funded in time may be failed and given to another facilitator. The solver does
+  not hardcode the length: mints and the bridge cutoff both read each offer's
+  `mintDeadline`. The other-chain bridge needs about 25 minutes of it, and a request
+  with less left is logged as a missed window.

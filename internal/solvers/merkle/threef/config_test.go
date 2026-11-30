@@ -82,7 +82,7 @@ func TestOfferExpiryBuffer(t *testing.T) {
 		want       time.Duration
 		wantErr    bool
 	}{
-		{"default covers solve slack and the mint lease", "", 4 * time.Hour, false},
+		{"default covers the solve window, as the non-Merkle solver's does", "", 2 * time.Hour, false},
 		{"configured", "offerExpiryBuffer: 90m\n", 90 * time.Minute, false},
 		{"not a duration", "offerExpiryBuffer: soon\n", 0, true},
 		{"not positive", "offerExpiryBuffer: 0s\n", 0, true},

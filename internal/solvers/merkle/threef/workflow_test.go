@@ -623,3 +623,68 @@ func TestOfferSizingReplaysFundingSteps(t *testing.T) {
 		})
 	}
 }
+
+// A workflow sharing cash with other chains sizes on the ledger's figure, checks eligibility its
+// own way, and neither bids nor withdraws for a market whose cash is unknown.
+func TestOfferPassUsesSharedCashAndOwnEligibility(t *testing.T) {
+	request := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	chainFor := func(data offerPassData) readFunc {
+		return func(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+			market := data.markets[0]
+			switch {
+			case *msg.To == market.Asset:
+				return tokenABI.GetABI().Methods["balanceOf"].Outputs.Pack(big.NewInt(10000))
+			case *msg.To == market.Policy && bytes.HasPrefix(msg.Data, policySchema.Methods["remainingAssets"].ID):
+				return policySchema.Methods["remainingAssets"].Outputs.Pack(big.NewInt(1_000_000))
+			case *msg.To == data.pin.Account:
+				t.Fatal("the Ethereum capability check ran although the workflow has its own")
+			}
+			return marketReads(t, data.pin, data.recipe, data.tree, nil)(ctx, msg, block)
+		}
+	}
+	t.Run("the ledger's figure sizes the offer", func(t *testing.T) {
+		w, client, data := offerPassFixture(t)
+		checked := 0
+		w.eligible = func(_ context.Context, _ provider.Reader, _ provider.Snapshot, _ mintMarket, got common.Address, _ *big.Int) error {
+			checked++
+			if got != request {
+				t.Fatalf("eligibility asked for %s", got.Hex())
+			}
+			return nil
+		}
+		w.cash = func(market mintMarket, fundable *big.Int) (*big.Int, error) {
+			if market.Asset != data.markets[0].Asset || fundable.Int64() != 10000 {
+				t.Fatalf("cash asked for %s with fundable %s", market.Asset.Hex(), fundable)
+			}
+			return big.NewInt(6000), nil
+		}
+		auction := testAuction(data.market, 1, request)
+		auction.AdditionalProperties[exactMaxRateKey] = "1000"
+		if err := w.evaluate(t.Context(), chainFor(data), data.pin, data.markets, []threef.AuctionDto{auction}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if checked == 0 || len(client.created) != 1 || client.created[0].Amount != "6000" || !w.changed {
+			t.Fatalf("checked %d, offers %+v, changed %t; want one offer of 6000", checked, client.created, w.changed)
+		}
+	})
+	t.Run("unknown cash leaves the market untouched", func(t *testing.T) {
+		w, client, data := offerPassFixture(t)
+		w.eligible = func(context.Context, provider.Reader, provider.Snapshot, mintMarket, common.Address, *big.Int) error {
+			return nil
+		}
+		w.cash = func(mintMarket, *big.Int) (*big.Int, error) {
+			return nil, errors.Errorf("%w: the other chain could not be read", errCashUnknown)
+		}
+		// An open offer far above the account's 10000: on a known figure it would be withdrawn.
+		held := testOffer(data.market, 1, "SUBMITTED", "900000")
+		held.RequestId = request.Hex()
+		client.offers = []threef.OfferDto{held}
+		auctions := []threef.AuctionDto{testAuction(data.market, 1, request), testAuction(data.market, 2, common.HexToAddress("0x2000000000000000000000000000000000000002"))}
+		if err := w.evaluate(t.Context(), chainFor(data), data.pin, data.markets, auctions, client.offers, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(client.created) != 0 || len(client.cancelled) != 0 || w.changed {
+			t.Fatalf("created %+v cancelled %+v changed %t; want nothing touched", client.created, client.cancelled, w.changed)
+		}
+	})
+}

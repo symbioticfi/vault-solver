@@ -1215,7 +1215,7 @@ funding sources can withdraw, and 3F auction asset data. That funding figure com
 the recipe's funding steps in one `eth_call`, which needs the account's Curator permission tree
 (fetched once per root) and an RPC that accepts `eth_call` code overrides. Offers do not depend on
 either: without them the figure is estimated from the recipe's limits. An offer expires at the auction's solve start plus
-`offerExpiryBuffer` (default `4h`), and an unaccepted offer is re-posted in place when
+`offerExpiryBuffer` (default `2h`), and an unaccepted offer is re-posted in place when
 more principal fits or its return is above the current price. Curator supplies permission data and proofs
 for mint execution and for that replay. The recipe caller may be the process signer or an
 AccessManager granting that signer immediate `RecipeExecutor.execute` permission.
@@ -1223,6 +1223,13 @@ The solver rechecks this grant before submitting offers and uses the shared SDK
 for forwarded mint simulation and execution. Its recipe must support
 the enabled policy pairs and supplies request/principal/yield inputs; inactive groups receive zero principal. Gates and fixed funding calls remain curator-owned. One RAM workflow and the SDK transaction manager serialize all markets. Automatic offers reserve existing commitments
 and use account idle cash; simulation never submits or cancels API offers.
+`chains` (with `attestationUrl`) lets the same account bid on other OP Stack chains with Circle
+CCTP v2, Base first: each entry names the chain's RPC, the account's `manager` and `policy` there,
+the Ethereum `fundExecutor` and `mintExecutor`, a 3F API key variable and a `maxFeeGwei`. A won
+request is bridged by the fund recipe, delivered on that chain by the signer (which therefore
+needs native token there; it is the only transaction sent off Ethereum) and minted by the mint
+recipe through the OptimismPortal. Offers on all chains are sized from one ledger so the same
+USDC is not promised twice. See [the runbook](docs/THREEF-MERKLE.md#other-chains).
 Both 3F solvers honor the on-chain minimum and the auction APR bounds. Since the API
 does not expose the lowest ramp APR, they use a quarter of the current `maxRate` as
 a conservative auction minimum. Both auction bounds use

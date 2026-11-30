@@ -87,29 +87,9 @@ func (p *mintProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 	if err != nil {
 		return nil, err
 	}
-	deadlines := map[common.Address]time.Time{}
-	for _, offer := range offers {
-		if !strings.EqualFold(offer.Maker, snapshot.Account.Hex()) || offer.Status != "AWAITING_MINT" {
-			continue
-		}
-		if offer.ExecutionMode != "PUSH" {
-			return nil, errors.Errorf("3f AWAITING_MINT offer %v has execution mode %.32q, want PUSH", offer.Id, offer.ExecutionMode)
-		}
-		if _, e := address(offer.RequestId); e != nil {
-			return nil, errors.Errorf("3f AWAITING_MINT offer %v requestId: %w", offer.Id, e)
-		}
-		deadline := offer.MintDeadline.Get()
-		if deadline == nil {
-			return nil, errors.Errorf("3f AWAITING_MINT offer %v has no mint lease deadline", offer.Id)
-		}
-		parsed, e := time.Parse(time.RFC3339Nano, *deadline)
-		if e != nil {
-			return nil, errors.Errorf("3f AWAITING_MINT offer %v mint lease deadline %.40q is not RFC 3339", offer.Id, *deadline)
-		}
-		address := common.HexToAddress(offer.RequestId)
-		if old, ok := deadlines[address]; !ok || parsed.Before(old) {
-			deadlines[address] = parsed
-		}
+	deadlines, err := awaitingMint(offers, snapshot.Account)
+	if err != nil {
+		return nil, err
 	}
 	addresses := make([]common.Address, 0, len(deadlines))
 	for address := range deadlines {
@@ -206,6 +186,36 @@ func (p *mintProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 		skips = append(skips, "no funding market resolved for the pending requests")
 	}
 	return nil, mintNotReady(ctx, strings.Join(skips, "; "))
+}
+
+// awaitingMint lists the requests the maker has won and not yet minted, each with the earliest mint
+// deadline among its accepted offers.
+func awaitingMint(offers []threef.OfferDto, maker common.Address) (map[common.Address]time.Time, error) {
+	deadlines := map[common.Address]time.Time{}
+	for _, offer := range offers {
+		if !strings.EqualFold(offer.Maker, maker.Hex()) || offer.Status != "AWAITING_MINT" {
+			continue
+		}
+		if offer.ExecutionMode != "PUSH" {
+			return nil, errors.Errorf("3f AWAITING_MINT offer %v has execution mode %.32q, want PUSH", offer.Id, offer.ExecutionMode)
+		}
+		if _, e := address(offer.RequestId); e != nil {
+			return nil, errors.Errorf("3f AWAITING_MINT offer %v requestId: %w", offer.Id, e)
+		}
+		deadline := offer.MintDeadline.Get()
+		if deadline == nil {
+			return nil, errors.Errorf("3f AWAITING_MINT offer %v has no mint lease deadline", offer.Id)
+		}
+		parsed, e := time.Parse(time.RFC3339Nano, *deadline)
+		if e != nil {
+			return nil, errors.Errorf("3f AWAITING_MINT offer %v mint lease deadline %.40q is not RFC 3339", offer.Id, *deadline)
+		}
+		address := common.HexToAddress(offer.RequestId)
+		if old, ok := deadlines[address]; !ok || parsed.Before(old) {
+			deadlines[address] = parsed
+		}
+	}
+	return deadlines, nil
 }
 
 // A dynamic mint leaf commits the funding token, not a fixed collateral pair.
