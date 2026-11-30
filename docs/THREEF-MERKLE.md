@@ -110,7 +110,19 @@ with the actual permission data and Merkle proofs. Configure the executor recipe
 to support the policy's enabled funding pairs; additional recipe-specific amount
 restrictions are applied during execution, not advertised as policy capacity.
 
-Automatic offers conservatively use **idle cash already held by the account**.
+Automatic offers count **what the committed recipe can fund**: the account's idle cash
+plus what each funding source in the recipe may withdraw, read at the pass's pinned
+block by `internal/merklerecipe.FundingCapacity`. A funding recipe tops the balance up
+from its sources in order, each withdrawing `min(amount - live balance, limit)`. The
+function finds every such limit by reading the recipe backwards from its managed
+steps, evaluates the limits once from the recipe's own queries (static calls from the
+executor, as it would make them), and adds them to the cash. Nothing is simulated.
+The same estimate is what rfq-backend publishes as `maxAssets`, and the package is
+shared so other Merkle solvers can use it. It is an estimate at one block: a source
+can pay less by mint time, in which case the mint reverts on the recipe's own checks
+and the window is missed. If a limit cannot be read (an RPC failure, a query bound to
+runtime values, a limit that scales with a keeper input), sizing falls back to idle
+cash for that pass and the reason is recorded on the span.
 New offers use cryptographically random nonces from 1 through 2^63-1, encoded as decimal
 strings. Although the on-chain field is uint256, 3F's offer storage is limited to 64 bits.
 The API client rejects larger nonces locally. A saved nonce wider than 64 bits is
@@ -127,11 +139,9 @@ twice. Missing API rows retain their reservations. Unknown POST outcomes retry t
 same maker, auction, nonce and terms after rechecking native eligibility, remaining
 cash, pair budget and rates. Another market cannot cancel or rekey that intent.
 The workflow may cancel its own unaccepted offers or eligible requests within its
-current market. Supply cash to the account
-before enabling automatic bidding. The actual mint recipe can still use its
-committed funding sources; API-key offers created in the UI are reconciled by the
-same mint provider. This bot does not promise a quote against liquidity that may
-need a later withdrawal from another market or the adapter.
+current market. API-key offers created in the UI are reconciled by the
+same mint provider. Liquidity outside the recipe's committed funding sources is never
+counted.
 
 Offers are priced by `internal/threef.OfferReturn`, the function the non-Merkle 3F
 solver also uses, so the two cannot drift. The price is the policy floor (the ceiling

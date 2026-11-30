@@ -1210,7 +1210,8 @@ Configure one recipe `executor`, `policy: ${THREEF_POLICY}`, one broker and an A
 [the example YAML](config/threef-merkle.example.yaml), then complete enrollment as
 described in [the 3F Merkle runbook](docs/THREEF-MERKLE.md). The generic `merkle`
 solver rejects the `threeF` field. The policy and executor must use the same maker account.
-Offers use that policy's live budgets, the account's idle cash and 3F auction asset data,
+Offers use that policy's live budgets, the account's idle cash plus what the recipe's committed
+funding sources can withdraw, and 3F auction asset data,
 without fetching Curator permissions. An offer expires at the auction's solve start plus
 `offerExpiryBuffer` (default `4h`), and an unaccepted offer is re-posted in place when
 more principal fits or its return is above the current price. Curator supplies permission data and proofs

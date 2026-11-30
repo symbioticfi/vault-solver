@@ -16,6 +16,7 @@ import (
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 	"github.com/symbioticfi/vault-solver/api/threef"
+	"github.com/symbioticfi/vault-solver/internal/merklerecipe"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 )
 
@@ -55,6 +56,8 @@ type offerWorkflow struct {
 		Auctions(context.Context) ([]threef.AuctionDto, error)
 	}
 	bot *offerBot
+	// recipe is the committed recipe of the pass being evaluated; its funding steps size offers.
+	recipe recipes.Recipe
 }
 
 func (w *offerWorkflow) Tick(ctx context.Context) (err error) {
@@ -100,6 +103,7 @@ func (w *offerWorkflow) Tick(ctx context.Context) (err error) {
 	for _, slot := range inspection.Slots {
 		leaves = append(leaves, slot.Leaves...)
 	}
+	w.recipe = recipe
 	return w.evaluate(ctx, p.Chain, pin, markets, auctions, offers, func(ctx context.Context) error {
 		return w.validateOfferAuthorization(ctx, prepared[0], leaves)
 	})
@@ -229,6 +233,18 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 		observed, err := observePolicy(ctx, chain, pin, market)
 		if err != nil {
 			return err
+		}
+		// Offers count what the recipe can fund, not only idle cash: the mint withdraws the rest
+		// from the recipe's committed sources. An unreadable source falls back to idle cash.
+		if capacity, fundingErr := merklerecipe.FundingCapacity(ctx, chain, pin.Executor, pin.BlockNumber, w.recipe, market.Asset, pin.Account, observed.AvailableCash); fundingErr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			reason := fmt.Sprintf("funding capacity of %s falls back to idle cash %s: %v", market.Asset.Hex(), observed.AvailableCash, fundingErr)
+			observability.Log(ctx).V(1).Info("3F funding capacity unavailable", "account", pin.Account.Hex(), "reason", reason)
+			observability.Decline(ctx, "funding_capacity_fallback", reason)
+		} else {
+			observed.AvailableCash = capacity
 		}
 		observations[i] = observed
 		memberships[i] = make(map[common.Address]bool)
