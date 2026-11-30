@@ -14,49 +14,20 @@ import (
 // tickets are active. next promotes each selected award's reservation before
 // sizing another, so they can draw on the same account without double spending.
 func (e *Engine) RunAwardBatches(ctx context.Context, sender transaction.ExecutionGroupSender, next func(context.Context, int) ([]*Intent, error)) error {
-	if err := e.Initialize(ctx); err != nil {
-		return err
-	}
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-	var done <-chan bool
-	defer func() {
-		if done != nil {
-			<-done
-		}
-	}()
-	for ctx.Err() == nil {
+	return runFillLoop(ctx, e, func(ctx context.Context, idle bool) ([]*Intent, error) {
 		limit := 0
-		if sender != nil && done == nil && !e.Stalled() {
+		if sender != nil && idle && !e.Stalled() {
 			limit = transaction.MaxExecutionGroup
 		}
-		intents, err := func() (_ []*Intent, err error) {
-			poll, end := tracer.Start(ctx, e.Name+".poll", observability.AttrSolver.String(e.Name))
-			defer func() { end(err) }()
-			return next(poll, limit)
-		}()
-		if err != nil && ctx.Err() == nil {
-			observability.Log(ctx).Error(err, "Merkle award iteration failed")
+		return next(ctx, limit)
+	}, func(ctx context.Context, intents []*Intent) (<-chan bool, error) {
+		if len(intents) == 0 {
+			return nil, nil
 		}
-		if len(intents) != 0 {
-			finished := make(chan bool, 1)
-			done = finished
-			go func() { finished <- e.submitAwards(ctx, sender, intents) }()
-		}
-		select {
-		case <-ctx.Done():
-		case <-ticker.C:
-		case included := <-done:
-			done = nil
-			if !included {
-				select {
-				case <-ctx.Done():
-				case <-ticker.C:
-				}
-			}
-		}
-	}
-	return ctx.Err()
+		done := make(chan bool, 1)
+		go func() { done <- e.submitAwards(ctx, sender, intents) }()
+		return done, nil
+	})
 }
 
 func (e *Engine) submitAwards(ctx context.Context, sender transaction.ExecutionGroupSender, intents []*Intent) bool {

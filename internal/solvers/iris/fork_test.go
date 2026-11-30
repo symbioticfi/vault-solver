@@ -36,6 +36,7 @@ import (
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 
 	"github.com/symbioticfi/vault-solver/api/bindings/iris/blm"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 // Mainnet addresses (iris-core deployments/1.json, Aave Core, Morpho Blue). The account is the
@@ -381,7 +382,7 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 		BlockTime: defaultBlockTime, SubmitLead: defaultSubmitLead, QuoteTTL: defaultQuoteTTL,
 		DeadlineWindow: defaultDeadlineWindow, ResponseBudget: defaultResponseBudget,
 	}
-	f.relayBundles = make(chan forkBundle, 2)
+	f.relayBundles = make(chan testutil.Bundle, 2)
 	f.startSolverWithTiming(timing)
 
 	t.Run("multicall", func(t *testing.T) { f.signIn12SecondSlot(t, timing, false) })
@@ -472,21 +473,6 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 	}
 	equal(t, txCount, uint64(len(signingTxs)), "distinct transactions for both quote digests")
 	equal(t, nonce+txCount, f.nonce(forkSigner), "mined signer nonce")
-	block, err := f.client.BlockByHash(f.ctx, signingBlock.Hash())
-	must(t, err)
-	var found uint64
-	for _, tx := range block.Transactions() {
-		if _, ok := signingTxs[tx.Hash()]; !ok {
-			continue
-		}
-		sender, err := types.Sender(types.LatestSignerForChainID(tx.ChainId()), tx)
-		must(t, err)
-		equal(t, forkSigner, sender, "signer")
-		equal(t, nonce+found, tx.Nonce(), "consecutive nonces in the signing block")
-		equal(t, big.NewInt(parentTipWei), tx.GasTipCap(), "SDK default tip from the signing parent")
-		found++
-	}
-	equal(t, txCount, found, "number of signing transactions in the block")
 	select {
 	case bundle := <-f.relayBundles:
 		equal(t, signingBlock.Number.Uint64(), uint64(bundle.Block), "mock builder target")
@@ -497,7 +483,12 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 			if _, ok := signingTxs[tx.Hash()]; !ok {
 				t.Fatalf("mock builder received a different signed transaction: %s", tx.Hash())
 			}
-			equal(t, nonce+uint64(i), tx.Nonce(), "mock builder nonce order")
+			sender, err := types.Sender(types.LatestSignerForChainID(tx.ChainId()), &tx)
+			must(t, err)
+			equal(t, forkSigner, sender, "signer")
+			equal(t, nonce+uint64(i), tx.Nonce(), "consecutive nonces in the signing block")
+			equal(t, big.NewInt(parentTipWei), tx.GasTipCap(), "SDK default tip from the signing parent")
+			delete(signingTxs, tx.Hash())
 		}
 	case <-time.After(time.Second):
 		t.Fatal("mock builder did not receive a bundle")
@@ -506,57 +497,13 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 	equal(t, signingBlock.Hash(), f.head().Hash(), "both quotes returned before any successor")
 }
 
-type forkBundle struct {
-	Block        hexutil.Uint64  `json:"blockNumber"`
-	Transactions []hexutil.Bytes `json:"txs"`
-}
-
-func (f *forkEVM) recordBundle(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Method string        `json:"method"`
-		Params [1]forkBundle `json:"params"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return
-	}
-	if req.Method == "web3_clientVersion" {
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"mock-builder"}`))
-		return
-	}
-	if req.Method != "eth_sendBundle" {
-		http.Error(w, "unknown request", http.StatusBadRequest)
-		return
-	}
-	bundle := req.Params[0]
-	for _, raw := range bundle.Transactions {
-		var tx types.Transaction
-		if err := tx.UnmarshalBinary(raw); err != nil {
-			http.Error(w, "invalid transaction", http.StatusBadRequest)
-			return
-		}
-		if err := f.client.SendTransaction(r.Context(), &tx); err != nil {
-			http.Error(w, "Anvil did not accept the transaction", http.StatusBadRequest)
-			return
-		}
-	}
-	if f.relayBundles != nil {
-		select {
-		case f.relayBundles <- bundle:
-		case <-r.Context().Done():
-			return
-		}
-	}
-	_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"bundleHash":"0x0100000000000000000000000000000000000000000000000000000000000000"}}`))
-}
-
 type forkEVM struct {
 	t                         *testing.T
 	ctx                       context.Context
 	rpc                       *rpc.Client
 	client                    *ethclient.Client
 	endpoint                  string
-	relayBundles              chan forkBundle
+	relayBundles              chan testutil.Bundle
 	artifacts                 map[string]forkArtifact
 	abis                      map[string]abi.ABI
 	iris, pool                abi.ABI
@@ -846,13 +793,12 @@ func (f *forkEVM) startSolverWithTiming(timing Timing) {
 	}
 	f.server = "127.0.0.1:" + strconv.Itoa(freePort(t))
 	f.metrics = "127.0.0.1:" + strconv.Itoa(freePort(t))
-	relay := httptest.NewServer(http.HandlerFunc(f.recordBundle))
-	t.Cleanup(relay.Close)
+	relayURL := testutil.BundleRelay(t, f.client, f.relayBundles)
 	config := `chain:
   rpcUrl: ` + f.endpoint + `
   chainId: 1
   writeRpcUrl: http://127.0.0.1:1
-  bundleRelayUrls: [` + strconv.Quote(relay.URL) + `]
+  bundleRelayUrls: [` + strconv.Quote(relayURL) + `]
 signer:
   keyEnv: IRIS_FORK_SIGNER_KEY
 txManager:

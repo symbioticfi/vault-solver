@@ -4,10 +4,7 @@ package rfq
 
 import (
 	"context"
-	"encoding/json"
 	"math/big"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -25,6 +22,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 type awardAnvilBackend struct{ *ethclient.Client }
@@ -57,37 +55,8 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		type bundle struct {
-			Transactions []hexutil.Bytes `json:"txs"`
-		}
-		var rpc struct {
-			Method string    `json:"method"`
-			Params [1]bundle `json:"params"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil {
-			http.Error(w, "invalid request", http.StatusBadRequest)
-			return
-		}
-		if rpc.Method == "web3_clientVersion" {
-			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"mock-builder"}`))
-			return
-		}
-		if rpc.Method != "eth_sendBundle" || len(rpc.Params[0].Transactions) != 2 {
-			http.Error(w, "expected both awards in one bundle", http.StatusBadRequest)
-			return
-		}
-		for _, raw := range rpc.Params[0].Transactions {
-			var tx types.Transaction
-			if err := tx.UnmarshalBinary(raw); err != nil || f.client.SendTransaction(r.Context(), &tx) != nil {
-				http.Error(w, "invalid transaction", http.StatusBadRequest)
-				return
-			}
-		}
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"bundleHash":"0x0100000000000000000000000000000000000000000000000000000000000000"}}`))
-	}))
-	t.Cleanup(relay.Close)
-	router, err := transaction.NewBundleRouter(1, []string{relay.URL}, "")
+	bundles := make(chan testutil.Bundle, 2)
+	router, err := transaction.NewBundleRouter(1, []string{testutil.BundleRelay(t, f.client, bundles)}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +100,15 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 		pending, err := f.client.PendingNonceAt(ctx, f.signer)
 		return err == nil && pending == nonce+2
 	})
+	var bundle testutil.Bundle
+	select {
+	case bundle = <-bundles:
+		if len(bundle.Transactions) != 2 {
+			t.Fatal("expected both awards in one bundle")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("builder did not receive the award bundle")
+	}
 	capacity := liquidlane.NewCapacityID(1, f.account, tOut)
 	if held := engine.Reservations(nil)[capacity]; held == nil || held.Int64() != 180 ||
 		!engine.Spends.InFlight(first.OrderId) || !engine.Spends.InFlight(second.OrderId) {
@@ -140,7 +118,7 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 	f.rpcCall("evm_setNextBlockTimestamp", slot.Unix())
 	f.rpcCall("evm_mine")
 	block, err := f.client.BlockByNumber(ctx, nil)
-	if err != nil || block.Time() != uint64(slot.Unix()) || len(block.Transactions()) != 2 {
+	if err != nil || block.Time() != uint64(slot.Unix()) || block.NumberU64() != uint64(bundle.Block) || len(block.Transactions()) != 2 {
 		t.Fatalf("expected two fills in the single 12-second block: %v", err)
 	}
 	for i, tx := range block.Transactions() {

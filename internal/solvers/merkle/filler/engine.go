@@ -307,6 +307,15 @@ func (e *Engine) Await(ctx context.Context) (*Outcome, error) {
 // Run polls awards while one worker owns submission and receipt tracking. An
 // executable intent can accompany an error from the independent award refresh.
 func (e *Engine) Run(ctx context.Context, next func(context.Context, bool) (*Intent, error)) error {
+	return runFillLoop(ctx, e, next, func(ctx context.Context, intent *Intent) (<-chan bool, error) {
+		if intent == nil || ctx.Err() != nil {
+			return nil, nil
+		}
+		return e.startFill(ctx, intent)
+	})
+}
+
+func runFillLoop[T any](ctx context.Context, e *Engine, next func(context.Context, bool) (T, error), start func(context.Context, T) (<-chan bool, error)) error {
 	if err := e.Initialize(ctx); err != nil {
 		return err
 	}
@@ -320,14 +329,14 @@ func (e *Engine) Run(ctx context.Context, next func(context.Context, bool) (*Int
 	}()
 	for {
 		idle := fill == nil && e.Pending() == nil
-		intent, err := func() (_ *Intent, err error) {
+		work, err := func() (_ T, err error) {
 			run, end := tracer.Start(ctx, e.Name+".poll", observability.AttrSolver.String(e.Name))
 			defer func() { end(err) }()
 			return next(run, idle)
 		}()
-		if idle && intent != nil && ctx.Err() == nil {
+		if idle {
 			var startErr error
-			fill, startErr = e.startFill(ctx, intent)
+			fill, startErr = start(ctx, work)
 			err = errors.Join(err, startErr)
 		}
 		if err != nil && ctx.Err() == nil {
