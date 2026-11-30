@@ -117,6 +117,10 @@ from its sources in order, each withdrawing `min(amount - live balance, limit)`.
 function finds every such limit by reading the recipe backwards from its managed
 steps, evaluates the limits once from the recipe's own queries (static calls from the
 executor, as it would make them), and adds them to the cash. Nothing is simulated.
+Aave V4 spokes on one hub withdraw from the same hub liquidity, and each spoke's limit
+reports all of it, so those limits are capped together at the hub asset's liquidity
+(`Spoke.getReserve`, then `Hub.getAssetLiquidity`, at the same block) instead of being
+added. Sources of any other kind that share liquidity are still counted in full each.
 The same estimate is what rfq-backend publishes as `maxAssets`, and the package is
 shared so other Merkle solvers can use it. It is an estimate at one block: a source
 can pay less by mint time, in which case the mint reverts on the recipe's own checks

@@ -14,6 +14,8 @@ import (
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
+
+	"github.com/symbioticfi/vault-solver/api/bindings/merkle/aavev4liquidity"
 )
 
 var queryArguments = recipes.Arguments("address", "bytes", "uint256[]", "uint256")
@@ -22,6 +24,12 @@ var maxUint256 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewI
 
 // balanceOfSelector is ERC-20 balanceOf(address).
 var balanceOfSelector = []byte{0x70, 0xa0, 0x82, 0x31}
+
+var aaveV4 = aavev4liquidity.NewAaveV4Liquidity()
+
+// spokeLiquiditySelector is AaveV4Liquidity.liquidity(spoke, reserveId, account), the limit an Aave
+// V4 funding source reads.
+var spokeLiquiditySelector = aaveV4.PackLiquidity(common.Address{}, new(big.Int), common.Address{})[:4]
 
 // FundingCapacity is how much of token one run of the recipe can put together for account: cash,
 // the account's balance the caller already read at block, plus what every committed withdrawal may
@@ -34,8 +42,12 @@ var balanceOfSelector = []byte{0x70, 0xa0, 0x82, 0x31}
 // recipe's own queries at block. Nothing is simulated and nothing is guessed. This mirrors the
 // estimate rfq-backend publishes as maxAssets.
 //
+// Aave V4 spokes on one hub draw on the same hub liquidity, and each spoke's limit reports all of
+// it. Their limits are therefore capped together at that hub asset's liquidity, in recipe order.
+//
 // The result is an estimate at one block: the executor still enforces every step when it runs, and
-// a source can pay less by then. An error means the recipe's funding could not be read this way;
+// a source can pay less by then. Sources of any other kind that share liquidity are still counted
+// in full each. An error means the recipe's funding could not be read this way;
 // callers fall back to cash.
 func FundingCapacity(ctx context.Context, chain provider.Reader, executor common.Address, block *big.Int, recipe recipes.Recipe, token, account common.Address, cash *big.Int) (*big.Int, error) {
 	limits, err := fundingLimits(recipe, token, account)
@@ -44,10 +56,24 @@ func FundingCapacity(ctx context.Context, chain provider.Reader, executor common
 	}
 	run := evaluation{ctx: ctx, chain: chain, executor: executor, block: block, recipe: recipe, results: make(map[uint64]*big.Int)}
 	capacity := new(big.Int).Set(cash)
+	left := make(map[hubAsset]*big.Int)
 	for _, limit := range limits {
-		value, err := run.value(limit, uint64(len(recipe.Steps)))
+		value, err := run.value(limit.value, uint64(len(recipe.Steps)))
 		if err != nil {
 			return nil, err
+		}
+		if limit.spoke != nil && value.Sign() > 0 {
+			pool, liquidity, err := run.hubLiquidity(*limit.spoke, token)
+			if err != nil {
+				return nil, err
+			}
+			if remaining, shared := left[pool]; shared {
+				liquidity = remaining
+			}
+			if value.Cmp(liquidity) > 0 {
+				value = liquidity
+			}
+			left[pool] = new(big.Int).Sub(liquidity, value)
 		}
 		if capacity.Add(capacity, value).Cmp(maxUint256) > 0 {
 			return new(big.Int).Set(maxUint256), nil
@@ -56,14 +82,31 @@ func FundingCapacity(ctx context.Context, chain provider.Reader, executor common
 	return capacity, nil
 }
 
+// fundingLimit is one source's bound, with the Aave V4 spoke reserve it reads when it is one.
+type fundingLimit struct {
+	value recipes.Value
+	spoke *spokeReserve
+}
+
+type spokeReserve struct {
+	spoke     common.Address
+	reserveID *big.Int
+}
+
+// hubAsset is one asset of one Aave V4 hub: the liquidity every spoke listing it withdraws from.
+type hubAsset struct {
+	hub   common.Address
+	asset uint16
+}
+
 // fundingLimits returns the limit of every withdrawal the recipe may make towards account's balance
 // of token, each distinct expression once: two steps reading the same source share one snapshot.
-func fundingLimits(recipe recipes.Recipe, token, account common.Address) ([]recipes.Value, error) {
+func fundingLimits(recipe recipes.Recipe, token, account common.Address) ([]fundingLimit, error) {
 	inspection, err := recipes.Inspect(recipe)
 	if err != nil {
 		return nil, err
 	}
-	var limits []recipes.Value
+	var limits []fundingLimit
 	seen := make(map[string]bool)
 	for _, slot := range inspection.Slots {
 		if slot.Operation != recipes.Manage {
@@ -97,10 +140,22 @@ func fundingLimits(recipe recipes.Recipe, token, account common.Address) ([]reci
 			if err != nil {
 				return nil, err
 			}
-			if !seen[key] {
-				seen[key] = true
-				limits = append(limits, limit)
+			if seen[key] {
+				continue
 			}
+			seen[key] = true
+			spokes := make(map[string]spokeReserve)
+			if err := spokeReads(recipe, limit, index, spokes); err != nil {
+				return nil, err
+			}
+			if len(spokes) > 1 {
+				return nil, errors.Errorf("funding limit at step %d reads %d Aave V4 spoke reserves; which hub caps it is ambiguous", index, len(spokes))
+			}
+			found := fundingLimit{value: limit}
+			for _, spoke := range spokes {
+				found.spoke = &spoke
+			}
+			limits = append(limits, found)
 		}
 	}
 	return limits, nil
@@ -191,6 +246,40 @@ func expressionKey(recipe recipes.Recipe, value recipes.Value, before uint64) (s
 		}
 	}
 	return strconv.Itoa(int(operation)) + "(" + strings.Join(keys, ",") + ")", nil
+}
+
+// spokeReads collects the Aave V4 spoke reserves value reads through AaveV4Liquidity.liquidity,
+// keyed by query. expressionKey has already checked that value is reads and arithmetic only.
+func spokeReads(recipe recipes.Recipe, value recipes.Value, before uint64, found map[string]spokeReserve) error {
+	index, ok := resultIndex(recipe, value, before)
+	if !ok {
+		return nil
+	}
+	if recipe.Steps[index][0] != recipes.Read {
+		operands, err := recipes.Operands(recipe, uint(index))
+		if err != nil {
+			return err
+		}
+		for _, operand := range operands {
+			if err := spokeReads(recipe, operand, index, found); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	query, err := queryIndex(recipe, index)
+	if err != nil {
+		return err
+	}
+	decoded, err := queryArguments.Unpack(recipe.Queries[query])
+	if err != nil {
+		return errors.Errorf("decode query %d: %w", query, err)
+	}
+	data, bindings, offset := decoded[1].([]byte), decoded[2].([]*big.Int), decoded[3].(*big.Int)
+	if len(data) == 100 && bytes.Equal(data[:4], spokeLiquiditySelector) && len(bindings) == 0 && offset.Sign() == 0 {
+		found[string(recipe.Queries[query])] = spokeReserve{spoke: common.BytesToAddress(data[4:36]), reserveID: new(big.Int).SetBytes(data[36:68])}
+	}
+	return nil
 }
 
 // evaluation computes recipe values the way the executor does, from reads at one pinned block.
@@ -300,4 +389,30 @@ func (e *evaluation) read(index uint64) (*big.Int, error) {
 		return nil, errors.Errorf("query %d on %s returned %d bytes, short of the word at offset %s", query, target.Hex(), len(reply), offset)
 	}
 	return new(big.Int).SetBytes(reply[offset.Uint64() : offset.Uint64()+32]), nil
+}
+
+// hubLiquidity is the hub asset behind an Aave V4 spoke reserve and what that hub can pay out of it
+// at the pinned block, across every spoke.
+func (e *evaluation) hubLiquidity(source spokeReserve, token common.Address) (hubAsset, *big.Int, error) {
+	reply, err := e.chain.CallContract(e.ctx, ethereum.CallMsg{From: e.executor, To: &source.spoke, Data: aaveV4.PackGetReserve(source.reserveID)}, e.block)
+	if err != nil {
+		return hubAsset{}, nil, errors.Errorf("reserve %s of Aave V4 spoke %s: %w", source.reserveID, source.spoke.Hex(), err)
+	}
+	reserve, err := aaveV4.UnpackGetReserve(reply)
+	if err != nil {
+		return hubAsset{}, nil, errors.Errorf("reserve %s of Aave V4 spoke %s: %w", source.reserveID, source.spoke.Hex(), err)
+	}
+	underlying, hub, asset := reserve.Arg0, reserve.Arg1, reserve.Arg2
+	if underlying != token || hub == (common.Address{}) {
+		return hubAsset{}, nil, errors.Errorf("reserve %s of Aave V4 spoke %s holds %s on hub %s, want %s on a set hub", source.reserveID, source.spoke.Hex(), underlying.Hex(), hub.Hex(), token.Hex())
+	}
+	reply, err = e.chain.CallContract(e.ctx, ethereum.CallMsg{From: e.executor, To: &hub, Data: aaveV4.PackGetAssetLiquidity(new(big.Int).SetUint64(uint64(asset)))}, e.block)
+	if err != nil {
+		return hubAsset{}, nil, errors.Errorf("liquidity of asset %d on Aave V4 hub %s: %w", asset, hub.Hex(), err)
+	}
+	liquidity, err := aaveV4.UnpackGetAssetLiquidity(reply)
+	if err != nil {
+		return hubAsset{}, nil, errors.Errorf("liquidity of asset %d on Aave V4 hub %s: %w", asset, hub.Hex(), err)
+	}
+	return hubAsset{hub: hub, asset: asset}, liquidity, nil
 }
