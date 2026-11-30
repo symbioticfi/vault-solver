@@ -12,9 +12,7 @@ chain:
 signer:
   keyEnv: SOLVER_PRIVATE_KEY
 txManager:
-  # The quote is returned only after the signing transaction is mined; deeper confirmation
-  # would expire the deadline window, so the solver refuses more than 1.
-  confirmations: 1
+  # Iris verifies the signing block when it is mined.
   maxFeeGwei: 50
 observability:
   addr: ":9090"

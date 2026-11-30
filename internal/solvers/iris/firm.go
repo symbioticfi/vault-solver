@@ -36,10 +36,10 @@ type firmPlan struct {
 }
 
 type firmResult struct {
-	plan  firmPlan
-	call  recipes.ExecutorCall
-	block *big.Int
-	err   error
+	plan    firmPlan
+	call    recipes.ExecutorCall
+	receipt *types.Receipt
+	err     error
 }
 
 func (s *Solver) firmQuote(ctx context.Context, r request, eligible []candidate) (quoteResponse, error) {
@@ -56,17 +56,15 @@ func (s *Solver) firmQuote(ctx context.Context, r request, eligible []candidate)
 		return quoteResponse{}, declineWith("deadline_missed", "waiting for signing: %v", context.Cause(ctx))
 	}
 	if result.err != nil {
-		if result.block != nil {
-			return quoteResponse{}, declineWith("signature_reverted", "%s", s.minedRevert(ctx, result.call, result.block))
+		if result.receipt != nil {
+			return quoteResponse{}, declineWith("signature_reverted", "%s", s.minedRevert(ctx, result.call, result.receipt.BlockNumber))
 		}
 		return quoteResponse{}, result.err
 	}
 	market, q := result.plan.market, result.plan.quote
-	if err := s.confirm(ctx, market, q, result.block); err != nil {
-		return quoteResponse{}, err
-	}
 	deadline := q.Deadline.Uint64()
-	if wait := time.Until(s.cfg.Timing.respondAt(deadline)); wait > 0 {
+	respondAt := s.cfg.Timing.respondAt(deadline)
+	if wait := time.Until(respondAt); wait > 0 {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		select {
@@ -74,6 +72,16 @@ func (s *Solver) firmQuote(ctx context.Context, r request, eligible []candidate)
 		case <-ctx.Done():
 			return quoteResponse{}, declineWith("deadline_missed", "waiting to return signed quote: %v", context.Cause(ctx))
 		}
+	}
+	windowEnds := respondAt.Add(s.cfg.Timing.DeadlineWindow)
+	verify, cancel := context.WithDeadline(ctx, windowEnds)
+	defer cancel()
+	err := s.confirm(verify, market, q, result.receipt)
+	if verify.Err() != nil {
+		return quoteResponse{}, declineWith("deadline_missed", "checking the signing block: %v", verify.Err())
+	}
+	if err != nil {
+		return quoteResponse{}, err
 	}
 	if now := time.Now(); !s.cfg.Timing.fresh(now, deadline) {
 		return quoteResponse{}, declineWith("deadline_missed", "quote deadline %d is no longer fresh at %d", deadline, now.Unix())
@@ -205,6 +213,7 @@ func (s *Solver) signFirmBatch(ctx context.Context, first *firmJob, deferred *[]
 		FeeHistoryPolicy:   transaction.FeeHistoryPolicy{BlockCount: 20, RewardPercentile: 10, MaxPriorityFeeWei: 100_000_000},
 		OptimizeAccessList: true,
 		Bundle:             transaction.BundleTarget{BlockNumber: head.Number.Uint64() + 1, Latest: slot.Add(s.cfg.Timing.DeadlineWindow)},
+		ConfirmAtInclusion: true,
 	}
 	results, accepted := s.sender.SendAsync(submit, req)
 	if !accepted {
@@ -219,15 +228,12 @@ func (s *Solver) signFirmBatch(ctx context.Context, first *firmJob, deferred *[]
 	if !result.Included() && !result.Uncertain() && errors.Is(result.Err, context.DeadlineExceeded) {
 		return s.retryFirm(plans)
 	}
-	block, signErr := signedBlock(result)
+	receipt, signErr := signedReceipt(result)
 	for _, plan := range plans {
 		if result.Reverted() || !result.Included() && !result.Uncertain() {
 			s.releaseBond(plan.quote)
 		}
-		if result.Reverted() {
-			block = result.Receipt.BlockNumber
-		}
-		plan.job.done <- firmResult{plan: plan, call: call, block: block, err: signErr}
+		plan.job.done <- firmResult{plan: plan, call: call, receipt: receipt, err: signErr}
 	}
 	return nil
 }

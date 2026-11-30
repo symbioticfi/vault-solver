@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/bindings/accessmanager"
@@ -109,13 +110,13 @@ func (s *Solver) quote(ctx context.Context, r request, indicative bool) (quoteRe
 	return newQuoteResponse(r, passing[0].market, passing[0].quote, true), nil
 }
 
-// signedBlock is the block that mined the signature, or why the quote cannot be returned.
-func signedBlock(result transaction.Result) (*big.Int, error) {
+// signedReceipt reports canonical inclusion or why the quote cannot be returned.
+func signedReceipt(result transaction.Result) (*types.Receipt, error) {
 	switch {
 	case result.Reverted():
-		return nil, decline("signature_reverted")
+		return result.Receipt, decline("signature_reverted")
 	case result.Included():
-		return result.Receipt.BlockNumber, nil
+		return result.Receipt, nil
 	case result.NotAdmitted && errors.Is(result.Err, context.DeadlineExceeded):
 		return nil, &declined{venue: "solver", reason: "slot_missed", cause: result.Err}
 	case errors.Is(result.Err, context.DeadlineExceeded):
@@ -386,10 +387,23 @@ func (s *Solver) prepareSign(ctx context.Context, m Market, q Quote) (recipes.Ex
 	return call, nil
 }
 
-// confirm checks, at the signing block, that the account accepts the quote digest: the
-// solver's Quote and the one the recipe signed are the same.
-func (s *Solver) confirm(ctx context.Context, m Market, q Quote, block *big.Int) error {
-	raw, err := s.call(ctx, m.Account, accountBinding.PackIsValidSignature(q.Digest(m.Domain), nil), block)
+// confirm checks the digest and rechecks the number-to-hash mapping at response time.
+func (s *Solver) confirm(ctx context.Context, m Market, q Quote, receipt *types.Receipt) error {
+	block := receipt.BlockNumber
+	reads, err := protocolio.ReadGroup(ctx, s.chain,
+		protocolio.ContractRead(m.Account, accountBinding.PackIsValidSignature(q.Digest(m.Domain), nil), block, true),
+		protocolio.ReadRequest{Kind: protocolio.ReadHeader, Block: block})
+	if err != nil {
+		return errors.Errorf("read signing block and signature: %w", err)
+	}
+	header := reads.At(1)
+	if header.Err != nil {
+		return errors.Errorf("read canonical signing block: %w", header.Err)
+	}
+	if header.Header == nil || header.Header.Hash() != receipt.BlockHash {
+		return decline("signature_reorged")
+	}
+	raw, err := reads.At(0).CallData()
 	if err != nil {
 		return errors.Errorf("read isValidSignature: %w", reverts.Explain(err))
 	}
@@ -401,10 +415,6 @@ func (s *Solver) confirm(ctx context.Context, m Market, q Quote, block *big.Int)
 		return errors.New("signed digest differs from the quote digest")
 	}
 	return nil
-}
-
-func (s *Solver) call(ctx context.Context, to common.Address, data []byte, block *big.Int) ([]byte, error) {
-	return s.chain.CallContract(ctx, ethereum.CallMsg{To: &to, Data: data}, block)
 }
 
 // randomNonce draws a nonzero 128-bit nonce, so unfilled quotes never collide with later ones.

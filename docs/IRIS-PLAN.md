@@ -64,6 +64,9 @@ from the quote fields inside a curator-approved recipe.
   nonce, or lands late and harmless (its bond stays reserved until the quote deadline). The
   strict keeper `Sender` retains the signer until a canonical outcome. Iris uses the
   non-strict request lifecycle so the worker can advance the queue when a signing window closes.
+  Each Iris signing request confirms canonical inclusion in the signing block. Waiting for
+  a descendant would exceed the 5-second response window on 12-second slots. Iris rechecks
+  the signing block hash and the account's signature just before returning the quote.
 - The HTTP server follows the uniswapx quote server: own listen address, `TraceHandler`,
   panic recovery, `Shutdown` on context end.
 
@@ -255,7 +258,8 @@ would bypass the allowance cap.
 12. Solver declines: a bitmap without any market's venue, and a cleared allowance.
 13. Batch signing: two concurrent firm quotes with enough aggregate bond funding
     receive distinct valid signatures from one transaction. An identical concurrent
-    retry receives the original digest and nonce.
+    retry receives the original digest and nonce. A separate fork regression mines only
+    the first 12-second slot and checks that both replies arrive within the 5-second window.
 14. Recipe and keeper changes: unchanged refreshes skip discovery; `setRecipe` triggers it;
     a caller change keeps the old index and quotes decline until it is restored; a revoked
     AccessManager role declines quotes until it is granted again.

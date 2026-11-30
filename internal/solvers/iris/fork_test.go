@@ -365,6 +365,92 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	})
 }
 
+// TestForkIrisSignsBatchIn12SecondSlot mines one 12-second slot using the
+// production response window. No descendant block is available before the replies.
+func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
+	endpoint := os.Getenv("ETH_RPC_URL_MAINNET")
+	if endpoint == "" {
+		t.Skip("set ETH_RPC_URL_MAINNET to fork mainnet")
+	}
+	f := newForkEVM(t, endpoint)
+	f.setup()
+	f.setUSDC(forkAccount, big.NewInt(10_000e6))
+	timing := Timing{
+		BlockTime: defaultBlockTime, SubmitLead: defaultSubmitLead, QuoteTTL: defaultQuoteTTL,
+		DeadlineWindow: defaultDeadlineWindow, ResponseBudget: defaultResponseBudget,
+	}
+	f.startSolverWithTiming(timing)
+
+	f.rpcCall("evm_setAutomine", false)
+	parentTime := max(time.Now().Unix()+1, int64(f.head().Time)+1)
+	f.rpcCall("evm_setNextBlockTimestamp", parentTime)
+	f.rpcCall("evm_mine")
+	parent := f.head()
+	slot := time.Unix(parentTime, 0).Add(timing.BlockTime)
+	deadline := slot.Add(timing.DeadlineWindow)
+	nonce := f.nonce(forkSigner)
+
+	type reply struct {
+		request quoteRequest
+		status  int
+		body    []byte
+		at      time.Time
+	}
+	replies := make(chan reply, 2)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for _, id := range []string{"first-in-slot", "second-in-slot"} {
+		request := f.request(id)
+		wg.Go(func() {
+			status, body := f.post(t, "/quote", request, forkAuthValue)
+			replies <- reply{request: request, status: status, body: body, at: time.Now()}
+		})
+	}
+	// Mine exactly at the target timestamp and do not mine a successor even if
+	// the solver waits. A descendant requirement must fail this regression.
+	time.Sleep(time.Until(slot))
+	pending, err := f.client.PendingNonceAt(f.ctx, forkSigner)
+	must(t, err)
+	equal(t, nonce+1, pending, "one pending signing transaction before the slot")
+	f.rpcCall("evm_setNextBlockTimestamp", slot.Unix())
+	f.rpcCall("evm_mine")
+	signingBlock := f.head()
+	equal(t, parent.Number.Uint64()+1, signingBlock.Number.Uint64(), "first block after the parent")
+	equal(t, uint64(slot.Unix()), signingBlock.Time, "12-second slot timestamp")
+
+	var signingTx common.Hash
+	for range 2 {
+		select {
+		case answer := <-replies:
+			if answer.status != http.StatusOK || !answer.at.Before(deadline) {
+				t.Fatalf("quote %s returned at %s, window ends %s: %d %s\n%s",
+					answer.request.RequestID, answer.at.UTC(), deadline.UTC(), answer.status, answer.body, f.logs.String())
+			}
+			var response quoteResponse
+			mustJSON(t, answer.body, &response)
+			q := f.quote(t, answer.request, response)
+			equal(t, slot.Add(timing.QuoteTTL).Unix(), q.Deadline.Int64(), "deadline from the signing slot")
+			digest := f.digest(t, q)
+			logs, err := f.client.FilterLogs(f.ctx, ethereum.FilterQuery{
+				BlockHash: new(signingBlock.Hash()), Addresses: []common.Address{forkAccount},
+				Topics: [][]common.Hash{{f.abis["MerkleAccount"].Events["Sign"].ID}, {digest}},
+			})
+			must(t, err)
+			equal(t, 1, len(logs), "one matching signature log in the signing block")
+			if signingTx == (common.Hash{}) {
+				signingTx = logs[0].TxHash
+			}
+			equal(t, signingTx, logs[0].TxHash, "both signatures share one transaction")
+			t.Logf("quote %s confirmed %s after slot start, with %s left in the response window",
+				answer.request.RequestID, answer.at.Sub(slot), deadline.Sub(answer.at))
+		case <-time.After(time.Until(slot.Add(timing.ResponseBudget))):
+			t.Fatalf("no quote reply before the test budget\n%s", f.logs.String())
+		}
+	}
+	equal(t, nonce+1, f.nonce(forkSigner), "single mined signing transaction")
+	equal(t, signingBlock.Hash(), f.head().Hash(), "both quotes returned before any successor")
+}
+
 type forkEVM struct {
 	t                         *testing.T
 	ctx                       context.Context
@@ -634,6 +720,13 @@ func (f *forkEVM) setRecipe(executor common.Address, encoded []byte) {
 }
 
 func (f *forkEVM) startSolver() {
+	f.startSolverWithTiming(Timing{
+		BlockTime: forkBlockTime * time.Second, SubmitLead: 3 * time.Second,
+		QuoteTTL: defaultQuoteTTL, DeadlineWindow: 10 * time.Second, ResponseBudget: 20 * time.Second,
+	})
+}
+
+func (f *forkEVM) startSolverWithTiming(timing Timing) {
 	t := f.t
 	curator := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/"+f.tree.Root.Hex()) {
@@ -682,12 +775,11 @@ solvers:
         defaultFixedRate: "` + strconv.Itoa(forkRate) + `"
         maxBond: "1000000000"
       timing:
-        blockTime: ` + strconv.Itoa(forkBlockTime) + `s
-        submitLead: 3s
-        quoteTtl: 2m
-        # Mining a block that touches fresh mainnet state can take several seconds on a fork.
-        deadlineWindow: 10s
-        responseBudget: 20s
+        blockTime: ` + timing.BlockTime.String() + `
+        submitLead: ` + timing.SubmitLead.String() + `
+        quoteTtl: ` + timing.QuoteTTL.String() + `
+        deadlineWindow: ` + timing.DeadlineWindow.String() + `
+        responseBudget: ` + timing.ResponseBudget.String() + `
 `
 	path := filepath.Join(dir, "iris.yaml")
 	must(t, os.WriteFile(path, []byte(config), 0o600))

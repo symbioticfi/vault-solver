@@ -35,11 +35,8 @@ import (
 )
 
 const (
-	Name = "iris"
-	// maxConfirmations keeps the receipt within one slot of inclusion; deeper confirmation
-	// would date every deadline too early for the coordinator.
-	maxConfirmations = 1
-	shutdownTimeout  = 5 * time.Second
+	Name            = "iris"
+	shutdownTimeout = 5 * time.Second
 )
 
 var (
@@ -108,9 +105,6 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	manager, err := deps.MerkleTxManager()
 	if err != nil {
 		return nil, err
-	}
-	if manager.Confirmations() > maxConfirmations {
-		return nil, errors.Errorf("iris requires txManager.confirmations <= %d", maxConfirmations)
 	}
 	s := &Solver{
 		cfg: cfg, chain: deps.Chain, chainID: deps.Chain.ChainID(), signer: deps.Signer.Address(), maxGas: deps.MaxGas,
