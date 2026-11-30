@@ -62,11 +62,8 @@ from the quote fields inside a curator-approved recipe.
   plus `deadlineWindow`). Past it the manager drops the request and frees the signer for
   every solver on it; the stale transaction is replaced by the signer's next one at the same
   nonce, or lands late and harmless (its bond stays reserved until the quote deadline). The
-  keeper `Sender` is not used: it is always strict, so a signature that never gets a receipt
-  would hold the signer until restart. A firm quote declines `solver_busy` when the manager
-  is not ready for new work. Firm quotes run one at a time end to end, so each sees the
-  capacity the previous one reserved; a request that arrives meanwhile is declined
-  `solver_busy`.
+  strict keeper `Sender` retains the signer until a canonical outcome. Iris uses the
+  non-strict request lifecycle so the worker can advance the queue when a signing window closes.
 - The HTTP server follows the uniswapx quote server: own listen address, `TraceHandler`,
   panic recovery, `Shutdown` on context end.
 
@@ -155,7 +152,17 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is ย
   The manager takes the lower median of up to 20 blocks' 10th-percentile tips,
   with a 1 wei floor and a 0.1 gwei initial tip cap. The initial total fee cap is
   twice the next block's base fee plus that tip, subject to the manager's fee ceiling.
-  Broadcast, replacement and the quote confirmation window use the existing manager.
+  The quote confirmation window uses the existing manager. An access list is used only
+  after a bounded comparison verifies identical return data and logs at a lower gas cost.
+  Configured bundle relays receive the same signed bytes in parallel with the primary write
+  RPC. Bundles target one height, with their own expiry. The primary sender still tracks
+  the nonce and confirms the canonical receipt.
+- Admission. Firm handlers wait in a bounded queue while the SDK lane is in use. The worker
+  dates each batch for a fresh slot after it gets capacity. Concurrent quotes can share an
+  AccessManager multicall or a same-executor multicall when the combined call simulates
+  successfully. The worker reserves every bond as it builds the batch and keeps reserves
+  for confirmed or uncertain signatures. A retry of an identical request body shares its
+  in-flight attempt, including after cancellation of the first HTTP connection.
 - Exposure. The curator's standing Iris allowance is the on-chain cap on bonds Iris can
   pull: every taken quote's loss is at most its bond, and Iris pulls nothing else from the
   solver. The recipe tops cash up only to the current bond, so two open quotes could share
@@ -246,7 +253,9 @@ would bypass the allowance cap.
 11. Morpho market: once cash covers it, a quote signs on the Morpho market at the 6.5%
     floor with the payload read from Morpho, and the borrower takes it.
 12. Solver declines: a bitmap without any market's venue, and a cleared allowance.
-13. One lane: of two concurrent firm requests one is signed and one gets `solver_busy`.
+13. Batch signing: two concurrent firm quotes with enough aggregate bond funding
+    receive distinct valid signatures from one transaction. An identical concurrent
+    retry receives the original digest and nonce.
 14. Recipe and keeper changes: unchanged refreshes skip discovery; `setRecipe` triggers it;
     a caller change keeps the old index and quotes decline until it is restored; a revoked
     AccessManager role declines quotes until it is granted again.
@@ -284,6 +293,7 @@ the zero signature and the registry headers).
 - [x] Quote flow: funding, simulation, send, confirmation.
 - [x] HTTP server, indicative endpoint, metrics.
 - [x] Fork test with the real Iris (ยง8.1), on the curator UI's recipes.
+- [ ] Measure on-time confirmation through production builder routes after activation.
 - [x] Curator UI offer recipes: decoding, per-market limits, Morpho payloads, reservations.
 - [ ] Release reservations at take (Take events) if they cap capacity in practice.
 - [ ] Discover offer executors from the factory instead of listing them in config.

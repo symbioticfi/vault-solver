@@ -5,6 +5,9 @@
 chain:
   rpcUrl: ${ETH_RPC_URL_MAINNET}
   writeRpcUrl: ${WRITE_RPC_URL}
+  # Optional additional private builders or relays that accept eth_sendBundle.
+  # bundleRelayUrls: ["https://relay.flashbots.net"]
+  # bundleAuthKeyEnv: BUNDLE_AUTH_KEY
   chainId: 1
 signer:
   keyEnv: SOLVER_PRIVATE_KEY

@@ -523,10 +523,14 @@ is returned, and Iris pulls the bond from the account at `take`.
   that passes, and returns the quote once the receipt shows the digest is valid. The
   signing tip is the lower median of the latest 20 blocks' 10th-percentile tips,
   capped at 0.1 gwei with a 1 wei floor. Lower tips can take longer to confirm. The
-  signature field is 65 zero bytes. One quote is signed at a time; others decline with
-  `solver_busy`, as does a request while the transaction manager is busy. A signature that
-  misses its window is dropped by the shared transaction manager rather than holding the
-  signer.
+  signature field is 65 zero bytes. Firm quotes wait for signing capacity within their
+  response budget. Concurrent requests with compatible on-chain routes and sufficient combined
+  bond funding can share one transaction. Repeated deliveries of the same in-flight payload
+  share their signing attempt.
+- The sender may use an access list when the read RPC verifies that it saves gas and preserves
+  return data and logs. Optional `chain.bundleRelayUrls` submit the same signed transaction to
+  additional private builders for one block. `chain.bundleAuthKeyEnv` names the separate
+  Flashbots request authentication key when a relay requires it.
 - `POST /quote/indicative` returns the same terms unsigned, after the same checks and a
   simulation of the signing recipe within `txManager.maxGas` (nothing is sent), all in one RPC batch. Declines are `404` with a
   `reasons` entry, such as `no_market`, `above_market_limits`, `rate_above_max_fixed_rate`

@@ -254,32 +254,39 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	})
 	var spare quoteResponse
 	var spareRequest quoteRequest
-	t.Run("13 one lane", func(t *testing.T) {
+	t.Run("13 firm quotes sign in one transaction", func(t *testing.T) {
+		// The recipes top up to one bond. Prefund the joint exposure for this batch.
+		f.setUSDC(forkAccount, big.NewInt(10_000e6))
+		before := f.nonce(forkSigner)
 		var wg sync.WaitGroup
+		requests := []quoteRequest{f.request("lane-a"), f.request("lane-b")}
+		requests = append(requests, requests[0])
 		results := make([]struct {
 			status int
 			body   []byte
-		}, 2)
-		requests := []quoteRequest{f.request("lane-a"), f.request("lane-b")}
+		}, len(requests))
 		for i := range results {
 			wg.Go(func() { results[i].status, results[i].body = f.post(t, "/quote", requests[i], forkAuthValue) })
 		}
 		wg.Wait()
-		signed := slices.IndexFunc(results, func(r struct {
-			status int
-			body   []byte
-		}) bool {
-			return r.status == http.StatusOK
-		})
-		if signed < 0 {
-			t.Fatalf("no quote signed: %s / %s", results[0].body, results[1].body)
+		for i, result := range results {
+			if result.status != http.StatusOK {
+				t.Fatalf("quote %d: %d %s", i, result.status, result.body)
+			}
+			var response quoteResponse
+			mustJSON(t, result.body, &response)
+			q := f.quote(t, requests[i], response)
+			raw := f.call(forkAccount, accountBinding.PackIsValidSignature(f.digest(t, q), nil))
+			magic, err := accountBinding.UnpackIsValidSignature(raw)
+			must(t, err)
+			equal(t, erc1271Magic, magic)
 		}
-		mustJSON(t, results[signed].body, &spare)
-		spareRequest = requests[signed]
-		other := results[1-signed]
-		if other.status != http.StatusNotFound || !bytes.Contains(other.body, []byte("solver_busy")) {
-			t.Fatalf("second request: %d %s", other.status, other.body)
-		}
+		equal(t, before+1, f.nonce(forkSigner), "shared signing transaction")
+		mustJSON(t, results[0].body, &spare)
+		spareRequest = requests[0]
+		var retry quoteResponse
+		mustJSON(t, results[2].body, &retry)
+		equal(t, spare.Nonce, retry.Nonce, "identical request retains its original signature")
 	})
 	t.Run("14 recipe and keeper changes", func(t *testing.T) {
 		discovered := strings.Count(f.logs.String(), "iris markets discovered")

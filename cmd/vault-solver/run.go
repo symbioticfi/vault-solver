@@ -157,12 +157,17 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 		Horizon:              horizonConfig(cfg.TxManager.Horizon),
 	}, txMetrics, log)
 	merkleTransactions := sync.OnceValues(func() (*merkletransaction.Manager, error) {
+		bundles, err := chain.NewBundleBroadcaster(cfg.Chain.BundleRelayURLs, cfg.Chain.BundleAuthKeyEnv)
+		if err != nil {
+			return nil, err
+		}
 		manager, err := merkletransaction.New(chainClient, sgnr, chainClient.ChainID(), merkletransaction.Config{
 			Confirmations:       cfg.TxManager.Confirmations,
 			MaxFeeGwei:          cfg.TxManager.MaxFeeGwei,
 			MaxGas:              cfg.TxManager.MaxGas,
 			ReplacementInterval: time.Duration(cfg.TxManager.ReplacementIntervalMs) * time.Millisecond,
 			ShutdownTimeout:     time.Duration(cfg.TxManager.ShutdownTimeoutMs) * time.Millisecond,
+			BroadcastBundle:     bundles,
 		}, log)
 		if err != nil {
 			return nil, errors.Errorf("configure Merkle transaction manager: %w", err)

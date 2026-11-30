@@ -82,109 +82,31 @@ func (s *Solver) quote(ctx context.Context, r request, indicative bool) (quoteRe
 	if err != nil {
 		return quoteResponse{}, err
 	}
-	// One firm quote at a time, so each one sees the capacity the previous one reserved.
-	release := func() {}
 	if !indicative {
-		if !s.firm.TryLock() {
-			return quoteResponse{}, declineWith("solver_busy", "another firm quote is being signed")
-		}
-		release = sync.OnceFunc(s.firm.Unlock)
-		defer release()
+		return s.firmQuote(ctx, r, eligible)
 	}
 	nonce, err := randomNonce()
 	if err != nil {
 		return quoteResponse{}, err
 	}
-	if indicative {
-		// One batch at latest: the reads and every candidate's sign simulation.
-		deadline := new(big.Int).SetInt64(time.Now().Add(s.cfg.Timing.QuoteTTL).Unix())
-		for i := range eligible {
-			q := &eligible[i].quote
-			q.Deadline, q.Nonce = deadline, nonce
-			// The recipe only binds the parties; the account stands in when the request has none.
-			if q.Borrower == (common.Address{}) {
-				q.Borrower = q.Solver
-			}
-			if q.Receiver == (common.Address{}) {
-				q.Receiver = q.Solver
-			}
+	// One batch at latest: the reads and every candidate's sign simulation.
+	deadline := new(big.Int).SetInt64(time.Now().Add(s.cfg.Timing.QuoteTTL).Unix())
+	for i := range eligible {
+		q := &eligible[i].quote
+		q.Deadline, q.Nonce = deadline, nonce
+		// The recipe only binds the parties; the account stands in when the request has none.
+		if q.Borrower == (common.Address{}) {
+			q.Borrower = q.Solver
 		}
-		passing, err := s.preflight(ctx, eligible, nil, true)
-		if err != nil {
-			return quoteResponse{}, err
-		}
-		return newQuoteResponse(r, passing[0].market, passing[0].quote, true), nil
-	}
-	head, err := s.chain.HeaderByNumber(ctx, nil)
-	if err != nil {
-		return quoteResponse{}, errors.Errorf("read head: %w", err)
-	}
-	passing, err := s.preflight(ctx, eligible, head.Number, false)
-	if err != nil {
-		return quoteResponse{}, err
-	}
-	inclusion, deadline := s.cfg.Timing.schedule(time.Now(), head.Time)
-	for i := range passing {
-		passing[i].quote.Deadline, passing[i].quote.Nonce = new(big.Int).SetUint64(deadline), nonce
-	}
-	chosen, call, err := s.prepareCheapest(ctx, passing)
-	if err != nil {
-		return quoteResponse{}, err
-	}
-	market, q := chosen.market, chosen.quote
-	// A signature mined after its slot dates the deadline too early for the coordinator, so
-	// nothing is sent once the slot has started.
-	slot := time.Unix(int64(inclusion), 0)
-	if now := time.Now(); !now.Before(slot) {
-		return quoteResponse{}, declineWith("slot_missed", "inclusion slot %d started before send at %d", slot.Unix(), now.Unix())
-	}
-	if !s.sender.LaneReady() {
-		return quoteResponse{}, declineWith("solver_busy", "transaction lane is occupied")
-	}
-	// Non-strict: past the last moment the response could still be fresh, the manager drops
-	// the request and the signer's next transaction reuses the nonce.
-	results, accepted := s.sender.SendAsync(ctx, transaction.Request{
-		To: call.Executor, Data: call.Data, Deadline: slot.Add(s.cfg.Timing.DeadlineWindow), Label: "iris_sign", Solver: Name,
-		FeeHistoryPolicy: transaction.FeeHistoryPolicy{BlockCount: 20, RewardPercentile: 10, MaxPriorityFeeWei: 100_000_000},
-	})
-	if !accepted {
-		return quoteResponse{}, declineWith("deadline_missed", "sign request not accepted: %v", context.Cause(ctx))
-	}
-	var result transaction.Result
-	select {
-	case result = <-results:
-	case <-ctx.Done():
-		// The signature may still land: hold its bond until the deadline.
-		s.reserve(q)
-		return quoteResponse{}, declineWith("signature_pending", "response budget ended before the sign confirmed: %v", context.Cause(ctx))
-	}
-	block, err := signedBlock(result)
-	if result.Reverted() {
-		// A reverted sign reserves nothing, so the next firm quote need not wait for the replay.
-		release()
-		err = &declined{venue: "solver", reason: "signature_reverted", cause: errors.Errorf("sign tx %s reverted on-chain (%s)",
-			result.Receipt.TxHash.Hex(), s.minedRevert(ctx, call, result.Receipt.BlockNumber))}
-	}
-	if result.Included() && !result.Reverted() || result.Uncertain() {
-		s.reserve(q)
-	}
-	if err != nil {
-		return quoteResponse{}, err
-	}
-	if err := s.confirm(ctx, market, q, block); err != nil {
-		return quoteResponse{}, err
-	}
-	if wait := time.Until(s.cfg.Timing.respondAt(deadline)); wait > 0 {
-		select {
-		case <-time.After(wait):
-		case <-ctx.Done():
-			return quoteResponse{}, declineWith("deadline_missed", "response budget ended while holding the signed quote: %v", context.Cause(ctx))
+		if q.Receiver == (common.Address{}) {
+			q.Receiver = q.Solver
 		}
 	}
-	if now := time.Now(); !s.cfg.Timing.fresh(now, deadline) {
-		return quoteResponse{}, declineWith("deadline_missed", "quote deadline %d is no longer fresh at %d", deadline, now.Unix())
+	passing, err := s.preflight(ctx, eligible, nil, true)
+	if err != nil {
+		return quoteResponse{}, err
 	}
-	return newQuoteResponse(r, market, q, false), nil
+	return newQuoteResponse(r, passing[0].market, passing[0].quote, true), nil
 }
 
 // signedBlock is the block that mined the signature, or why the quote cannot be returned.
@@ -385,6 +307,7 @@ type reservation struct {
 	token    common.Address
 	bond     *big.Int
 	deadline uint64
+	nonce    *big.Int
 }
 
 // reserve holds the quote's bond until its deadline.
@@ -394,7 +317,15 @@ type reservation struct {
 func (s *Solver) reserve(q Quote) {
 	s.reservedMu.Lock()
 	defer s.reservedMu.Unlock()
-	s.reservations = append(s.reservations, reservation{token: q.DebtToken, bond: q.Bond, deadline: q.Deadline.Uint64()})
+	s.reservations = append(s.reservations, reservation{token: q.DebtToken, bond: q.Bond, deadline: q.Deadline.Uint64(), nonce: q.Nonce})
+}
+
+func (s *Solver) releaseBond(q Quote) {
+	s.reservedMu.Lock()
+	defer s.reservedMu.Unlock()
+	s.reservations = slices.DeleteFunc(s.reservations, func(r reservation) bool {
+		return r.nonce != nil && r.nonce.Cmp(q.Nonce) == 0
+	})
 }
 
 // reserved drops expired reservations and sums the token's remaining bonds.
