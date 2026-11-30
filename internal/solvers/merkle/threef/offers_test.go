@@ -43,6 +43,12 @@ func (f *fakeClient) Create(_ context.Context, offer threef.CreateOfferDto) (*th
 	}
 	key := fmt.Sprintf("%v/%s", offer.AuctionId, offer.Nonce)
 	id, exists := f.createdIDs[key]
+	// A POST under a listed offer's auction and nonce updates that offer.
+	for _, listed := range f.offers {
+		if !exists && listed.AuctionId == offer.AuctionId && listed.Nonce == offer.Nonce {
+			id, exists = listed.Id, true
+		}
+	}
 	if !exists {
 		id = float32(15 + len(f.createdIDs))
 		f.createdIDs[key] = id
@@ -77,7 +83,7 @@ func testBot(t *testing.T) (*offerBot, *fakeClient, offerMarket) {
 	t.Helper()
 	m := testMarket()
 	client := &fakeClient{auctions: []threef.AuctionDto{testAuction(m, 1, common.HexToAddress("0x1000000000000000000000000000000000000001"))}}
-	return &offerBot{Client: client, Send: true, Now: func() time.Time { return time.Unix(1900000000, 0) }}, client, m
+	return &offerBot{Client: client, Send: true, ExpiryBuffer: 5 * time.Minute, Now: func() time.Time { return time.Unix(1900000000, 0) }}, client, m
 }
 
 func sameOffer(t *testing.T, first, second threef.CreateOfferDto) bool {
@@ -128,10 +134,11 @@ func TestTickRespectsPolicyAndAuctionMinimum(t *testing.T) {
 		want      string
 	}{
 		{"auction floor above policy", 100_000_000, 10_000, "100", 31536000, "250000"},
-		{"eight percent policy floor", 100_000_000, 8_000_000, "1000", 31536000, "8000000"},
+		{"policy floor plus partial-fill margin", 100_000_000, 8_000_000, "1000", 31536000, "8000100"},
+		{"margin overshoots a ceiling that clears the floor", 100_000_000, 8_000_000, "800.0005", 31536000, "8000005"},
 		{"policy floor above auction ceiling", 100_000_000, 8_000_000, "700", 31536000, ""},
-		{"daily auction basis", 365_000_000, 0, "100", 86400, "2500"},
-		{"rounded auction floor", 100_001, 0, "100", 31536000, "251"},
+		{"no floor bids the daily auction ceiling", 365_000_000, 0, "100", 86400, "10000"},
+		{"no floor bids the rounded auction ceiling", 100_001, 0, "100", 31536000, "1000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bot, client, market := testBot(t)
@@ -174,7 +181,7 @@ func TestTickSizesExactUnsignedPushAndRetainsBeforePost(t *testing.T) {
 		t.Fatalf("creates = %d", len(client.created))
 	}
 	got := client.created[0]
-	if got.Amount != "800001" || got.ExpectedReturn != "153" || got.Maker != strings.ToLower(client.Broker().Hex()) || got.ExecutionMode != nil || got.UseCallback || got.Signature != nil || got.PushAuthorizationSignature != nil || got.ChainId != nil || got.Expiration != "1900000300" {
+	if got.Amount != "800001" || got.ExpectedReturn != "155" || got.Maker != strings.ToLower(client.Broker().Hex()) || got.ExecutionMode != nil || got.UseCallback || got.Signature != nil || got.PushAuthorizationSignature != nil || got.ChainId != nil || got.Expiration != "1900000300" {
 		t.Fatalf("incorrect unsigned offer: %+v", got)
 	}
 	if n, ok := new(big.Int).SetString(got.Nonce, 10); !ok || n.Sign() <= 0 {
@@ -912,10 +919,212 @@ func TestInventoryNamesFailedCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			offer := testOffer(m, 1, "SUBMITTED", "46")
 			tc.edit(&offer)
-			_, _, err := inventory(m.Account, []threef.OfferDto{offer}, auctions)
+			_, _, err := inventory(m.Account, []threef.OfferDto{offer}, auctions, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("inventory err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// listed is the API row 3F would show for an offer this bot posted.
+func listed(m offerMarket, id float32, posted threef.CreateOfferDto, status string) threef.OfferDto {
+	row := testOffer(m, posted.AuctionId, status, posted.Amount)
+	row.Id, row.ExpectedReturn, row.Nonce, row.Expiration = id, posted.ExpectedReturn, posted.Nonce, posted.Expiration
+	return row
+}
+
+func TestTickAnchorsExpirationToSolveStart(t *testing.T) {
+	for _, tc := range []struct{ name, solveStart, want string }{
+		{"future solve start", "2030-03-17T18:00:00Z", "1900002300"}, // 1900000800 + 25 minutes
+		{"past solve start", "2020-01-01T00:00:00Z", "1900001500"},
+		{"missing solve start", "", "1900001500"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bot, client, market := testBot(t)
+			bot.ExpiryBuffer = 25 * time.Minute
+			if tc.solveStart != "" {
+				client.auctions[0].SolveStartTime = *threef.NewNullableString(&tc.solveStart)
+			}
+			if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.created) != 1 || client.created[0].Expiration != tc.want {
+				t.Fatalf("offers = %+v, want expiration %s", client.created, tc.want)
+			}
+		})
+	}
+}
+
+func TestTickGrowsOpenOfferUnderItsNonce(t *testing.T) {
+	bot, client, market := testBot(t)
+	market.AvailableCash = big.NewInt(500000)
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	first := client.created[0]
+	client.offers = []threef.OfferDto{listed(market, 15, first, "SUBMITTED")}
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.created) != 1 {
+		t.Fatalf("unchanged capacity re-posted: %+v", client.created)
+	}
+	market.AvailableCash = big.NewInt(700000)
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.created) != 2 || len(client.cancelled) != 0 {
+		t.Fatalf("created %d cancelled %d", len(client.created), len(client.cancelled))
+	}
+	grown := client.created[1]
+	if first.Amount != "500000" || grown.Amount != "700000" || grown.ExpectedReturn != "135" || grown.Nonce != first.Nonce || grown.AuctionId != first.AuctionId {
+		t.Fatalf("first %+v grown %+v", first, grown)
+	}
+	// The confirmed update replaced the intent, so the grown row reconciles and nothing is re-posted.
+	client.offers = []threef.OfferDto{listed(market, 15, grown, "SUBMITTED")}
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.created) != 2 || len(bot.pending) != 1 || bot.pending[0].Update != nil {
+		t.Fatalf("created %d pending %+v", len(client.created), bot.pending)
+	}
+}
+
+func TestTickResizesListedOffers(t *testing.T) {
+	// 600000 at the 19000/1e8 floor prices at ceil(114) + margin 2 = 116; the market fits 800001 at 155.
+	for _, tc := range []struct {
+		name, status, amount, yield, requested string
+		want                                   []string // re-posted amount and return
+	}{
+		{"grows an offer made elsewhere", "SUBMITTED", "600000", "116", "10000000", []string{"800001", "155"}},
+		{"lowers a return above the current price", "SUBMITTED", "800001", "158", "10000000", []string{"800001", "155"}},
+		{"keeps an offer at the current terms", "SUBMITTED", "800001", "155", "10000000", nil},
+		{"never shrinks to a smaller request", "SUBMITTED", "600000", "116", "500000", nil},
+		{"leaves an accepted offer alone", "AWAITING_MINT", "600000", "116", "10000000", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bot, client, market := testBot(t)
+			client.auctions[0].AmountRequested = *threef.NewNullableString(&tc.requested)
+			row := testOffer(market, 1, tc.status, tc.amount)
+			row.ExpectedReturn = tc.yield
+			client.offers = []threef.OfferDto{row}
+			if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.cancelled) != 0 {
+				t.Fatalf("cancelled %v", client.cancelled)
+			}
+			if tc.want == nil {
+				if len(client.created) != 0 {
+					t.Fatalf("unexpected re-post: %+v", client.created)
+				}
+				return
+			}
+			if len(client.created) != 1 || client.created[0].Amount != tc.want[0] || client.created[0].ExpectedReturn != tc.want[1] || client.created[0].Nonce != row.Nonce {
+				t.Fatalf("re-posts = %+v, want %v under nonce %s", client.created, tc.want, row.Nonce)
+			}
+		})
+	}
+}
+
+func TestTickUnresolvedUpdateKeepsLargerReservationAndRetries(t *testing.T) {
+	bot, client, market := testBot(t)
+	row := testOffer(market, 1, "SUBMITTED", "600000")
+	row.ExpectedReturn = "116"
+	client.offers = []threef.OfferDto{row}
+	client.createErr = &apiStatusError{status: 500, operation: "create offer"}
+	if err := bot.Tick(t.Context(), market, client.auctions); err == nil {
+		t.Fatal("missing unresolved update")
+	}
+	if len(bot.pending) != 1 || bot.pending[0].Update == nil || bot.pending[0].Offer.Amount != "600000" {
+		t.Fatalf("pending = %+v", bot.pending)
+	}
+	live, _, err := inventory(market.Account, client.offers, map[uint64]threef.AuctionDto{1: client.auctions[0]}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cash, pair := reserveOffers(market, live, bot.pending); cash.String() != "800001" || pair.String() != "800001" {
+		t.Fatalf("reserved cash %s pair %s, want the re-posted 800001", cash, pair)
+	}
+	client.createErr = nil
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.created) != 2 || !sameOffer(t, client.created[0], client.created[1]) || bot.pending[0].Update != nil || bot.pending[0].Offer.Amount != "800001" {
+		t.Fatalf("created %+v pending %+v", client.created, bot.pending[0])
+	}
+	// Either set of terms reconciles while the outcome was unknown; the listed update is adopted.
+	client.offers = []threef.OfferDto{listed(market, 12, client.created[1], "SUBMITTED")}
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.created) != 2 {
+		t.Fatalf("re-posted a confirmed update: %+v", client.created)
+	}
+}
+
+func TestTickStopsResizingAfterRefusal(t *testing.T) {
+	for _, status := range []int{400, 409} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			bot, client, market := testBot(t)
+			row := testOffer(market, 1, "SUBMITTED", "600000")
+			row.ExpectedReturn = "116"
+			client.offers = []threef.OfferDto{row}
+			client.createErr = &apiStatusError{status: status, operation: "create offer"}
+			if err := bot.Tick(t.Context(), market, client.auctions); err == nil || !strings.Contains(err.Error(), "update rejected") {
+				t.Fatalf("err = %v, want update rejected", err)
+			}
+			client.createErr = nil
+			if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.created) != 1 || len(client.cancelled) != 0 || bot.pending[0].Update != nil {
+				t.Fatalf("created %d cancelled %d pending %+v", len(client.created), len(client.cancelled), bot.pending[0])
+			}
+		})
+	}
+}
+
+func TestTickRebidsAfterItsOwnCancelOnly(t *testing.T) {
+	bot, client, market := testBot(t)
+	row := testOffer(market, 1, "SUBMITTED", "950000")
+	client.offers = []threef.OfferDto{row}
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.cancelled) != 1 || len(client.created) != 0 {
+		t.Fatalf("created %d cancelled %d", len(client.created), len(client.cancelled))
+	}
+	foreign := testOffer(market, 1, "CANCELLED", "950000")
+	foreign.Id = 13
+	for _, tc := range []struct {
+		name   string
+		offers []threef.OfferDto
+		want   int
+	}{
+		{"a cancel made elsewhere still blocks", []threef.OfferDto{foreign}, 0},
+		{"its own cancel does not", []threef.OfferDto{testOffer(market, 1, "CANCELLED", "950000")}, 1},
+	} {
+		client.offers = tc.offers
+		if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+			t.Fatal(err)
+		}
+		if len(client.created) != tc.want {
+			t.Fatalf("%s: created %d, want %d", tc.name, len(client.created), tc.want)
+		}
+	}
+	// 3F refusing the new bid makes the cancelled row block the auction again.
+	bot.pending = nil
+	client.created, client.createErr = nil, &apiStatusError{status: 400, operation: "create offer"}
+	if err := bot.Tick(t.Context(), market, client.auctions); err == nil {
+		t.Fatal("missing rejection")
+	}
+	client.createErr = nil
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.created) != 1 {
+		t.Fatalf("bid again after 3F refused: %+v", client.created)
 	}
 }

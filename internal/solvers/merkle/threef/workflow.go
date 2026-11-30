@@ -182,7 +182,7 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 	if err != nil {
 		return err
 	}
-	live, blocked, err := inventory(pin.Account, offers, byID)
+	live, blocked, err := inventory(pin.Account, offers, byID, w.bot.cancelled)
 	if err != nil {
 		return err
 	}

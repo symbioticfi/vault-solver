@@ -2,6 +2,7 @@ package threef
 
 import (
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 
@@ -20,6 +21,11 @@ type intent struct {
 	Request         common.Address
 	Offer           threef.CreateOfferDto
 	OfferID         uint64
+	// Update is a re-post of Offer under the same nonce whose outcome is not yet confirmed. The API
+	// row may carry either set of terms until it is.
+	Update *threef.CreateOfferDto
+	// updateRejected stops further re-posts after 3F refused one.
+	updateRejected bool
 }
 
 func newIntent(m offerMarket, request common.Address, offer threef.CreateOfferDto) *intent {
@@ -92,8 +98,6 @@ func matchIntent(previous *intent, offers []threef.OfferDto) (*threef.OfferDto, 
 		differs = fmt.Sprintf("execution mode %.32q is not PUSH", matched.ExecutionMode)
 	case common.HexToAddress(matched.RequestId) != previous.Request:
 		differs = fmt.Sprintf("requestId %.66q differs from intent request %s", matched.RequestId, previous.Request.Hex())
-	case matched.Expiration != previous.Offer.Expiration:
-		differs = fmt.Sprintf("expiration %.80q differs from intent expiration %s", matched.Expiration, previous.Offer.Expiration)
 	case previous.OfferID != 0 && previous.OfferID != id:
 		differs = fmt.Sprintf("offer ID differs from intent offer ID %d", previous.OfferID)
 	}
@@ -108,15 +112,30 @@ func matchIntent(previous *intent, offers []threef.OfferDto) (*threef.OfferDto, 
 	if err != nil {
 		return nil, errors.Errorf("3F reconciled offer %d expectedReturn: %w", id, err)
 	}
-	originalAmount, _ := uintAmount(previous.Offer.Amount)
-	originalYield, _ := uintAmount(previous.Offer.ExpectedReturn)
-	submitted := matched.Status == "SUBMITTED"
-	switch {
-	case amount.Cmp(originalAmount) > 0 || submitted && amount.Cmp(originalAmount) != 0:
-		return nil, errors.Errorf("3F reconciled %s offer %d amount %s differs from intent amount %s", matched.Status, id, amount, originalAmount)
-	case yield.Cmp(originalYield) > 0 || submitted && yield.Cmp(originalYield) != 0:
-		return nil, errors.Errorf("3F reconciled %s offer %d expectedReturn %s differs from intent expectedReturn %s", matched.Status, id, yield, originalYield)
+	if differs = termsDiffer(matched, id, amount, yield, previous.Offer); differs != "" {
+		if previous.Update == nil || termsDiffer(matched, id, amount, yield, *previous.Update) != "" {
+			return nil, errors.Errorf("%s", differs)
+		}
+		// The row carries the re-posted terms: the update landed.
+		previous.Offer, previous.Update = *previous.Update, nil
 	}
 	previous.OfferID = id
 	return matched, nil
+}
+
+// termsDiffer names how the API row departs from the terms posted, "" when it carries them. An
+// accepted row may show less than was posted; an unaccepted one must match exactly.
+func termsDiffer(matched *threef.OfferDto, id uint64, amount, yield *big.Int, posted threef.CreateOfferDto) string {
+	postedAmount, _ := uintAmount(posted.Amount)
+	postedYield, _ := uintAmount(posted.ExpectedReturn)
+	submitted := matched.Status == "SUBMITTED"
+	switch {
+	case matched.Expiration != posted.Expiration:
+		return fmt.Sprintf("3F reconciled offer %d for auction %v nonce %s: expiration %.80q differs from intent expiration %s", id, posted.AuctionId, posted.Nonce, matched.Expiration, posted.Expiration)
+	case amount.Cmp(postedAmount) > 0 || submitted && amount.Cmp(postedAmount) != 0:
+		return fmt.Sprintf("3F reconciled %s offer %d amount %s differs from intent amount %s", matched.Status, id, amount, postedAmount)
+	case yield.Cmp(postedYield) > 0 || submitted && yield.Cmp(postedYield) != 0:
+		return fmt.Sprintf("3F reconciled %s offer %d expectedReturn %s differs from intent expectedReturn %s", matched.Status, id, yield, postedYield)
+	}
+	return ""
 }

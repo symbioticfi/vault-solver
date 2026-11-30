@@ -133,18 +133,46 @@ committed funding sources; API-key offers created in the UI are reconciled by th
 same mint provider. This bot does not promise a quote against liquidity that may
 need a later withdrawal from another market or the adapter.
 
-Yield is the ceiling of principal times the policy's minimum divided by 1e8;
-this is the nonannual yield/principal ratio. The auction's exact decimal maximum
+Offers are priced by `internal/threef.OfferReturn`, the function the non-Merkle 3F
+solver also uses, so the two cannot drift. The price is the policy floor (the ceiling
+of principal times the policy's minimum divided by 1e8, a nonannual yield/principal
+ratio) plus a partial-fill margin of `max(2, ceil(principal / 1e6))` base units. An
+offer priced exactly at the floor fails the policy check when 3F accepts part of it,
+because the pro-rated return rounds down while the floor rounds up. With no floor the
+price is the auction maximum. When the margin overshoots an auction maximum that
+still clears the floor, the price is that maximum. It is never below the auction
+minimum. The auction's exact decimal maximum
 rate bounds that offer, scaled by its `rateBasisSeconds` over a 365-day year when
 provided. Both the rate and period use the original JSON numbers before generated float32
 decoding. Negative, fractional and overflowing periods are rejected; an omitted,
 null or zero period uses the unscaled comparison. The policy
 floor is not annualized. One unsigned PUSH POST uses the BF as wire `maker`, omits
 `chainId`, `executionMode` and signatures, and sets `useCallback:false`. The API
-stores the account as maker. A five-minute offer expiration is independent of the
-post-acceptance mint lease. Unaccepted offers reserve their full principal;
+stores the account as maker. An offer expires at the auction's `solve_start_time` plus
+`offerExpiryBuffer` (default 4 hours: two of solve-window slack, as the non-Merkle
+solver uses, plus the two-hour mint lease), or at now plus the buffer when the solve
+start is missing or past. On chain the expiration is independent of the mint lease:
+`Request.mint` reads only the authorized amounts, and only the pull path
+(`Request.consume`) checks `offer.expiration`. The lease is enforced by 3F off chain,
+so the buffer also covers it rather than rely on that. Unaccepted offers reserve their full principal;
 accepted mint windows reserve their pending principal. Manual UI cancellations
-suppress automatic replacement for that auction. Unaccepted commitments within authenticated cancellation scope that exceed
+suppress automatic replacement for that auction. A cancellation this process made
+itself (remembered by offer ID in RAM) does not, so the auction is bid on again once
+the cause clears; after a restart, or if 3F refuses the new bid, the cancelled row
+blocks it again.
+
+An unaccepted (`SUBMITTED`) offer follows capacity. Each pass, after cancellations and
+retries, the bot re-posts one such offer under its own nonce when a larger principal
+now fits (`min(capacity + its principal, maxPrincipal, amountRequested)`) or when its
+return sits above the current price. 3F keys an update on auction, maker and nonce. An
+offer is never shrunk and an accepted offer is never touched. This covers every
+unaccepted offer on an eligible request with this market's funding asset, including
+ones made in the curator UI, because after a restart the bot cannot tell them apart.
+The re-post is retained in RAM before the POST. A confirmed update replaces the
+intent's terms. While the outcome is unknown the larger principal stays reserved, the
+API row may carry either set of terms, and the same re-post is retried. A refusal
+(4xx, including 409) or a response naming another offer stops further re-posts of
+that offer and leaves it at its listed terms. Unaccepted commitments within authenticated cancellation scope that exceed
 cash/budget or the bot's changed terms are cancelled before new offers are created.
 At zero remaining pair budget, the native check cannot attest a UI
 request without a retained intent: the canonical `ThreeFPolicy.consume` requires positive principal and
@@ -162,7 +190,7 @@ offer inventory and one auction response. Eligibility considers live commitments
 and open/solvable candidates with the relevant funding token, not historical
 auctions. Positive and negative results are memoized per request/market at the
 current pin. A confirmed cancellation or creation ends the pass and discards its
-inventory. Historical auctions with live commitments still participate in maintenance. Unknown POST outcomes retry only the original immutable request. A definite rejection of the first POST clears that unsent intent. Rejection of a retry does not clear an earlier uncertain submission, and local expiration alone cannot prove an accepted mint authorization is gone. A confirmed offer missing from API inventory is not reposted; its principal stays reserved. Other auctions can use the remaining capacity. A pending signed transaction retains ownership. Simulation mode never submits
+inventory. Historical auctions with live commitments still participate in maintenance. Unknown POST outcomes of a new offer retry only the original immutable request. A definite rejection of the first POST clears that unsent intent. Rejection of a retry does not clear an earlier uncertain submission, and local expiration alone cannot prove an accepted mint authorization is gone. A confirmed offer missing from API inventory is not reposted; its principal stays reserved. Other auctions can use the remaining capacity. A pending signed transaction retains ownership. Simulation mode never submits
 or cancels offers.
 
 `AWAITING_MINT` is readiness, not funding completion. The provider reads the native
@@ -216,9 +244,21 @@ shared caller/sender discovery, configured policy/account binding, grouped recip
 cross-account rejection, reorgs, invalid accounts and failure before API mutation.
 AccessManager tests cover immediate, missing, delayed and revoked grants, RPC and
 decode failures, and reorgs after permission reads. Multi-auction tests cover shared cash, separate pair budgets, partial remaining capacity, RAM retry identity and cancellation isolation.
+Offer tests cover the shared price at both policy precisions with the mainnet partial
+consumption, expiration from the solve start, growing and re-pricing an open offer,
+unresolved and refused updates, and re-bidding after the bot's own cancellation.
 Regression tests also cover committed funding gates, exact raw JSON rate periods,
 offers without a permission service, on-chain pair discovery, historical filtering, negative membership memoization,
 full auction scans before bidding, maintenance before optional RPC failure and zero-budget
 cancellation ownership.
 Authenticated live-provider approval, enrollment and mainnet minting require
 separate validation; local fixtures do not establish them.
+
+## Open items
+
+- [ ] Confirm with 3F that a POST under an existing nonce updates an unsigned API-key
+      PUSH offer. 3F confirmed it for signed PULL offers (`docs/3F-PLAN.md`); their API
+      text says a signed PUSH retry must carry identical terms. If 3F refuses the update, the bot logs it once
+      per offer and keeps the offer at its listed terms.
+- [ ] Confirm with 3F whether an accepted offer's mint lease is cut short when the
+      offer's `expiration` passes. The contract does not check it.

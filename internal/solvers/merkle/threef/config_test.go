@@ -3,6 +3,7 @@ package threef
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -70,6 +71,26 @@ func TestConfigRequiresOneExecutorAndRejectsArray(t *testing.T) {
 			_, err := parseConfig(configNode(t, strings.Replace(validConfig, entry, tc.value, 1)))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("wanted %q got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestOfferExpiryBuffer(t *testing.T) {
+	for _, tc := range []struct {
+		name, line string
+		want       time.Duration
+		wantErr    bool
+	}{
+		{"default covers solve slack and the mint lease", "", 4 * time.Hour, false},
+		{"configured", "offerExpiryBuffer: 90m\n", 90 * time.Minute, false},
+		{"not a duration", "offerExpiryBuffer: soon\n", 0, true},
+		{"not positive", "offerExpiryBuffer: 0s\n", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseConfig(configNode(t, validConfig+tc.line))
+			if (err != nil) != tc.wantErr || cfg.offerExpiryBuffer != tc.want {
+				t.Fatalf("buffer = %s, err = %v", cfg.offerExpiryBuffer, err)
 			}
 		})
 	}

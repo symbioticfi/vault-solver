@@ -11,6 +11,7 @@ import (
 
 	"github.com/symbioticfi/vault-solver/api/threef"
 	"github.com/symbioticfi/vault-solver/internal/solvers/bridgefacilitator/strategies/types"
+	threefrates "github.com/symbioticfi/vault-solver/internal/threef"
 )
 
 // buildSignedOffer signs a trusted strategy execution offer. Strategy owns pricing and sizing; solver
@@ -86,11 +87,5 @@ func (s *Solver) buildSignedOffer(
 // A missing or past solve_start_time retains the now+buffer floor.
 // The buffer is long enough to cover a full auction solve window plus slack.
 func offerExpiration(av auctionView, buffer time.Duration, now time.Time) *big.Int {
-	exp := now.Add(buffer)
-	if s, ok := av.dto.GetSolveStartTimeOk(); ok && s != nil && *s != "" {
-		if t, err := time.Parse(time.RFC3339, *s); err == nil && t.After(now) {
-			exp = t.Add(buffer)
-		}
-	}
-	return big.NewInt(exp.Unix())
+	return big.NewInt(threefrates.OfferExpiration(av.dto.GetSolveStartTime(), buffer, now).Unix())
 }

@@ -133,7 +133,7 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	if cfg.Mode == "send" {
 		k.Sender = manager.Sender(Name)
 	}
-	bot := &offerBot{Client: api, Send: cfg.Mode == "send"}
+	bot := &offerBot{Client: api, Send: cfg.Mode == "send", ExpiryBuffer: cfg.offerExpiryBuffer}
 	workflow := &offerWorkflow{planner: planner, strategy: strategy, policy: policy, api: api, bot: bot}
 	return &Solver{keeper: k, offers: workflow}, nil
 }
