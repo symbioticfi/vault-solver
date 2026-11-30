@@ -93,7 +93,7 @@ func (s *Solver) pollAwardBatchWithin(ctx context.Context, limit int, promote bo
 	if len(unreserved) != 0 {
 		listed, refreshErr = s.awardDiscounts(refresh)
 		if refreshErr == nil {
-			_, refreshErr = s.planAwards(refresh, unreserved, listed.Discounts, observed, true)
+			_, refreshErr = s.planAwardList(refresh, unreserved, listed.Discounts, observed, true, false, 1)
 		}
 	}
 	if refreshErr == nil {
@@ -163,14 +163,6 @@ func reasonKey(reason string) string {
 		}
 		return "#"
 	})
-}
-
-func (s *Solver) planAwards(ctx context.Context, rows []rfqbackend.OrdersResponseOrdersInner, listed []discounts.ListItem, observed filler.Observation, reserve bool) (*filler.Intent, error) {
-	intents, err := s.planAwardList(ctx, rows, listed, observed, reserve, false, 1)
-	if len(intents) == 0 {
-		return nil, err
-	}
-	return intents[0], err
 }
 
 func (s *Solver) planAwardList(ctx context.Context, rows []rfqbackend.OrdersResponseOrdersInner, listed []discounts.ListItem, observed filler.Observation, reserve, promote bool, limit int) ([]*filler.Intent, error) {

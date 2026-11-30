@@ -523,22 +523,15 @@ is returned, and Iris pulls the bond from the account at `take`.
   simulates the recipe (which draws any bond shortfall from the curator's funding venues) for
   the passing markets, sends the cheapest
   that passes, and returns the quote once the receipt shows the digest is valid. Iris uses
-  the SDK's default fee policy. The signature field is 65 zero bytes. Firm quotes wait for
-  signing capacity within their response budget. Concurrent requests with compatible on-chain
-  routes and sufficient combined bond funding can share one transaction. Repeated deliveries of the same in-flight payload
-  share their signing attempt.
-- Compatible firm quotes share a multicall. Independent quotes on different routes can use
-  separate transactions with consecutive nonces from the same signer in the target block.
-- The sender may use an access list when the read RPC verifies that it saves gas and preserves
-  return data and logs. Merkle senders on Ethereum mainnet submit signed transactions through
-  the SDK's built-in builder network. Ordered groups travel in one bundle. These senders use
-  `rpcUrl` for nonce, funding and receipt reads.
-  With the built-in routes, fresh standalone sends without a business deadline or fixed target
-  also get one attempt via Flashbots Protect Fast and MEV Blocker Fast. Flashbots gets a two-block
-  cap. MEV Blocker Fast has no block cap field.
-  Set `chain.bundleRelayUrls` to replace the built-in list.
-  `chain.bundleAuthKeyEnv` can supply a persistent bundle
-  authentication identity separate from the transaction signer.
+  the SDK's default fee policy. Firm requests wait within their response budget. Compatible
+  calls share a multicall and independent calls use consecutive nonces in one target block.
+  Identical in-flight requests share their attempt. The signature field is 65 zero bytes.
+- Merkle senders use the SDK's mainnet builders and access-list comparison. They read
+  nonce, funding and receipts through `rpcUrl`. Set `chain.bundleRelayUrls` to replace
+  the built-in routes and `chain.bundleAuthKeyEnv` for a persistent authentication identity.
+  Built-in delivery adds one Flashbots Protect Fast and MEV Blocker Fast attempt for
+  fresh standalone sends without a business deadline or fixed target. Flashbots has a
+  two-block cap. MEV Blocker Fast exposes no block cap.
 - `POST /quote/indicative` returns the same terms unsigned, after the same checks and a
   simulation of the signing recipe within `txManager.maxGas` (nothing is sent), all in one RPC batch. Declines are `404` with a
   `reasons` entry, such as `no_market`, `above_market_limits`, `rate_above_max_fixed_rate`

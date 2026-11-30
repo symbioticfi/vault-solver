@@ -218,12 +218,11 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 	}
 	if requiresTxManager {
 		if cfg.Chain.WriteRPCURL != "" {
-			sender, closeSender, err := chainClient.WithWriteRPC(runCtx, cfg.Chain.WriteRPCURL, time.Duration(cfg.Chain.RPCAttemptTimeoutMs)*time.Millisecond, rpcMetrics)
+			closeSender, err := nativeChain.SetWriteRPC(runCtx, cfg.Chain.WriteRPCURL, time.Duration(cfg.Chain.RPCAttemptTimeoutMs)*time.Millisecond, rpcMetrics)
 			if err != nil {
 				return err
 			}
 			defer closeSender()
-			nativeChain = *sender
 		}
 		if err := cfg.ValidateTxManager(); err != nil {
 			return errors.Errorf("invalid config %q: %w", configPath, err)

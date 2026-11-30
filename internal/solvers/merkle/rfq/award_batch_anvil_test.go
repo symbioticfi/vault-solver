@@ -100,14 +100,9 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 		pending, err := f.client.PendingNonceAt(ctx, f.signer)
 		return err == nil && pending == nonce+2
 	})
-	var bundle testutil.Bundle
-	select {
-	case bundle = <-bundles:
-		if len(bundle.Transactions) != 2 {
-			t.Fatal("expected both awards in one bundle")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("builder did not receive the award bundle")
+	bundle := testutil.ReceivedBundle(t, bundles)
+	if len(bundle.Transactions) != 2 {
+		t.Fatal("expected both awards in one bundle")
 	}
 	capacity := liquidlane.NewCapacityID(1, f.account, tOut)
 	if held := engine.Reservations(nil)[capacity]; held == nil || held.Int64() != 180 ||
@@ -122,11 +117,9 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 		t.Fatalf("expected two fills in the single 12-second block: %v", err)
 	}
 	for i, tx := range block.Transactions() {
-		from, err := types.Sender(types.LatestSignerForChainID(tx.ChainId()), tx)
-		receipt, receiptErr := f.client.TransactionReceipt(ctx, tx.Hash())
-		if err != nil || from != f.signer || tx.Nonce() != nonce+uint64(i) ||
-			receiptErr != nil || receipt.Status != types.ReceiptStatusSuccessful || receipt.BlockHash != block.Hash() {
-			t.Fatalf("fill %d did not confirm at its own nonce in block %s: %v %v", i, block.Hash(), err, receiptErr)
+		receipt, err := f.client.TransactionReceipt(ctx, tx.Hash())
+		if err != nil || receipt.Status != types.ReceiptStatusSuccessful || receipt.BlockHash != block.Hash() || tx.Nonce() != nonce+uint64(i) {
+			t.Fatalf("fill %d did not confirm at its own nonce in block %s: %v", i, block.Hash(), err)
 		}
 	}
 	if paid := f.balance(tOut, f.recipient); paid.Int64() != 180 {

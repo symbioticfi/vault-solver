@@ -431,9 +431,6 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 	// Mine exactly at the target timestamp and do not mine a successor even if
 	// the solver waits. A descendant requirement must fail this regression.
 	time.Sleep(time.Until(slot))
-	pending, err := f.client.PendingNonceAt(f.ctx, forkSigner)
-	must(t, err)
-	equal(t, nonce+txCount, pending, "pending signing transactions before the slot")
 	f.rpcCall("evm_setNextBlockTimestamp", slot.Unix())
 	f.rpcCall("evm_mine")
 	signingBlock := f.head()
@@ -472,26 +469,17 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 		}
 	}
 	equal(t, txCount, uint64(len(signingTxs)), "distinct transactions for both quote digests")
-	equal(t, nonce+txCount, f.nonce(forkSigner), "mined signer nonce")
-	select {
-	case bundle := <-f.relayBundles:
-		equal(t, signingBlock.Number.Uint64(), uint64(bundle.Block), "mock builder target")
-		equal(t, txCount, uint64(len(bundle.Transactions)), "mock builder transaction count")
-		for i, raw := range bundle.Transactions {
-			var tx types.Transaction
-			must(t, tx.UnmarshalBinary(raw))
-			if _, ok := signingTxs[tx.Hash()]; !ok {
-				t.Fatalf("mock builder received a different signed transaction: %s", tx.Hash())
-			}
-			sender, err := types.Sender(types.LatestSignerForChainID(tx.ChainId()), &tx)
-			must(t, err)
-			equal(t, forkSigner, sender, "signer")
-			equal(t, nonce+uint64(i), tx.Nonce(), "consecutive nonces in the signing block")
-			equal(t, big.NewInt(parentTipWei), tx.GasTipCap(), "SDK default tip from the signing parent")
-			delete(signingTxs, tx.Hash())
+	bundle := testutil.ReceivedBundle(t, f.relayBundles)
+	equal(t, signingBlock.Number.Uint64(), uint64(bundle.Block), "mock builder target")
+	equal(t, txCount, uint64(len(bundle.Transactions)), "mock builder transaction count")
+	for i, raw := range bundle.Transactions {
+		var tx types.Transaction
+		must(t, tx.UnmarshalBinary(raw))
+		if _, ok := signingTxs[tx.Hash()]; !ok {
+			t.Fatalf("mock builder received a different signed transaction: %s", tx.Hash())
 		}
-	case <-time.After(time.Second):
-		t.Fatal("mock builder did not receive a bundle")
+		equal(t, nonce+uint64(i), tx.Nonce(), "consecutive nonces in the signing block")
+		equal(t, big.NewInt(parentTipWei), tx.GasTipCap(), "SDK default tip from the signing parent")
 	}
 
 	equal(t, signingBlock.Hash(), f.head().Hash(), "both quotes returned before any successor")

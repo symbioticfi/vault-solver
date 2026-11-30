@@ -3,15 +3,17 @@
 package testutil
 
 import (
-	"encoding/json"
-	"io"
-	"net/http"
+	"context"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/go-errors/errors"
 )
 
 type Bundle struct {
@@ -19,43 +21,55 @@ type Bundle struct {
 	Transactions []hexutil.Bytes `json:"txs"`
 }
 
+type bundleRelay struct {
+	anvil    *ethclient.Client
+	accepted chan<- Bundle
+}
+
+func (r bundleRelay) SendBundle(ctx context.Context, bundle Bundle) (common.Hash, error) {
+	if len(bundle.Transactions) == 0 {
+		return common.Hash{}, errors.New("empty test bundle")
+	}
+	for _, raw := range bundle.Transactions {
+		var tx types.Transaction
+		if err := tx.UnmarshalBinary(raw); err != nil {
+			return common.Hash{}, err
+		}
+		if err := r.anvil.SendTransaction(ctx, &tx); err != nil {
+			return common.Hash{}, err
+		}
+	}
+	if r.accepted == nil {
+		return common.Hash{1}, nil
+	}
+	select {
+	case r.accepted <- bundle:
+		return common.Hash{1}, nil
+	case <-ctx.Done():
+		return common.Hash{}, ctx.Err()
+	}
+}
+
 // BundleRelay records accepted bundles and submits their bytes to local Anvil.
 func BundleRelay(t *testing.T, client *ethclient.Client, accepted chan<- Bundle) string {
 	t.Helper()
-	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Method string    `json:"method"`
-			Params [1]Bundle `json:"params"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			http.Error(w, "invalid request", http.StatusBadRequest)
-			return
-		}
-		if request.Method == "web3_clientVersion" {
-			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":"mock-builder"}`)
-			return
-		}
-		bundle := request.Params[0]
-		if request.Method != "eth_sendBundle" || len(bundle.Transactions) == 0 {
-			http.Error(w, "invalid bundle", http.StatusBadRequest)
-			return
-		}
-		for _, raw := range bundle.Transactions {
-			var tx types.Transaction
-			if err := tx.UnmarshalBinary(raw); err != nil || client.SendTransaction(r.Context(), &tx) != nil {
-				http.Error(w, "Anvil rejected the transaction", http.StatusBadRequest)
-				return
-			}
-		}
-		if accepted != nil {
-			select {
-			case accepted <- bundle:
-			case <-r.Context().Done():
-				return
-			}
-		}
-		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"bundleHash":"0x0100000000000000000000000000000000000000000000000000000000000000"}}`)
-	}))
-	t.Cleanup(relay.Close)
-	return relay.URL
+	relay := rpc.NewServer()
+	if err := relay.RegisterName("eth", bundleRelay{client, accepted}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(relay)
+	t.Cleanup(relay.Stop)
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func ReceivedBundle(t *testing.T, accepted <-chan Bundle) Bundle {
+	t.Helper()
+	select {
+	case bundle := <-accepted:
+		return bundle
+	case <-time.After(time.Second):
+		t.Fatal("mock builder did not receive a bundle")
+		return Bundle{}
+	}
 }

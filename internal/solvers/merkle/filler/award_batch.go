@@ -62,21 +62,25 @@ func (e *Engine) submitAwards(ctx context.Context, sender transaction.ExecutionG
 
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
-	remaining, included := len(active), false
-	for remaining > 0 && ctx.Err() == nil {
-		for i, ticket := range tickets {
-			intent := active[i]
-			if intent == nil || !e.pollAward(ctx, intent, ticket, &included) {
+	included := false
+	for ctx.Err() == nil {
+		waiting := false
+		for i, intent := range active {
+			if intent == nil {
 				continue
 			}
-			active[i] = nil
-			remaining--
-		}
-		if remaining > 0 {
-			select {
-			case <-ctx.Done():
-			case <-ticker.C:
+			if e.pollAward(ctx, intent, tickets[i], &included) {
+				active[i] = nil
+			} else {
+				waiting = true
 			}
+		}
+		if !waiting {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
 		}
 	}
 	return included

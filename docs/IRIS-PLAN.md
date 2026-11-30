@@ -153,18 +153,12 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is Â
   mainnet slots this needs IRIS to raise our coordinator timeout to roughly 25-30 s.
 - Signing fees. Iris uses the SDK's default fee policy. The initial priority
   fee uses the latest block's 50th-percentile reward, with a minimum of 1 wei.
-  Iris opts into the SDK's access-list comparison and single-block bundle delivery.
-  The SDK compares gas, return data and logs before using the list, sends the same
-  signed bytes to the SDK's regional and multiplexed builder routes, and confirms the
-  canonical receipt.
-- Admission. Firm handlers use the SDK's deadline-aware batch queue. Iris picks the
-  target slot and quote deadlines after the SDK grants the lane. The SDK composes
-  and simulates a shared AccessManager or same-executor multicall. Calls that need
-  distinct routes can use consecutive nonces from the same signer in the target
-  block. A shared relay target carries them in an ordered bundle. Iris selects each
-  quote and reserves its bond, keeping the reserve for confirmed or uncertain
-  signatures. A retry of an identical request body shares its in-flight attempt,
-  including after cancellation of the first HTTP connection.
+  Iris uses the SDK's access-list comparison and regional bundle delivery.
+- Admission. Iris picks the slot after the SDK grants the signing lane. The SDK
+  simulates compatible multicalls and sends independent calls with consecutive
+  nonces in one bundle. Iris prices each quote and reserves its bond through
+  confirmation or uncertainty. Identical in-flight requests share an attempt
+  even if the first HTTP connection closes.
 - Exposure. The curator's standing Iris allowance is the on-chain cap on bonds Iris can
   pull: every taken quote's loss is at most its bond, and Iris pulls nothing else from the
   solver. The recipe tops cash up only to the current bond, so two open quotes could share

@@ -118,16 +118,14 @@ func DialWithMetrics(
 	}, nil
 }
 
-// WithWriteRPC returns a sender view with its own write client. The returned
-// closer owns only the new connection. The caller still owns the original client.
-func (c *Client) WithWriteRPC(ctx context.Context, url string, timeout time.Duration, metrics *RPCMetrics) (*Client, func(), error) {
+// SetWriteRPC configures a sender view before use and returns the new connection's closer.
+func (c *Client) SetWriteRPC(ctx context.Context, url string, timeout time.Duration, metrics *RPCMetrics) (func(), error) {
 	wc, err := dialWriteClient(ctx, url, c.chainID, true, timeout, metrics)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	sender := *c
-	sender.writeClient = wc
-	return &sender, wc.Close, nil
+	c.writeClient = wc
+	return wc.Close, nil
 }
 
 func dialWriteClient(ctx context.Context, endpoint string, readID *big.Int, verify bool, timeout time.Duration, metrics *RPCMetrics) (*ethclient.Client, error) {

@@ -19,9 +19,8 @@ const (
 )
 
 type firmPlan struct {
-	market Market
-	quote  Quote
-	call   recipes.RoutedExecution
+	candidate
+	call recipes.RoutedExecution
 }
 
 func (s *Solver) firmQuote(ctx context.Context, r request, eligible []candidate) (quoteResponse, error) {
@@ -123,7 +122,7 @@ func (s *Solver) planFirm(ctx context.Context, eligible []candidate, head *types
 		return firmPlan{}, err
 	}
 	s.reserve(chosen.quote)
-	return firmPlan{market: chosen.market, quote: chosen.quote, call: recipes.RoutedExecution{
+	return firmPlan{candidate: chosen, call: recipes.RoutedExecution{
 		Call: call, ThroughAccessManager: chosen.market.prepared.Snapshot.Caller != s.signer,
 	}}, nil
 }
