@@ -365,8 +365,9 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	})
 }
 
-// TestForkIrisSignsBatchIn12SecondSlot mines one 12-second slot using the
-// production response window. No descendant block is available before the replies.
+// TestForkIrisSignsBatchIn12SecondSlot runs each delivery path with a 12-second
+// slot and the production response window. The test waits for both replies
+// before mining another block.
 func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 	endpoint := os.Getenv("ETH_RPC_URL_MAINNET")
 	if endpoint == "" {
@@ -374,6 +375,8 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 	}
 	f := newForkEVM(t, endpoint)
 	f.setup()
+	// Give Morpho a direct route while Aave continues through the AccessManager.
+	f.send(forkAdmin, f.morpho, executorBinding.PackSetCaller(forkSigner))
 	f.setUSDC(forkAccount, big.NewInt(10_000e6))
 	timing := Timing{
 		BlockTime: defaultBlockTime, SubmitLead: defaultSubmitLead, QuoteTTL: defaultQuoteTTL,
@@ -381,6 +384,12 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 	}
 	f.startSolverWithTiming(timing)
 
+	t.Run("multicall", func(t *testing.T) { f.signIn12SecondSlot(t, timing, false) })
+	t.Run("separate transactions", func(t *testing.T) { f.signIn12SecondSlot(t, timing, true) })
+}
+
+func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool) {
+	t.Helper()
 	f.rpcCall("evm_setAutomine", false)
 	parentTime := max(time.Now().Unix()+1, int64(f.head().Time)+1)
 	f.rpcCall("evm_setNextBlockTimestamp", parentTime)
@@ -399,8 +408,13 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 	replies := make(chan reply, 2)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	for _, id := range []string{"first-in-slot", "second-in-slot"} {
-		request := f.request(id)
+	requests := []quoteRequest{f.request("first-in-slot"), f.request("second-in-slot")}
+	txCount := uint64(1)
+	if separate {
+		requests[1].VenueBitmap, requests[1].Debt, requests[1].Duration = "2", "4000000000", strconv.Itoa(7*86400)
+		txCount = 2
+	}
+	for _, request := range requests {
 		wg.Go(func() {
 			status, body := f.post(t, "/quote", request, forkAuthValue)
 			replies <- reply{request: request, status: status, body: body, at: time.Now()}
@@ -411,14 +425,15 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 	time.Sleep(time.Until(slot))
 	pending, err := f.client.PendingNonceAt(f.ctx, forkSigner)
 	must(t, err)
-	equal(t, nonce+1, pending, "one pending signing transaction before the slot")
+	equal(t, nonce+txCount, pending, "pending signing transactions before the slot")
 	f.rpcCall("evm_setNextBlockTimestamp", slot.Unix())
 	f.rpcCall("evm_mine")
 	signingBlock := f.head()
 	equal(t, parent.Number.Uint64()+1, signingBlock.Number.Uint64(), "first block after the parent")
 	equal(t, uint64(slot.Unix()), signingBlock.Time, "12-second slot timestamp")
 
-	var signingTx, previousDigest common.Hash
+	signingTxs := make(map[common.Hash]struct{})
+	var previousDigest common.Hash
 	for range 2 {
 		select {
 		case answer := <-replies:
@@ -441,17 +456,29 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 			})
 			must(t, err)
 			equal(t, 1, len(logs), "one matching signature log in the signing block")
-			if signingTx == (common.Hash{}) {
-				signingTx = logs[0].TxHash
-			}
-			equal(t, signingTx, logs[0].TxHash, "both signatures share one transaction")
+			signingTxs[logs[0].TxHash] = struct{}{}
 			t.Logf("quote %s confirmed %s after slot start, with %s left in the response window",
 				answer.request.RequestID, answer.at.Sub(slot), deadline.Sub(answer.at))
 		case <-time.After(time.Until(slot.Add(timing.ResponseBudget))):
 			t.Fatalf("no quote reply before the test budget\n%s", f.logs.String())
 		}
 	}
-	equal(t, nonce+1, f.nonce(forkSigner), "single mined signing transaction")
+	equal(t, txCount, uint64(len(signingTxs)), "distinct transactions for both quote digests")
+	equal(t, nonce+txCount, f.nonce(forkSigner), "mined signer nonce")
+	block, err := f.client.BlockByHash(f.ctx, signingBlock.Hash())
+	must(t, err)
+	var found uint64
+	for _, tx := range block.Transactions() {
+		if _, ok := signingTxs[tx.Hash()]; !ok {
+			continue
+		}
+		sender, err := types.Sender(types.LatestSignerForChainID(tx.ChainId()), tx)
+		must(t, err)
+		equal(t, forkSigner, sender, "signer")
+		equal(t, nonce+found, tx.Nonce(), "consecutive nonces in the signing block")
+		found++
+	}
+	equal(t, txCount, found, "number of signing transactions in the block")
 	equal(t, signingBlock.Hash(), f.head().Hash(), "both quotes returned before any successor")
 }
 

@@ -161,7 +161,9 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is Â
   canonical receipt.
 - Admission. Firm handlers use the SDK's deadline-aware batch queue. Iris picks the
   target slot and quote deadlines after the SDK grants the lane. The SDK composes
-  and simulates a shared AccessManager or same-executor multicall. Iris selects each
+  and simulates a shared AccessManager or same-executor multicall. Calls that need
+  distinct routes can use consecutive nonces from the same signer in the target
+  block. A shared relay target carries them in an ordered bundle. Iris selects each
   quote and reserves its bond, keeping the reserve for confirmed or uncertain
   signatures. A retry of an identical request body shares its in-flight attempt,
   including after cancellation of the first HTTP connection.

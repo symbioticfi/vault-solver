@@ -162,17 +162,17 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 		if len(cfg.Chain.BundleRelayURLs) != 0 && cfg.Chain.BundleAuthKeyEnv != "" && authKey == "" {
 			return nil, errors.Errorf("bundle authentication key %s is empty", cfg.Chain.BundleAuthKeyEnv)
 		}
-		bundles, err := merkletransaction.NewBundleBroadcaster(cfg.Chain.BundleRelayURLs, authKey)
+		bundles, err := merkletransaction.NewBundleGroupBroadcaster(cfg.Chain.BundleRelayURLs, authKey)
 		if err != nil {
 			return nil, err
 		}
 		manager, err := merkletransaction.New(chainClient, sgnr, chainClient.ChainID(), merkletransaction.Config{
-			Confirmations:       cfg.TxManager.Confirmations,
-			MaxFeeGwei:          cfg.TxManager.MaxFeeGwei,
-			MaxGas:              cfg.TxManager.MaxGas,
-			ReplacementInterval: time.Duration(cfg.TxManager.ReplacementIntervalMs) * time.Millisecond,
-			ShutdownTimeout:     time.Duration(cfg.TxManager.ShutdownTimeoutMs) * time.Millisecond,
-			BroadcastBundle:     bundles,
+			Confirmations:        cfg.TxManager.Confirmations,
+			MaxFeeGwei:           cfg.TxManager.MaxFeeGwei,
+			MaxGas:               cfg.TxManager.MaxGas,
+			ReplacementInterval:  time.Duration(cfg.TxManager.ReplacementIntervalMs) * time.Millisecond,
+			ShutdownTimeout:      time.Duration(cfg.TxManager.ShutdownTimeoutMs) * time.Millisecond,
+			BroadcastBundleGroup: bundles,
 		}, log)
 		if err != nil {
 			return nil, errors.Errorf("configure Merkle transaction manager: %w", err)

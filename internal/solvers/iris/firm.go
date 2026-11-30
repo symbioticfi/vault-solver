@@ -81,8 +81,9 @@ func (s *Solver) openFirm(ctx context.Context) (transaction.BatchWindow[[]candid
 	slot := time.Unix(int64(inclusion), 0)
 	windowEnds := slot.Add(s.cfg.Timing.DeadlineWindow)
 	return transaction.BatchWindow[[]candidate, firmPlan]{
-		SubmitBy: slot,
-		BatchBy:  slot.Add(-s.cfg.Timing.SubmitLead / 2),
+		SubmitBy:             slot,
+		BatchBy:              slot.Add(-s.cfg.Timing.SubmitLead / 2),
+		SeparateTransactions: true,
 		Prepare: func(ctx context.Context, eligible []candidate) (firmPlan, error) {
 			return s.planFirm(ctx, eligible, head, deadline)
 		},

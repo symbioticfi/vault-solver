@@ -527,9 +527,11 @@ is returned, and Iris pulls the bond from the account at `take`.
   response budget. Concurrent requests with compatible on-chain routes and sufficient combined
   bond funding can share one transaction. Repeated deliveries of the same in-flight payload
   share their signing attempt.
+- Compatible firm quotes share a multicall. Independent quotes on different routes can use
+  separate transactions with consecutive nonces from the same signer in the target block.
 - The sender may use an access list when the read RPC verifies that it saves gas and preserves
-  return data and logs. Optional `chain.bundleRelayUrls` submit the same signed transaction to
-  additional private builders for one block. `chain.bundleAuthKeyEnv` names the separate
+  return data and logs. Optional `chain.bundleRelayUrls` submit the signed transactions in
+  order to additional private builders for one block. `chain.bundleAuthKeyEnv` names the separate
   Flashbots request authentication key when a relay requires it.
 - `POST /quote/indicative` returns the same terms unsigned, after the same checks and a
   simulation of the signing recipe within `txManager.maxGas` (nothing is sent), all in one RPC batch. Declines are `404` with a
