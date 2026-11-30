@@ -225,7 +225,7 @@ would bypass the allowance cap.
    claim executor with a logged reason, and reports `/ready`.
 3. Auth: a request without the configured header gets 401.
 4. Indicative quote: a request above the Morpho caps goes to Aave; the bond equals the
-   BLM requirement read independently, padded like the recipe; nothing is sent.
+   BLM requirement read independently; nothing is sent.
 5. Firm quote: the recipe withdraws exactly the bond from Aave; a 65-byte zero signature
    and a deadline inside the coordinator window.
 6. Coordinator checks, reproduced: the digest computed independently from the Iris domain

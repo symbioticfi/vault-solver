@@ -83,11 +83,13 @@ func (s *Solver) quote(ctx context.Context, r request, indicative bool) (quoteRe
 		return quoteResponse{}, err
 	}
 	// One firm quote at a time, so each one sees the capacity the previous one reserved.
+	release := func() {}
 	if !indicative {
 		if !s.firm.TryLock() {
 			return quoteResponse{}, declineWith("solver_busy", "another firm quote is being signed")
 		}
-		defer s.firm.Unlock()
+		release = sync.OnceFunc(s.firm.Unlock)
+		defer release()
 	}
 	nonce, err := randomNonce()
 	if err != nil {
@@ -157,6 +159,8 @@ func (s *Solver) quote(ctx context.Context, r request, indicative bool) (quoteRe
 	}
 	block, err := signedBlock(result)
 	if result.Reverted() {
+		// A reverted sign reserves nothing, so the next firm quote need not wait for the replay.
+		release()
 		err = &declined{venue: "solver", reason: "signature_reverted", cause: errors.Errorf("sign tx %s reverted on-chain (%s)",
 			result.Receipt.TxHash.Hex(), s.minedRevert(ctx, call, result.Receipt.BlockNumber))}
 	}
