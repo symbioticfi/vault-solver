@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -157,7 +158,11 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 		Horizon:              horizonConfig(cfg.TxManager.Horizon),
 	}, txMetrics, log)
 	merkleTransactions := sync.OnceValues(func() (*merkletransaction.Manager, error) {
-		bundles, err := chain.NewBundleBroadcaster(cfg.Chain.BundleRelayURLs, cfg.Chain.BundleAuthKeyEnv)
+		authKey := os.Getenv(cfg.Chain.BundleAuthKeyEnv)
+		if len(cfg.Chain.BundleRelayURLs) != 0 && cfg.Chain.BundleAuthKeyEnv != "" && authKey == "" {
+			return nil, errors.Errorf("bundle authentication key %s is empty", cfg.Chain.BundleAuthKeyEnv)
+		}
+		bundles, err := merkletransaction.NewBundleBroadcaster(cfg.Chain.BundleRelayURLs, authKey)
 		if err != nil {
 			return nil, err
 		}

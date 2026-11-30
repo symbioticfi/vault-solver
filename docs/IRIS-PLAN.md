@@ -155,17 +155,16 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is Â
   The manager takes the lower median of up to 20 blocks' 10th-percentile tips,
   with a 1 wei floor and a 0.1 gwei initial tip cap. The initial total fee cap is
   twice the next block's base fee plus that tip, subject to the manager's fee ceiling.
-  The quote confirmation window uses the existing manager. An access list is used only
-  after a bounded comparison verifies identical return data and logs at a lower gas cost.
-  Configured bundle relays receive the same signed bytes in parallel with the primary write
-  RPC. Bundles target one height, with their own expiry. The primary sender still tracks
-  the nonce and confirms the canonical receipt.
-- Admission. Firm handlers wait in a bounded queue while the SDK lane is in use. The worker
-  dates each batch for a fresh slot after it gets capacity. Concurrent quotes can share an
-  AccessManager multicall or a same-executor multicall when the combined call simulates
-  successfully. The worker reserves every bond as it builds the batch and keeps reserves
-  for confirmed or uncertain signatures. A retry of an identical request body shares its
-  in-flight attempt, including after cancellation of the first HTTP connection.
+  Iris opts into the SDK's access-list comparison and single-block bundle delivery.
+  The SDK compares gas, return data and logs before using the list, sends the same
+  signed bytes to configured relays and the primary write RPC, and confirms the
+  canonical receipt.
+- Admission. Firm handlers use the SDK's deadline-aware batch queue. Iris picks the
+  target slot and quote deadlines after the SDK grants the lane. The SDK composes
+  and simulates a shared AccessManager or same-executor multicall. Iris selects each
+  quote and reserves its bond, keeping the reserve for confirmed or uncertain
+  signatures. A retry of an identical request body shares its in-flight attempt,
+  including after cancellation of the first HTTP connection.
 - Exposure. The curator's standing Iris allowance is the on-chain cap on bonds Iris can
   pull: every taken quote's loss is at most its bond, and Iris pulls nothing else from the
   solver. The recipe tops cash up only to the current bond, so two open quotes could share

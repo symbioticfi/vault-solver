@@ -55,11 +55,9 @@ type chainReader interface {
 	recipes.Reader
 }
 
-// sender is the shared Merkle transaction manager's non-strict surface.
+// sender reports whether the transaction manager can accept work.
 type sender interface {
 	Available() bool
-	LaneReady() bool
-	SendAsync(ctx context.Context, req transaction.Request) (<-chan transaction.Result, bool)
 }
 
 // Solver serves the coordinator webhook. The market index is replaced whole by the refresh
@@ -79,8 +77,8 @@ type Solver struct {
 	// built holds the on-chain words the index was decoded from; only the refresh loop uses it.
 	built []common.Hash
 
-	// The firm worker reads the queue and holds bonds as it prepares signatures.
-	firmQueue    chan *firmJob
+	// The SDK worker prepares firm quotes; Iris owns their bond reservations.
+	firmQueue    *transaction.BatchQueue[[]candidate, firmPlan]
 	firmAttempts singleflight.Group
 	reservedMu   sync.Mutex
 	reservations []reservation
@@ -109,8 +107,9 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	s := &Solver{
 		cfg: cfg, chain: deps.Chain, chainID: deps.Chain.ChainID(), signer: deps.Signer.Address(), maxGas: deps.MaxGas,
 		source: source, sender: manager,
-		metrics: newMetrics(deps.Metrics), firmQueue: make(chan *firmJob, firmQueueSize),
+		metrics: newMetrics(deps.Metrics),
 	}
+	s.firmQueue = transaction.NewBatchQueue(manager, firmQueueSize, firmBatchSize, s.openFirm)
 	if s.authValue = os.Getenv(cfg.Server.AuthValueEnv); s.authValue == "" {
 		return nil, errors.Errorf("server.authValueEnv: %s is empty", cfg.Server.AuthValueEnv)
 	}
@@ -128,7 +127,7 @@ func (s *Solver) Run(ctx context.Context) error {
 		return errors.Errorf("listen %s: %w", server.Addr, err)
 	}
 	group, ctx := errgroup.WithContext(ctx)
-	group.Go(func() error { s.runFirm(ctx); return nil })
+	group.Go(func() error { s.firmQueue.Run(ctx); return nil })
 	group.Go(func() error {
 		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			return errors.Errorf("serve iris quotes: %w", err)
