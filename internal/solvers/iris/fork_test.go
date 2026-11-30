@@ -381,6 +381,10 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 		BlockTime: defaultBlockTime, SubmitLead: defaultSubmitLead, QuoteTTL: defaultQuoteTTL,
 		DeadlineWindow: defaultDeadlineWindow, ResponseBudget: defaultResponseBudget,
 	}
+	f.relayBundles = make(chan forkBundle, 2)
+	relay := httptest.NewServer(http.HandlerFunc(f.recordBundle))
+	t.Cleanup(relay.Close)
+	f.bundleRelayURL = relay.URL
 	f.startSolverWithTiming(timing)
 
 	t.Run("multicall", func(t *testing.T) { f.signIn12SecondSlot(t, timing, false) })
@@ -486,7 +490,53 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 		found++
 	}
 	equal(t, txCount, found, "number of signing transactions in the block")
+	select {
+	case bundle := <-f.relayBundles:
+		equal(t, signingBlock.Number.Uint64(), uint64(bundle.Block), "mock builder target")
+		equal(t, txCount, uint64(len(bundle.Transactions)), "mock builder transaction count")
+		for i, raw := range bundle.Transactions {
+			var tx types.Transaction
+			must(t, tx.UnmarshalBinary(raw))
+			if _, ok := signingTxs[tx.Hash()]; !ok {
+				t.Fatalf("mock builder received a different signed transaction: %s", tx.Hash())
+			}
+			equal(t, nonce+uint64(i), tx.Nonce(), "mock builder nonce order")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("mock builder did not receive a bundle")
+	}
+
 	equal(t, signingBlock.Hash(), f.head().Hash(), "both quotes returned before any successor")
+}
+
+type forkBundle struct {
+	Block        hexutil.Uint64  `json:"blockNumber"`
+	Transactions []hexutil.Bytes `json:"txs"`
+}
+
+func (f *forkEVM) recordBundle(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Method string        `json:"method"`
+		Params [1]forkBundle `json:"params"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	if req.Method == "web3_clientVersion" {
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"mock-builder"}`))
+		return
+	}
+	if req.Method != "eth_sendBundle" {
+		http.Error(w, "unknown request", http.StatusBadRequest)
+		return
+	}
+	select {
+	case f.relayBundles <- req.Params[0]:
+	case <-r.Context().Done():
+		return
+	}
+	_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"bundleHash":"0x0100000000000000000000000000000000000000000000000000000000000000"}}`))
 }
 
 type forkEVM struct {
@@ -495,6 +545,8 @@ type forkEVM struct {
 	rpc                       *rpc.Client
 	client                    *ethclient.Client
 	endpoint                  string
+	bundleRelayURL            string
+	relayBundles              chan forkBundle
 	artifacts                 map[string]forkArtifact
 	abis                      map[string]abi.ABI
 	iris, pool                abi.ABI
@@ -784,9 +836,14 @@ func (f *forkEVM) startSolverWithTiming(timing Timing) {
 	}
 	f.server = "127.0.0.1:" + strconv.Itoa(freePort(t))
 	f.metrics = "127.0.0.1:" + strconv.Itoa(freePort(t))
+	relayURLs := "[]"
+	if f.bundleRelayURL != "" {
+		relayURLs = "[" + strconv.Quote(f.bundleRelayURL) + "]"
+	}
 	config := `chain:
   rpcUrl: ` + f.endpoint + `
   chainId: 1
+  bundleRelayUrls: ` + relayURLs + `
 signer:
   keyEnv: IRIS_FORK_SIGNER_KEY
 txManager:

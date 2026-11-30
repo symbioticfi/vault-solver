@@ -155,7 +155,7 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is Â
   fee uses the latest block's 50th-percentile reward, with a minimum of 1 wei.
   Iris opts into the SDK's access-list comparison and single-block bundle delivery.
   The SDK compares gas, return data and logs before using the list, sends the same
-  signed bytes to configured relays and the primary write RPC, and confirms the
+  signed bytes to the SDK's regional and multiplexed builder routes and the primary write RPC, and confirms the
   canonical receipt.
 - Admission. Firm handlers use the SDK's deadline-aware batch queue. Iris picks the
   target slot and quote deadlines after the SDK grants the lane. The SDK composes

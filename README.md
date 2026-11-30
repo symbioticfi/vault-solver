@@ -530,9 +530,11 @@ is returned, and Iris pulls the bond from the account at `take`.
 - Compatible firm quotes share a multicall. Independent quotes on different routes can use
   separate transactions with consecutive nonces from the same signer in the target block.
 - The sender may use an access list when the read RPC verifies that it saves gas and preserves
-  return data and logs. Optional `chain.bundleRelayUrls` submit the signed transactions in
-  order to additional private builders for one block. `chain.bundleAuthKeyEnv` names the separate
-  Flashbots request authentication key when a relay requires it.
+  return data and logs. Merkle SDK senders on Ethereum mainnet also submit signed transactions to
+  the SDK's built-in builder network for the next block. A group travels in order.
+  Set `chain.bundleRelayUrls` to replace the built-in list or `[]` to disable
+  bundle delivery. `chain.bundleAuthKeyEnv` can supply a persistent bundle
+  authentication identity separate from the transaction signer.
 - `POST /quote/indicative` returns the same terms unsigned, after the same checks and a
   simulation of the signing recipe within `txManager.maxGas` (nothing is sent), all in one RPC batch. Declines are `404` with a
   `reasons` entry, such as `no_market`, `above_market_limits`, `rate_above_max_fixed_rate`

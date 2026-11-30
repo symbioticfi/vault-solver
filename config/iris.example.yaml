@@ -5,8 +5,9 @@
 chain:
   rpcUrl: ${ETH_RPC_URL_MAINNET}
   writeRpcUrl: ${WRITE_RPC_URL}
-  # Optional additional private builders or relays that accept eth_sendBundle.
-  # bundleRelayUrls: ["https://relay.flashbots.net"]
+  # Ethereum mainnet uses the SDK builder network by default.
+  # Set bundleRelayUrls to an explicit list of eth_sendBundle URLs to override it.
+  # bundleRelayUrls: [] # disable direct bundle delivery
   # bundleAuthKeyEnv: BUNDLE_AUTH_KEY
   chainId: 1
 signer:
