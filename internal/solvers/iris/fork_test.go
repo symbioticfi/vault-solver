@@ -87,6 +87,7 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	f.setup()
 	// Paused at startup: discovery must keep the other markets.
 	f.pause(f.morpho)
+	f.rpcCall("evm_setIntervalMining", forkBlockTime)
 	f.startSolver()
 
 	var firm, morphoFirm quoteResponse
@@ -387,7 +388,7 @@ func newForkEVM(t *testing.T, upstream string) *forkEVM {
 	f := &forkEVM{t: t, ctx: t.Context(), abis: map[string]abi.ABI{}, refresh: 2 * time.Second,
 		collateral: new(big.Int).Mul(big.NewInt(10), big.NewInt(1e18)), debt: big.NewInt(10_000e6), maxRate: big.NewInt(8e16)}
 	port := freePort(t)
-	args := []string{"--fork-url", upstream, "--block-time", strconv.Itoa(forkBlockTime), "--port", strconv.Itoa(port), "--silent"}
+	args := []string{"--fork-url", upstream, "--port", strconv.Itoa(port), "--silent"}
 	if block := os.Getenv("IRIS_FORK_BLOCK"); block != "" {
 		args = append(args, "--fork-block-number", block)
 	}
@@ -654,6 +655,7 @@ txManager:
   maxFeeGwei: 1000
 observability:
   addr: "` + f.metrics + `"
+  debug: true
 solvers:
   - name: iris
     config:
