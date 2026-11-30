@@ -151,6 +151,11 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is Â
   a market when `quoteTtl + responseSlack + blockTime` exceeds that bound.
 - Budget. A request handler waits at most `responseBudget` for the receipt. With 12 s
   mainnet slots this needs IRIS to raise our coordinator timeout to roughly 25-30 s.
+- Signing fees. The firm quote opts into the synchronizer's ordinary fee policy.
+  The manager takes the lower median of up to 20 blocks' 10th-percentile tips,
+  with a 1 wei floor and a 0.1 gwei initial tip cap. The initial total fee cap is
+  twice the next block's base fee plus that tip, subject to the manager's fee ceiling.
+  Broadcast, replacement and the quote confirmation window use the existing manager.
 - Exposure. The curator's standing Iris allowance is the on-chain cap on bonds Iris can
   pull: every taken quote's loss is at most its bond, and Iris pulls nothing else from the
   solver. The recipe tops cash up only to the current bond, so two open quotes could share

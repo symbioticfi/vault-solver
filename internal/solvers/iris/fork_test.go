@@ -144,6 +144,7 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	})
 	t.Run("5 firm quote funds the bond from Aave", func(t *testing.T) {
 		before, supplied := f.nonce(forkSigner), f.balance(forkAUSDC, forkAccount)
+		fromBlock := f.head().Number
 		equal(t, new(big.Int), f.balance(forkUSDC, forkAccount), "account starts without cash")
 		firmRequest = f.request("firm")
 		status, body := f.post(t, "/quote", firmRequest, forkAuthValue)
@@ -161,6 +162,20 @@ func TestForkIrisEndToEnd(t *testing.T) {
 		if f.nonce(forkSigner) != before+1 {
 			t.Fatal("firm quote must send exactly one transaction")
 		}
+		signed := f.quote(t, firmRequest, firm)
+		logs, err := f.client.FilterLogs(f.ctx, ethereum.FilterQuery{
+			FromBlock: fromBlock, Addresses: []common.Address{forkAccount},
+			Topics: [][]common.Hash{{f.abis["MerkleAccount"].Events["Sign"].ID}, {f.digest(t, signed)}},
+		})
+		must(t, err)
+		equal(t, 1, len(logs), "firm quote must have one mined signature")
+		tx, pending, err := f.client.TransactionByHash(f.ctx, logs[0].TxHash)
+		must(t, err)
+		if pending || tx.GasTipCap().Cmp(big.NewInt(100_000_000)) > 0 {
+			t.Fatalf("firm signing transaction pending=%t with tip %s wei", pending, tx.GasTipCap())
+		}
+		t.Logf("firm signing transaction confirmed with a %s wei tip and %ds of quote validity at response",
+			tx.GasTipCap(), mustInt(t, firm.Deadline)-received)
 		bond := f.expectedBond(firmRequest, firm)
 		equal(t, bond.String(), firm.Bond, "bond")
 		equal(t, bond, f.balance(forkUSDC, forkAccount), "the recipe withdrew exactly the bond")
