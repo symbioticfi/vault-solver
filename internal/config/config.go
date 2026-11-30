@@ -47,7 +47,7 @@ type ChainConfig struct {
 	// RPCFallbackURLs are additional HTTP(S) RPC endpoints tried, in order, when the primary `rpcUrl`
 	// is unavailable. All must be on the same chain. Optional; empty means no fallback.
 	RPCFallbackURLs []string `yaml:"rpcFallbackUrls,omitempty"`
-	// WriteRPCURL, when set, broadcasts signed transactions and supplies both startup nonce reads.
+	// WriteRPCURL, when set, serves native transaction broadcasts and nonce admission.
 	// Other reads stay on `rpcUrl`. Point this at the private/MEV-protected endpoint that accepts the
 	// fills so startup observes its private nonce lane. Optional; empty means `rpcUrl` serves both.
 	WriteRPCURL      string   `yaml:"writeRpcUrl,omitempty"`

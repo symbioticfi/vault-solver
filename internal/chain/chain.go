@@ -101,31 +101,11 @@ func DialWithMetrics(
 	// hide an ambiguous acceptance behind a later nonce-too-low response.
 	writeClient := ec
 	if writeEndpoint != "" {
-		write, wcErr := dialClient(ctx, []string{writeEndpoint}, rpcRoleWrite, attemptTimeout, rpcMetrics)
-		if wcErr != nil {
+		writeClient, err = dialWriteClient(ctx, writeEndpoint, id, writeRPCURL != "", attemptTimeout, rpcMetrics)
+		if err != nil {
 			ec.Close()
-			return nil, errors.Errorf("chain: dial write rpc: %w", wcErr)
+			return nil, err
 		}
-		wc := write.client
-		// An explicitly configured endpoint is an independent trust boundary and must prove it
-		// belongs to the read chain. Probing the implicit primary here would break read-only solvers
-		// that are running through a fallback while that primary is unavailable.
-		if writeRPCURL != "" {
-			writeID, writeIDErr := wc.ChainID(ctx)
-			if writeIDErr != nil {
-				wc.Close()
-				ec.Close()
-				return nil, errors.Errorf("chain: get write rpc chain id: %w", writeIDErr)
-			}
-			if writeID.Cmp(id) != 0 {
-				wc.Close()
-				ec.Close()
-				return nil, errors.Errorf(
-					"chain: write rpc chain id mismatch: read %s, write %s", id, writeID,
-				)
-			}
-		}
-		writeClient = wc
 	}
 
 	return &Client{
@@ -136,6 +116,38 @@ func DialWithMetrics(
 		chainID:     id,
 		multicall:   common.HexToAddress(multicallAddr),
 	}, nil
+}
+
+// WithWriteRPC returns a sender view with its own write client. The returned
+// closer owns only the new connection. The caller still owns the original client.
+func (c *Client) WithWriteRPC(ctx context.Context, url string, timeout time.Duration, metrics *RPCMetrics) (*Client, func(), error) {
+	wc, err := dialWriteClient(ctx, url, c.chainID, true, timeout, metrics)
+	if err != nil {
+		return nil, nil, err
+	}
+	sender := *c
+	sender.writeClient = wc
+	return &sender, wc.Close, nil
+}
+
+func dialWriteClient(ctx context.Context, endpoint string, readID *big.Int, verify bool, timeout time.Duration, metrics *RPCMetrics) (*ethclient.Client, error) {
+	write, err := dialClient(ctx, []string{endpoint}, rpcRoleWrite, timeout, metrics)
+	if err != nil {
+		return nil, errors.Errorf("chain: dial write rpc: %w", err)
+	}
+	wc := write.client
+	if verify {
+		writeID, err := wc.ChainID(ctx)
+		if err != nil {
+			wc.Close()
+			return nil, errors.Errorf("chain: get write rpc chain id: %w", err)
+		}
+		if writeID.Cmp(readID) != 0 {
+			wc.Close()
+			return nil, errors.Errorf("chain: write rpc chain id mismatch: read %s, write %s", readID, writeID)
+		}
+	}
+	return wc, nil
 }
 
 // Close closes the primary client and every separately dialed broadcast client exactly once.

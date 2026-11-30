@@ -530,10 +530,11 @@ is returned, and Iris pulls the bond from the account at `take`.
 - Compatible firm quotes share a multicall. Independent quotes on different routes can use
   separate transactions with consecutive nonces from the same signer in the target block.
 - The sender may use an access list when the read RPC verifies that it saves gas and preserves
-  return data and logs. Merkle SDK senders on Ethereum mainnet also submit signed transactions to
-  the SDK's built-in builder network for the next block. A group travels in order.
-  Set `chain.bundleRelayUrls` to replace the built-in list or `[]` to disable
-  bundle delivery. `chain.bundleAuthKeyEnv` can supply a persistent bundle
+  return data and logs. Merkle senders on Ethereum mainnet submit signed transactions through
+  the SDK's built-in builder network. Ordered groups travel in one bundle. These senders use
+  `rpcUrl` for nonce, funding and receipt reads.
+  Set `chain.bundleRelayUrls` to replace the built-in list.
+  `chain.bundleAuthKeyEnv` can supply a persistent bundle
   authentication identity separate from the transaction signer.
 - `POST /quote/indicative` returns the same terms unsigned, after the same checks and a
   simulation of the signing recipe within `txManager.maxGas` (nothing is sent), all in one RPC batch. Declines are `404` with a
@@ -1116,8 +1117,8 @@ retries; upstream timeouts and retries inside eRPC must be configured separately
 URL Basic credentials belong to each endpoint: fallback requests use the fallback's own userinfo,
 and receive no Authorization header when that URL has none.
 Normal signed broadcasts and latest mined admission nonce reads
-are pinned to `writeRpcUrl`, or the primary `rpcUrl` when it is omitted, and never fall over across
-endpoints. Every business transaction and its fee replacements use that write route.
+for the native manager are pinned to `writeRpcUrl`, or the primary `rpcUrl` when it is omitted, and never fall over across
+endpoints. Native fee replacements use the same route.
 Sender balance and nonce telemetry (the periodic account snapshot behind the `solver_bot_txmanager_account_*`
 metrics) always uses the read RPC, never `writeRpcUrl`, so a submission relay that rate-limits reads cannot
 stall it; broadcasts, admission nonce reads and replacement nonce checks reach the write endpoint.

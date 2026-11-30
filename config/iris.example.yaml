@@ -4,10 +4,8 @@
 # in RAM.
 chain:
   rpcUrl: ${ETH_RPC_URL_MAINNET}
-  writeRpcUrl: ${WRITE_RPC_URL}
   # Ethereum mainnet uses the SDK builder network by default.
   # Set bundleRelayUrls to an explicit list of eth_sendBundle URLs to override it.
-  # bundleRelayUrls: [] # disable direct bundle delivery
   # bundleAuthKeyEnv: BUNDLE_AUTH_KEY
   chainId: 1
 signer:

@@ -4,7 +4,10 @@ package rfq
 
 import (
 	"context"
+	"encoding/json"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -54,9 +57,43 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rpc struct {
+			Method string `json:"method"`
+			Params [1]struct {
+				Transactions []hexutil.Bytes `json:"txs"`
+			} `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		if rpc.Method == "web3_clientVersion" {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"mock-builder"}`))
+			return
+		}
+		if rpc.Method != "eth_sendBundle" || len(rpc.Params[0].Transactions) != 2 {
+			http.Error(w, "expected both awards in one bundle", http.StatusBadRequest)
+			return
+		}
+		for _, raw := range rpc.Params[0].Transactions {
+			var tx types.Transaction
+			if err := tx.UnmarshalBinary(raw); err != nil || f.client.SendTransaction(r.Context(), &tx) != nil {
+				http.Error(w, "invalid transaction", http.StatusBadRequest)
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"bundleHash":"0x0100000000000000000000000000000000000000000000000000000000000000"}}`))
+	}))
+	t.Cleanup(relay.Close)
+	router, err := transaction.NewBundleRouter(1, []string{relay.URL}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	log := testr.New(t)
 	manager, err := transaction.New(awardAnvilBackend{f.client}, signing, big.NewInt(1), transaction.Config{
-		MaxFeeGwei: 100, Confirmations: 1, PollInterval: 100 * time.Millisecond, ShutdownTimeout: 2 * time.Second,
+		BundleRouter: router, MaxFeeGwei: 100, Confirmations: 1, PollInterval: 100 * time.Millisecond, ShutdownTimeout: 2 * time.Second,
 	}, log)
 	if err != nil {
 		t.Fatal(err)

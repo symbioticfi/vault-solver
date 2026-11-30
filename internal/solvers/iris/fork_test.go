@@ -382,9 +382,6 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 		DeadlineWindow: defaultDeadlineWindow, ResponseBudget: defaultResponseBudget,
 	}
 	f.relayBundles = make(chan forkBundle, 2)
-	relay := httptest.NewServer(http.HandlerFunc(f.recordBundle))
-	t.Cleanup(relay.Close)
-	f.bundleRelayURL = relay.URL
 	f.startSolverWithTiming(timing)
 
 	t.Run("multicall", func(t *testing.T) { f.signIn12SecondSlot(t, timing, false) })
@@ -531,10 +528,24 @@ func (f *forkEVM) recordBundle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown request", http.StatusBadRequest)
 		return
 	}
-	select {
-	case f.relayBundles <- req.Params[0]:
-	case <-r.Context().Done():
-		return
+	bundle := req.Params[0]
+	for _, raw := range bundle.Transactions {
+		var tx types.Transaction
+		if err := tx.UnmarshalBinary(raw); err != nil {
+			http.Error(w, "invalid transaction", http.StatusBadRequest)
+			return
+		}
+		if err := f.client.SendTransaction(r.Context(), &tx); err != nil {
+			http.Error(w, "Anvil did not accept the transaction", http.StatusBadRequest)
+			return
+		}
+	}
+	if f.relayBundles != nil {
+		select {
+		case f.relayBundles <- bundle:
+		case <-r.Context().Done():
+			return
+		}
 	}
 	_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"bundleHash":"0x0100000000000000000000000000000000000000000000000000000000000000"}}`))
 }
@@ -545,7 +556,6 @@ type forkEVM struct {
 	rpc                       *rpc.Client
 	client                    *ethclient.Client
 	endpoint                  string
-	bundleRelayURL            string
 	relayBundles              chan forkBundle
 	artifacts                 map[string]forkArtifact
 	abis                      map[string]abi.ABI
@@ -836,14 +846,13 @@ func (f *forkEVM) startSolverWithTiming(timing Timing) {
 	}
 	f.server = "127.0.0.1:" + strconv.Itoa(freePort(t))
 	f.metrics = "127.0.0.1:" + strconv.Itoa(freePort(t))
-	relayURLs := "[]"
-	if f.bundleRelayURL != "" {
-		relayURLs = "[" + strconv.Quote(f.bundleRelayURL) + "]"
-	}
+	relay := httptest.NewServer(http.HandlerFunc(f.recordBundle))
+	t.Cleanup(relay.Close)
 	config := `chain:
   rpcUrl: ` + f.endpoint + `
   chainId: 1
-  bundleRelayUrls: ` + relayURLs + `
+  writeRpcUrl: http://127.0.0.1:1
+  bundleRelayUrls: [` + strconv.Quote(relay.URL) + `]
 signer:
   keyEnv: IRIS_FORK_SIGNER_KEY
 txManager:

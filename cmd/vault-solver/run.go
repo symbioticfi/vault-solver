@@ -115,14 +115,14 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 	log.Info("observability server listening", "addr", cfg.Observability.Addr)
 
 	// Chain client. rpcUrl is primary; rpcFallbackUrls (if any) are tried in order on failure.
-	// writeRpcUrl (if set) broadcasts transactions and supplies both startup nonce reads.
+	// The native manager opens its optional write endpoint after solver selection.
 	rpcMetrics, err := chain.NewRPCMetrics(metrics.Registerer())
 	if err != nil {
 		return err
 	}
 	rpcURLs := append([]string{cfg.Chain.RPCURL}, cfg.Chain.RPCFallbackURLs...)
 	chainClient, err := chain.DialWithMetrics(
-		ctx, rpcURLs, cfg.Chain.WriteRPCURL, cfg.Chain.MulticallAddress,
+		ctx, rpcURLs, "", cfg.Chain.MulticallAddress,
 		time.Duration(cfg.Chain.RPCAttemptTimeoutMs)*time.Millisecond, rpcMetrics,
 	)
 	if err != nil {
@@ -145,7 +145,8 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 	if err != nil {
 		return err
 	}
-	txm := txmanager.NewWithMetrics(chainClient, sgnr, chainClient.ChainID(), txmanager.Config{
+	nativeChain := *chainClient
+	txm := txmanager.NewWithMetrics(&nativeChain, sgnr, chainClient.ChainID(), txmanager.Config{
 		Confirmations:        cfg.TxManager.Confirmations,
 		MaxFeeGwei:           cfg.TxManager.MaxFeeGwei,
 		BroadcastTimeout:     time.Duration(cfg.TxManager.BroadcastTimeoutMs) * time.Millisecond,
@@ -165,6 +166,9 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 		bundles, err := merkletransaction.NewBundleRouter(cfg.Chain.ChainID, cfg.Chain.BundleRelayURLs, authKey)
 		if err != nil {
 			return nil, err
+		}
+		if cfg.Chain.ChainID == 1 && bundles == nil {
+			return nil, errors.New("Ethereum mainnet Merkle sending requires a bundle route")
 		}
 		manager, err := merkletransaction.New(chainClient, sgnr, chainClient.ChainID(), merkletransaction.Config{
 			Confirmations:       cfg.TxManager.Confirmations,
@@ -213,6 +217,14 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 		requiresMerkleTxManager = requiresMerkleTxManager || solver.RequiresMerkleTxManager(slv)
 	}
 	if requiresTxManager {
+		if cfg.Chain.WriteRPCURL != "" {
+			sender, closeSender, err := chainClient.WithWriteRPC(runCtx, cfg.Chain.WriteRPCURL, time.Duration(cfg.Chain.RPCAttemptTimeoutMs)*time.Millisecond, rpcMetrics)
+			if err != nil {
+				return err
+			}
+			defer closeSender()
+			nativeChain = *sender
+		}
 		if err := cfg.ValidateTxManager(); err != nil {
 			return errors.Errorf("invalid config %q: %w", configPath, err)
 		}

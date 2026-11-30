@@ -1,7 +1,6 @@
 # Merkle quote server and awarded-order filler. Supply deployed addresses; pending work is held in RAM.
 chain:
   rpcUrl: ${ETH_RPC_URL_MAINNET}
-  writeRpcUrl: ${WRITE_RPC_URL}
   chainId: 1
 signer:
   keyEnv: SOLVER_PRIVATE_KEY
