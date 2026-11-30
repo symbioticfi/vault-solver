@@ -139,9 +139,12 @@ of principal times the policy's minimum divided by 1e8, a nonannual yield/princi
 ratio) plus a partial-fill margin of `max(2, ceil(principal / 1e6))` base units. An
 offer priced exactly at the floor fails the policy check when 3F accepts part of it,
 because the pro-rated return rounds down while the floor rounds up. With no floor the
-price is the auction maximum. When the margin overshoots an auction maximum that
-still clears the floor, the price is that maximum. It is never below the auction
-minimum. The auction's exact decimal maximum
+price is the auction maximum, and it is never below the auction minimum. The margin
+is required, not best effort: `termsMismatch` rejects any return under floor plus
+margin. So an auction whose maximum leaves no room for the margin is skipped (the
+shared function would price it at the maximum, which the native solver accepts), and
+an existing offer priced at the bare floor is re-posted with the margin, or withdrawn
+if it cannot be. The auction's exact decimal maximum
 rate bounds that offer, scaled by its `rateBasisSeconds` over a 365-day year when
 provided. Both the rate and period use the original JSON numbers before generated float32
 decoding. Negative, fractional and overflowing periods are rejected; an omitted,

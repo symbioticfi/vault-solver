@@ -135,7 +135,8 @@ func TestTickRespectsPolicyAndAuctionMinimum(t *testing.T) {
 	}{
 		{"auction floor above policy", 100_000_000, 10_000, "100", 31536000, "250000"},
 		{"policy floor plus partial-fill margin", 100_000_000, 8_000_000, "1000", 31536000, "8000100"},
-		{"margin overshoots a ceiling that clears the floor", 100_000_000, 8_000_000, "800.0005", 31536000, "8000005"},
+		{"ceiling leaves no room for the partial-fill margin", 100_000_000, 8_000_000, "800.0005", 31536000, ""},
+		{"ceiling exactly at the policy floor", 100_000_000, 8_000_000, "800", 31536000, ""},
 		{"policy floor above auction ceiling", 100_000_000, 8_000_000, "700", 31536000, ""},
 		{"no floor bids the daily auction ceiling", 365_000_000, 0, "100", 86400, "10000"},
 		{"no floor bids the rounded auction ceiling", 100_001, 0, "100", 31536000, "1000"},
@@ -527,6 +528,7 @@ func TestTermsMismatchNamesBound(t *testing.T) {
 		{"zero yield", 1000000000, 0, "principal 1000000000 and return 0 must be positive"},
 		{"above maxPrincipal", 1000000001, 150000000, "principal 1000000001 exceeds maxPrincipal 1000000000"},
 		{"below policy floor", 1000000000, 9999999, "return 9999999 is below policy minimum 10000000"},
+		{"at the floor without the partial-fill margin", 1000000000, 10000000, "return 10000000 is below 10001000, the policy minimum plus the partial-fill margin"},
 		{"below auction floor", 1000000000, 37499999, "return 37499999 is below auction minimum 37500000"},
 		{"above auction ceiling", 1000000000, 150000001, "return 150000001 exceeds auction maximum 150000000"},
 		{"fits", 1000000000, 150000000, ""},
@@ -623,6 +625,8 @@ func TestTickReservesCapacityAcrossBotAuctions(t *testing.T) {
 				auction := testAuction(m, float32(i+1), request)
 				amount := "200000"
 				auction.AmountRequested = *threef.NewNullableString(&amount)
+				// Dust principals need a ceiling above the floor to fit the two-unit partial-fill margin.
+				auction.AdditionalProperties[exactMaxRateKey] = "3.0"
 				c.auctions = append(c.auctions, auction)
 			}
 			for i, want := range []string{"200000", "200000", "150000"} {
@@ -752,6 +756,8 @@ func TestTickReservesOtherRecipeIntentWithoutBlockingNewAuctions(t *testing.T) {
 			request := common.HexToAddress("0x13")
 			second.EligibleRequests = map[common.Address]bool{request: true}
 			c.auctions = append(c.auctions, testAuction(second, 2, request))
+			// Dust principals need a ceiling above the floor to fit the two-unit partial-fill margin.
+			c.auctions[1].AdditionalProperties[exactMaxRateKey] = "3.0"
 			if status == "SUCCEEDED" {
 				c.auctions[0].Status = "SOLVED"
 			}
@@ -783,6 +789,8 @@ func TestTickDoesNotCancelAnotherMarketUIOfferAgainstCurrentPairBudget(t *testin
 	b, c, m := testBot(t)
 	other := common.HexToAddress("0x13")
 	c.auctions = append(c.auctions, testAuction(m, 2, other))
+	// Dust principals need a ceiling above the floor to fit the two-unit partial-fill margin.
+	c.auctions[0].AdditionalProperties[exactMaxRateKey] = "3.0"
 	row := testOffer(m, 2, "SUBMITTED", "700000")
 	row.RequestId = other.Hex()
 	c.offers = []threef.OfferDto{row}
@@ -801,6 +809,8 @@ func TestPairBudgetDoesNotReserveAnotherUnderlying(t *testing.T) {
 	m.AvailableCash = big.NewInt(900000)
 	other := common.HexToAddress("0x777")
 	c.auctions = append(c.auctions, testAuction(m, 2, other))
+	// Dust principals need a ceiling above the floor to fit the two-unit partial-fill margin.
+	c.auctions[0].AdditionalProperties[exactMaxRateKey] = "3.0"
 	offer := testOffer(m, 2, "AWAITING_MINT", "200000")
 	offer.RequestId = other.Hex()
 	c.offers = []threef.OfferDto{offer}
@@ -850,6 +860,8 @@ func TestZeroBudgetCancellationRequiresDurableOwnership(t *testing.T) {
 func TestReviewNamesWithdrawalCondition(t *testing.T) {
 	request := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	auction := testAuction(testMarket(), 1, request)
+	// Dust principals need a ceiling above the floor to fit the two-unit partial-fill margin.
+	auction.AdditionalProperties[exactMaxRateKey] = "3.0"
 	amount := big.NewInt(100000)
 	_, maximum, err := auctionReturnBounds(amount, auction)
 	if err != nil {
@@ -886,8 +898,11 @@ func TestReviewNamesWithdrawalCondition(t *testing.T) {
 			offer.expectedReturn = new(big.Int).Add(maximum, big.NewInt(1))
 		}, ""},
 		{"terms no price can fix", func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
-			m.MinimumYield1e8 = big.NewInt(30000) // 30 on 100000, above the auction maximum of 20
-		}, "terms no longer fit: return " + maximum.String() + " is below policy minimum 30"},
+			m.MinimumYield1e8 = big.NewInt(40000) // 40 on 100000, above the auction maximum of 30
+		}, "terms no longer fit: return " + maximum.String() + " is below policy minimum 40"},
+		{"no room for the partial-fill margin", func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
+			m.MinimumYield1e8 = big.NewInt(30000) // floor 30 equals the auction maximum, margin needs 32
+		}, "terms no longer fit: return " + maximum.String() + " is below 32, the policy minimum plus the partial-fill margin"},
 		{"stale terms on a closed auction", func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
 			offer.dto.Status, offer.expectedReturn = "CLOSED", new(big.Int).Add(maximum, big.NewInt(1))
 		}, "terms no longer fit: return " + new(big.Int).Add(maximum, big.NewInt(1)).String() + " exceeds auction maximum " + maximum.String()},
@@ -1011,6 +1026,8 @@ func TestTickResizesListedOffers(t *testing.T) {
 		{"grows an offer made elsewhere", "SUBMITTED", "600000", "116", "10000000", []string{"800001", "155"}},
 		{"lowers a return above the current price", "SUBMITTED", "800001", "158", "10000000", []string{"800001", "155"}},
 		{"re-prices terms that no longer fit instead of cancelling", "SUBMITTED", "800001", "200", "10000000", []string{"800001", "155"}},
+		// At the bare floor a 599,999 fill would return 113 against a required 114.
+		{"adds the partial-fill margin to an offer priced at the floor", "SUBMITTED", "600000", "114", "600000", []string{"600000", "116"}},
 		{"keeps an offer at the current terms", "SUBMITTED", "800001", "155", "10000000", nil},
 		{"never shrinks to a smaller request", "SUBMITTED", "600000", "116", "500000", nil},
 		{"leaves an accepted offer alone", "AWAITING_MINT", "600000", "116", "10000000", nil},

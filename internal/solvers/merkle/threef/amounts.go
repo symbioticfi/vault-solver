@@ -109,6 +109,11 @@ func termsMismatch(m offerMarket, principal, yield *big.Int, auction threef.Auct
 	if floor := minimumReturn(principal, m.MinimumYield1e8); yield.Cmp(floor) < 0 {
 		return fmt.Sprintf("return %s is below policy minimum %s", yield, floor), nil
 	}
+	// At the bare floor only a whole fill clears the policy: 3F pro-rates a partial fill's return
+	// downwards while the policy rounds its floor up. The margin is what covers partial fills.
+	if safe := threefrates.PartialSafeMinYieldReturn(principal, m.MinimumYield1e8, yieldPrecision); yield.Cmp(safe) < 0 {
+		return fmt.Sprintf("return %s is below %s, the policy minimum plus the partial-fill margin", yield, safe), nil
+	}
 	minimum, maximum, err := auctionReturnBounds(principal, auction)
 	if err != nil {
 		return "", err
