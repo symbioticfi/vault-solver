@@ -68,6 +68,7 @@ const (
 	keeperRole     = 2                      // AccessManager role allowed to call execute
 	// Fork reads fetch state upstream, so slots leave the sender a few seconds like mainnet does.
 	forkBlockTime = 4
+	forkTipWei    = 3113 // The lower median for the replayed Iris signing transaction.
 )
 
 func forkAddress(label string) common.Address {
@@ -172,7 +173,7 @@ func TestForkIrisEndToEnd(t *testing.T) {
 		equal(t, 1, len(logs), "firm quote must have one mined signature")
 		tx, pending, err := f.client.TransactionByHash(f.ctx, logs[0].TxHash)
 		must(t, err)
-		if pending || tx.GasTipCap().Cmp(big.NewInt(100_000_000)) > 0 {
+		if pending || tx.GasTipCap().Cmp(big.NewInt(forkTipWei)) > 0 {
 			t.Fatalf("firm signing transaction pending=%t with tip %s wei", pending, tx.GasTipCap())
 		}
 		t.Logf("firm signing transaction confirmed with a %s wei tip and %ds of quote validity at response",
@@ -917,7 +918,12 @@ func (f *forkEVM) send(from, to common.Address, data []byte) *types.Receipt {
 
 func (f *forkEVM) transact(from common.Address, to *common.Address, data []byte) *types.Receipt {
 	f.t.Helper()
-	args := map[string]any{"from": from, "data": hexutil.Encode(data), "gas": "0x1c9c380"}
+	// Seed the local blocks with low tips so the firm quote tests inclusion at a low bid.
+	args := map[string]any{
+		"from": from, "data": hexutil.Encode(data), "gas": "0x1c9c380",
+		"maxPriorityFeePerGas": hexutil.EncodeUint64(forkTipWei),
+		"maxFeePerGas":         hexutil.EncodeUint64(1000e9),
+	}
 	if to != nil {
 		args["to"] = *to
 	}
