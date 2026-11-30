@@ -175,28 +175,23 @@ func (s *Solver) planAwardList(ctx context.Context, rows []rfqbackend.OrdersResp
 			return intents, err
 		}
 		intent, err := s.planAward(ctx, row, listed, observed, reserve, price)
+		if ctx.Err() != nil {
+			return intents, ctx.Err()
+		}
+		if err == nil && intent != nil && promote {
+			err = s.ReserveSpend(intent)
+		}
 		if err != nil {
-			if ctx.Err() != nil {
-				return intents, ctx.Err()
-			}
 			s.logSkip(ctx, awardPass{row.OrderId, reserve}, err.Error())
 			continue
 		}
 		delete(s.skipped, awardPass{row.OrderId, reserve})
-		if intent != nil {
-			if err := ctx.Err(); err != nil {
-				return intents, err
-			}
-			if promote {
-				if err := s.Spends.Reserve(intent.OrderID, intent.Spend); err != nil {
-					s.logSkip(ctx, awardPass{row.OrderId, reserve}, err.Error())
-					continue
-				}
-			}
-			intents = append(intents, intent)
-			if len(intents) == limit {
-				break
-			}
+		if intent == nil {
+			continue
+		}
+		intents = append(intents, intent)
+		if len(intents) == limit {
+			break
 		}
 	}
 	return intents, ctx.Err()

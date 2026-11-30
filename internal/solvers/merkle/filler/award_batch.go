@@ -60,63 +60,33 @@ func (e *Engine) submitAwards(ctx context.Context, sender transaction.ExecutionG
 		return false
 	}
 
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-	included := false
-	for ctx.Err() == nil {
-		waiting := false
-		for i, intent := range active {
-			if intent == nil {
-				continue
-			}
-			if e.pollAward(ctx, intent, tickets[i], &included) {
-				active[i] = nil
-			} else {
-				waiting = true
-			}
-		}
-		if !waiting {
-			break
-		}
-		select {
-		case <-ctx.Done():
-		case <-ticker.C:
-		}
+	// Each SDK ticket owns one receipt. Wait independently so a slow receipt or
+	// revert replay cannot delay reconciling another award in this group.
+	done := make(chan bool, len(tickets))
+	for i, ticket := range tickets {
+		go func() { done <- e.trackAward(ctx, active[i], ticket) }()
+	}
+	var included bool
+	for range tickets {
+		included = <-done || included
 	}
 	return included
 }
 
-func (e *Engine) pollAward(ctx context.Context, intent *Intent, ticket transaction.ExecutionTicket, included *bool) bool {
+func (e *Engine) trackAward(ctx context.Context, intent *Intent, ticket transaction.ExecutionTicket) bool {
 	log := observability.Log(ctx).WithValues("orderId", intent.OrderID)
-	result, err := ticket.Poll(ctx)
-	switch {
-	case result != nil:
-		reconcile, cancel := context.WithTimeout(ctx, OperationTimeout)
-		_, err = e.finalize(reconcile, intent, result)
-		cancel()
-		if err != nil {
-			e.stalled.Store(true)
-			log.Error(err, "invalid fill receipt; award remains reserved")
-		}
-		*included = true
-	case ticket.Busy():
-		if errors.Is(err, transaction.ErrStopped) && ctx.Err() == nil {
-			e.stalled.Store(true)
-			log.Error(ErrLaneStopped, "fill receipt unavailable; award remains reserved")
-			return true
-		}
-		if err != nil && !errors.Is(err, transaction.ErrNonceConsumed) && ctx.Err() == nil {
-			log.Error(e.Workflow.Explain(err), "Merkle fill poll failed")
-		}
-		return false
-	case ticket.Signed():
-		e.stalled.Store(true)
-		log.Error(ErrLaneStalled, "fill receipt unavailable; award remains reserved")
-	default:
+	if !ticket.Signed() {
+		_, err := ticket.Poll(ctx)
 		e.Spends.Release(intent.OrderID)
 		if err != nil && !errors.Is(err, transaction.ErrBusy) && ctx.Err() == nil {
 			log.Error(e.Workflow.Explain(err), "Merkle fill submission failed")
 		}
+		return false
 	}
-	return true
+	outcome, err := e.await(ctx, func() *Intent { return intent }, ticket)
+	if errors.Is(err, ErrLaneStopped) && ctx.Err() == nil {
+		e.stalled.Store(true)
+		log.Error(err, "Merkle fill tracking stopped")
+	}
+	return outcome != nil
 }

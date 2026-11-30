@@ -469,7 +469,7 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 		}
 	}
 	equal(t, txCount, uint64(len(signingTxs)), "distinct transactions for both quote digests")
-	bundle := testutil.ReceivedBundle(t, f.relayBundles)
+	bundle := testutil.ReceivedBundle(t, f.relayBundles, time.Second)
 	equal(t, signingBlock.Number.Uint64(), uint64(bundle.Block), "mock builder target")
 	equal(t, txCount, uint64(len(bundle.Transactions)), "mock builder transaction count")
 	for i, raw := range bundle.Transactions {

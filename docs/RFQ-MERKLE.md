@@ -6,7 +6,7 @@ quoting and fills. Setting both fails before startup. The execution implementati
 is shared with the execution-only `rfq-merkle` plugin in `internal/solvers/merkle/rfq`.
 Protocol-neutral connector logic lives in `internal/liquidlane/connector`: recipe route
 discovery, signed-discount framing, recipe assembly, SDK admission of the outer simulation
-and the RAM spend ledger. The signer lane, its single in-flight fill and discount selection
+and the RAM spend ledger. The signer lane, receipt tracking and discount selection
 live in `internal/solvers/merkle/filler`, shared with the UniswapX and LI.FI Merkle fillers
 ([overview](MERKLE-FILLERS.md)). The RFQ package keeps the order feed and the Executor `fill` envelope.
 It polls awarded `/api/v1/orders?filler=…&orderStatus=open`, obtains signed terms
@@ -125,9 +125,9 @@ The complete outer fill simulation must still succeed before admission.
 The canonical `LLExecuting` recipe checks the exact payout for each leg.
 An order can pay multiple recipients in the same output token.
 
-Individual fills use separate transactions, and the SDK can send eligible awards
-with consecutive nonces for one block. The awarded order, immutable calldata and
-deadline of each stay in RAM through ambiguous submission. Each signed original and
+The SDK can send eligible awards with consecutive nonces for one block.
+Single and grouped fills share spend reservation and receipt reconciliation.
+Each award's calldata and deadline stay in RAM through ambiguous submission. Each signed original and
 replacement is captured before broadcast through the process transaction manager.
 The earlier order/discount deadline bounds unsigned sending and replacement.
 Resumption observes the same signed attempts and nonce without fetching new terms;

@@ -96,13 +96,9 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 	go func() { finished <- s.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-finished })
 	slot := time.Unix(parent+12, 0)
-	waitAwards(t, slot, func() bool {
-		pending, err := f.client.PendingNonceAt(ctx, f.signer)
-		return err == nil && pending == nonce+2
-	})
-	bundle := testutil.ReceivedBundle(t, bundles)
-	if len(bundle.Transactions) != 2 {
-		t.Fatal("expected both awards in one bundle")
+	bundle := testutil.ReceivedBundle(t, bundles, time.Until(slot))
+	if len(bundle.Transactions) != 2 || !time.Now().Before(slot) {
+		t.Fatal("expected both awards in one bundle before the slot")
 	}
 	capacity := liquidlane.NewCapacityID(1, f.account, tOut)
 	if held := engine.Reservations(nil)[capacity]; held == nil || held.Int64() != 180 ||

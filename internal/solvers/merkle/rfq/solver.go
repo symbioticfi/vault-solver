@@ -82,11 +82,8 @@ func New(cfg Config, deps solver.Deps, observeOrderPoll func(time.Time)) (*Solve
 }
 
 func (s *Solver) Run(ctx context.Context) error {
-	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok {
+	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok || !s.Sends() {
 		return s.RunAwardBatches(ctx, sender, s.pollAwardBatch)
-	}
-	if !s.Sends() {
-		return s.RunAwardBatches(ctx, nil, s.pollAwardBatch)
 	}
 	return s.Engine.Run(ctx, s.pollAwards)
 }

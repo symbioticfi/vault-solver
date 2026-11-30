@@ -63,12 +63,12 @@ func BundleRelay(t *testing.T, client *ethclient.Client, accepted chan<- Bundle)
 	return server.URL
 }
 
-func ReceivedBundle(t *testing.T, accepted <-chan Bundle) Bundle {
+func ReceivedBundle(t *testing.T, accepted <-chan Bundle, timeout time.Duration) Bundle {
 	t.Helper()
 	select {
 	case bundle := <-accepted:
 		return bundle
-	case <-time.After(time.Second):
+	case <-time.After(timeout):
 		t.Fatal("mock builder did not receive a bundle")
 		return Bundle{}
 	}

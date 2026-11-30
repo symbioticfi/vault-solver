@@ -61,8 +61,7 @@ type Outcome struct {
 	Revert string
 }
 
-// Engine owns one settlement contract's Merkle fill lane. At most one fill is in flight:
-// an admitted intent owns the signer lane until its canonical receipt is returned.
+// Engine owns one settlement contract's Merkle fill lane and spend reservations.
 type Engine struct {
 	// Name labels the lane, its spans and its logs with the owning solver.
 	Name     string
@@ -173,11 +172,16 @@ func (e *Engine) reserve(intent *Intent) error {
 	if !e.intent.CompareAndSwap(nil, intent) {
 		return e.errBusy()
 	}
-	if err := e.Spends.Reserve(intent.OrderID, intent.Spend); err != nil {
+	if err := e.ReserveSpend(intent); err != nil {
 		e.intent.CompareAndSwap(intent, nil)
 		return err
 	}
 	return nil
+}
+
+// ReserveSpend promotes an intent's spend before submission or sizing the next fill.
+func (e *Engine) ReserveSpend(intent *Intent) error {
+	return e.Spends.Reserve(intent.OrderID, intent.Spend)
 }
 
 // errBusy names the fill that owns the signer lane.
@@ -199,21 +203,25 @@ func (e *Engine) send(ctx context.Context, intent *Intent) error {
 
 // Poll returns the pending fill's canonical outcome, or nil while it is still in flight.
 // Uncertain results keep the intent: only canonical evidence settles its spend.
-func (e *Engine) Poll(ctx context.Context) (outcome *Outcome, err error) {
-	intent := e.intent.Load()
+func (e *Engine) Poll(ctx context.Context) (*Outcome, error) {
+	return e.poll(ctx, e.Pending(), e.Sender)
+}
+
+type fillReceipt interface {
+	Poll(context.Context) (*transaction.ExecutionResult, error)
+	Busy() bool
+}
+
+func (e *Engine) poll(ctx context.Context, intent *Intent, receipt fillReceipt) (outcome *Outcome, err error) {
 	if intent == nil {
 		return nil, nil
 	}
 	ctx, end := tracer.Start(ctx, e.Name+".fill", observability.AttrSolver.String(e.Name), observability.AttrOrderID.String(intent.OrderID))
 	defer func() { end(err) }()
-	result, err := e.Sender.Poll(ctx)
+	result, err := receipt.Poll(ctx)
 	if err != nil || result == nil {
 		return nil, e.Workflow.Explain(err)
 	}
-	return e.finalize(ctx, intent, result)
-}
-
-func (e *Engine) finalize(ctx context.Context, intent *Intent, result *transaction.ExecutionResult) (*Outcome, error) {
 	if result.Hash == (common.Hash{}) || result.Execution == nil || result.Execution.TxHash != result.Hash {
 		return nil, errors.New("fill sender returned invalid execution identity")
 	}
@@ -257,20 +265,24 @@ func (e *Engine) replay(ctx context.Context, intent *Intent, block uint64) strin
 // up, leaving the intent with the lane, when the transaction manager has stopped or the sender
 // has dropped the transaction: neither can produce a receipt any more.
 func (e *Engine) Await(ctx context.Context) (*Outcome, error) {
+	return e.await(ctx, e.Pending, e.Sender)
+}
+
+func (e *Engine) await(ctx context.Context, pending func() *Intent, receipt fillReceipt) (*Outcome, error) {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	var included time.Time
 	for {
-		intent := e.Pending()
+		intent := pending()
 		if intent == nil {
 			return nil, nil
 		}
 		log := observability.Log(ctx).WithValues("orderId", intent.OrderID)
-		outcome, err := e.Poll(ctx)
+		outcome, err := e.poll(ctx, intent, receipt)
 		if outcome != nil {
 			return outcome, nil
 		}
-		if !e.Sender.Busy() {
+		if !receipt.Busy() {
 			e.stalled.Store(true)
 			if err == nil {
 				err = ErrLaneStalled
@@ -280,7 +292,7 @@ func (e *Engine) Await(ctx context.Context) (*Outcome, error) {
 			log.Error(err, "fill lane stalled; restart required")
 			return nil, err
 		}
-		if err != nil && e.LaneReady != nil && !e.LaneReady() {
+		if err != nil && (errors.Is(err, transaction.ErrStopped) || e.LaneReady != nil && !e.LaneReady()) {
 			return nil, errors.Errorf("%w: %w", ErrLaneStopped, err)
 		}
 		// While the sender still owns the transaction, a consumed nonce means it was included and
@@ -307,15 +319,7 @@ func (e *Engine) Await(ctx context.Context) (*Outcome, error) {
 // Run polls awards while one worker owns submission and receipt tracking. An
 // executable intent can accompany an error from the independent award refresh.
 func (e *Engine) Run(ctx context.Context, next func(context.Context, bool) (*Intent, error)) error {
-	return runFillLoop(ctx, e, next, func(ctx context.Context, intent *Intent) (<-chan bool, error) {
-		if intent == nil {
-			return nil, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return e.startFill(ctx, intent)
-	})
+	return runFillLoop(ctx, e, next, e.startFill)
 }
 
 func runFillLoop[T any](ctx context.Context, e *Engine, next func(context.Context, bool) (T, error), start func(context.Context, T) (<-chan bool, error)) error {
@@ -364,6 +368,9 @@ func runFillLoop[T any](ctx context.Context, e *Engine, next func(context.Contex
 }
 
 func (e *Engine) startFill(ctx context.Context, intent *Intent) (<-chan bool, error) {
+	if intent == nil || ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if e.Sender.Busy() {
 		return nil, errors.Errorf("%w: the fill sender still tracks a transaction", ErrBusy)
 	}
