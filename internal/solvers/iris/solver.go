@@ -242,7 +242,7 @@ func (s *Solver) callerGroups(ctx context.Context, state []common.Hash) map[comm
 func (s *Solver) admit(ctx context.Context, member recipes.PreparedRecipe, trees map[common.Hash]*recipes.Tree) (Market, error) {
 	snapshot := member.Snapshot
 	if _, err := recipes.RouteExecution(ctx, s.chain, snapshot, s.signer, executorBinding.PackExecute(nil, nil, nil, nil)); err != nil {
-		return Market{}, errors.Errorf("executor does not admit the signer: %w", err)
+		return Market{}, errors.Errorf("executor does not admit the signer: %w", reverts.Explain(err))
 	}
 	tree, found := trees[snapshot.Root]
 	if !found {
@@ -300,7 +300,7 @@ func (s *Solver) withMarketData(ctx context.Context, markets []Market) ([]Market
 		for k, i := range morpho {
 			raw, err := reads.At(k).CallData()
 			if err != nil {
-				return nil, errors.Errorf("read Morpho markets: %w", err)
+				return nil, errors.Errorf("read Morpho markets: %w", reverts.Explain(err))
 			}
 			if params, err := morphoBinding.UnpackIdToMarketParams(raw); err == nil && crypto.Keccak256Hash(raw) == markets[i].DataHash &&
 				params.CollateralToken == markets[i].CollateralToken && params.LoanToken == markets[i].DebtToken {
@@ -341,7 +341,7 @@ func (s *Solver) recipeState(ctx context.Context) ([]common.Hash, error) {
 	for i := range requests {
 		data, err := reads.At(i).CallData()
 		if err != nil {
-			return nil, errors.Errorf("read recipe state: %w", err)
+			return nil, errors.Errorf("read recipe state: %w", reverts.Explain(err))
 		}
 		if len(data) != common.HashLength {
 			return nil, errors.New("read recipe state: malformed word")
@@ -437,6 +437,11 @@ func (s *Solver) serve(ctx context.Context, body quoteRequest, indicative bool) 
 		var refused *declined
 		if errors.As(err, &refused) {
 			observability.Decline(ctx, "declined", refused.Error())
+			log := observability.Log(ctx)
+			if indicative {
+				log = log.V(1)
+			}
+			log.Info("iris quote declined", "requestId", body.RequestID, "indicative", indicative, "reason", refused.Error())
 			end(nil)
 			return
 		}
