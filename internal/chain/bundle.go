@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ethereum/go-ethereum/accounts"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -130,8 +131,17 @@ func postBundle(ctx context.Context, client *http.Client, endpoint, auth string,
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
 	}
-	return resp.StatusCode == http.StatusOK &&
-		json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&response) == nil &&
-		(len(response.Error) == 0 || bytes.Equal(response.Error, []byte("null"))) &&
-		len(response.Result) > 0 && !bytes.Equal(response.Result, []byte("null"))
+	if resp.StatusCode != http.StatusOK ||
+		json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&response) != nil ||
+		(len(response.Error) != 0 && !bytes.Equal(response.Error, []byte("null"))) {
+		return false
+	}
+	var hash common.Hash
+	if json.Unmarshal(response.Result, &hash) == nil {
+		return hash != (common.Hash{})
+	}
+	var acknowledgment struct {
+		BundleHash common.Hash `json:"bundleHash"`
+	}
+	return json.Unmarshal(response.Result, &acknowledgment) == nil && acknowledgment.BundleHash != (common.Hash{})
 }

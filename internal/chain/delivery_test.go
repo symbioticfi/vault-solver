@@ -91,7 +91,8 @@ func TestBuilderRoutesReceiveIdenticalSignedBytes(t *testing.T) {
 			return
 		}
 		seen <- r.URL.Path
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"bundleHash":"0x12"}}`))
+		ack := (common.Hash{12}).Hex()
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"bundleHash":"` + ack + `"}}`))
 	})
 	relay := httptest.NewServer(handler)
 	defer relay.Close()
