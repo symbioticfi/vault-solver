@@ -58,11 +58,12 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type bundle struct {
+			Transactions []hexutil.Bytes `json:"txs"`
+		}
 		var rpc struct {
-			Method string `json:"method"`
-			Params [1]struct {
-				Transactions []hexutil.Bytes `json:"txs"`
-			} `json:"params"`
+			Method string    `json:"method"`
+			Params [1]bundle `json:"params"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil {
 			http.Error(w, "invalid request", http.StatusBadRequest)
