@@ -92,8 +92,21 @@ func mulDiv(t *testing.T, a, b, c *big.Int) []byte {
 func withdrawal(t *testing.T, amount *big.Int) []byte {
 	t.Helper()
 	bound := new(big.Int).Or(new(big.Int).Lsh(big.NewInt(36), 224), amount)
-	payload, err := manage.Pack(amount, [][32]byte{{1}}, [][]*big.Int{{bound}})
+	payload, err := manage.Pack(amount, [][32]byte{testLeaf(t).Hash}, [][]*big.Int{{bound}})
 	return step(t, recipes.Manage, payload, err)
+}
+
+// testLeaf is the managed call every withdrawal makes: one free amount word at calldata offset 36.
+// It is alone in its tree, so its hash is the root and its proof is empty.
+func testLeaf(t *testing.T) recipes.Leaf {
+	t.Helper()
+	leaf := recipes.Leaf{Target: venueA, Value: new(big.Int), Data: make([]byte, 68), DataMask: append(make([]byte, 36), bytes.Repeat([]byte{0xff}, 32)...)}
+	hash, err := recipes.HashLeaf(leaf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf.Hash = hash
+	return leaf
 }
 
 func query(t *testing.T, target common.Address, bindings ...*big.Int) []byte {

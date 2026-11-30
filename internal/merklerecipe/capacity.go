@@ -50,10 +50,11 @@ var spokeLiquiditySelector = aaveV4.PackLiquidity(common.Address{}, new(big.Int)
 // in full each. An error means the recipe's funding could not be read this way;
 // callers fall back to cash.
 func FundingCapacity(ctx context.Context, chain provider.Reader, executor common.Address, block *big.Int, recipe recipes.Recipe, token, account common.Address, cash *big.Int) (*big.Int, error) {
-	limits, err := fundingLimits(recipe, token, account)
+	found, err := scanFunding(recipe, token, account)
 	if err != nil {
 		return nil, err
 	}
+	limits := found.limits
 	run := evaluation{ctx: ctx, chain: chain, executor: executor, block: block, recipe: recipe, results: make(map[uint64]*big.Int)}
 	capacity := new(big.Int).Set(cash)
 	left := make(map[hubAsset]*big.Int)
@@ -99,14 +100,24 @@ type hubAsset struct {
 	asset uint16
 }
 
-// fundingLimits returns the limit of every withdrawal the recipe may make towards account's balance
-// of token, each distinct expression once: two steps reading the same source share one snapshot.
-func fundingLimits(recipe recipes.Recipe, token, account common.Address) ([]fundingLimit, error) {
+// funding is what a recipe's withdrawals towards one balance look like to a reader.
+type funding struct {
+	// limits holds each distinct limit expression once: two steps reading the same source share
+	// one snapshot.
+	limits []fundingLimit
+	// steps is how many leading steps reach the last withdrawal, 0 when the recipe has none.
+	steps uint64
+	// targets are the inputs the shortfalls are measured against: the amount wanted.
+	targets map[uint64]bool
+}
+
+// scanFunding finds every withdrawal the recipe may make towards account's balance of token.
+func scanFunding(recipe recipes.Recipe, token, account common.Address) (funding, error) {
+	found := funding{targets: make(map[uint64]bool)}
 	inspection, err := recipes.Inspect(recipe)
 	if err != nil {
-		return nil, err
+		return found, err
 	}
-	var limits []fundingLimit
 	seen := make(map[string]bool)
 	for _, slot := range inspection.Slots {
 		if slot.Operation != recipes.Manage {
@@ -125,20 +136,23 @@ func fundingLimits(recipe recipes.Recipe, token, account common.Address) ([]fund
 			}
 			operands, err := recipes.Operands(recipe, uint(index))
 			if err != nil {
-				return nil, err
+				return found, err
 			}
-			var limit recipes.Value
-			switch {
-			case isShortfall(recipe, operands[0], token, account, index):
-				limit = operands[1]
-			case isShortfall(recipe, operands[1], token, account, index):
+			limit := operands[1]
+			target, short := shortfallTarget(recipe, operands[0], token, account, index)
+			if !short {
 				limit = operands[0]
-			default:
-				continue
+				if target, short = shortfallTarget(recipe, operands[1], token, account, index); !short {
+					continue
+				}
+			}
+			found.steps = uint64(slot.StepIndex) + 1
+			if target.Source == recipes.Input && target.Value.IsUint64() {
+				found.targets[target.Value.Uint64()] = true
 			}
 			key, err := expressionKey(recipe, limit, index)
 			if err != nil {
-				return nil, err
+				return found, err
 			}
 			if seen[key] {
 				continue
@@ -146,19 +160,19 @@ func fundingLimits(recipe recipes.Recipe, token, account common.Address) ([]fund
 			seen[key] = true
 			spokes := make(map[string]spokeReserve)
 			if err := spokeReads(recipe, limit, index, spokes); err != nil {
-				return nil, err
+				return found, err
 			}
 			if len(spokes) > 1 {
-				return nil, errors.Errorf("funding limit at step %d reads %d Aave V4 spoke reserves; which hub caps it is ambiguous", index, len(spokes))
+				return found, errors.Errorf("funding limit at step %d reads %d Aave V4 spoke reserves; which hub caps it is ambiguous", index, len(spokes))
 			}
-			found := fundingLimit{value: limit}
+			bound := fundingLimit{value: limit}
 			for _, spoke := range spokes {
-				found.spoke = &spoke
+				bound.spoke = &spoke
 			}
-			limits = append(limits, found)
+			found.limits = append(found.limits, bound)
 		}
 	}
-	return limits, nil
+	return found, nil
 }
 
 // resultIndex is the step a result value refers to, when it is an earlier step.
@@ -170,32 +184,36 @@ func resultIndex(recipe recipes.Recipe, value recipes.Value, before uint64) (uin
 	return index, index < before && index < uint64(len(recipe.Steps)) && len(recipe.Steps[index]) > 0
 }
 
-// isShortfall reports whether value is what account still lacks of token: some amount less the
-// account's live balance, a saturating subtraction of a balanceOf(account) read on token.
-func isShortfall(recipe recipes.Recipe, value recipes.Value, token, account common.Address, before uint64) bool {
+// shortfallTarget reports whether value is what account still lacks of token: some amount less the
+// account's live balance, a saturating subtraction of a balanceOf(account) read on token. It
+// returns that amount, the target the recipe tops the balance up to.
+func shortfallTarget(recipe recipes.Recipe, value recipes.Value, token, account common.Address, before uint64) (recipes.Value, bool) {
 	index, ok := resultIndex(recipe, value, before)
 	if !ok || recipe.Steps[index][0] != recipes.SaturatingSub {
-		return false
+		return recipes.Value{}, false
 	}
 	operands, err := recipes.Operands(recipe, uint(index))
 	if err != nil {
-		return false
+		return recipes.Value{}, false
 	}
 	balance, ok := resultIndex(recipe, operands[1], index)
 	if !ok || recipe.Steps[balance][0] != recipes.Read {
-		return false
+		return recipes.Value{}, false
 	}
 	query, err := queryIndex(recipe, balance)
 	if err != nil {
-		return false
+		return recipes.Value{}, false
 	}
 	decoded, err := queryArguments.Unpack(recipe.Queries[query])
 	if err != nil {
-		return false
+		return recipes.Value{}, false
 	}
 	target, data, bindings, offset := decoded[0].(common.Address), decoded[1].([]byte), decoded[2].([]*big.Int), decoded[3].(*big.Int)
-	return target == token && len(bindings) == 0 && offset.Sign() == 0 &&
-		bytes.Equal(data, append(bytes.Clone(balanceOfSelector), common.LeftPadBytes(account.Bytes(), 32)...))
+	return operands[0], target == token && len(bindings) == 0 && offset.Sign() == 0 && bytes.Equal(data, balanceOfCall(account))
+}
+
+func balanceOfCall(account common.Address) []byte {
+	return append(bytes.Clone(balanceOfSelector), common.LeftPadBytes(account.Bytes(), 32)...)
 }
 
 // queryIndex is the query a Read step runs.

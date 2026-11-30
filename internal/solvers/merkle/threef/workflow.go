@@ -58,6 +58,10 @@ type offerWorkflow struct {
 	bot *offerBot
 	// recipe is the committed recipe of the pass being evaluated; its funding steps size offers.
 	recipe recipes.Recipe
+	// snapshot and tree let the pass replay those funding steps. tree is nil when Curator could
+	// not supply the account's current tree; funding is then estimated from the recipe's limits.
+	snapshot recipes.Snapshot
+	tree     *recipes.Tree
 }
 
 func (w *offerWorkflow) Tick(ctx context.Context) (err error) {
@@ -104,9 +108,81 @@ func (w *offerWorkflow) Tick(ctx context.Context) (err error) {
 		leaves = append(leaves, slot.Leaves...)
 	}
 	w.recipe = recipe
+	// The replay calls the lens straight from the caller: who signs the real transaction has no
+	// bearing on what the sources pay.
+	w.snapshot = snapshot
+	w.snapshot.Sender = common.Address{}
+	w.tree = w.permissionTree(ctx, snapshot)
 	return w.evaluate(ctx, p.Chain, pin, markets, auctions, offers, func(ctx context.Context) error {
 		return w.validateOfferAuthorization(ctx, prepared[0], leaves)
 	})
+}
+
+// permissionTree returns the account's permission tree for the snapshot's root, asking Curator once
+// per root. Offers do not depend on it: nil means funding is estimated rather than replayed.
+func (w *offerWorkflow) permissionTree(ctx context.Context, snapshot recipes.Snapshot) *recipes.Tree {
+	if w.tree != nil && w.tree.Root == snapshot.Root {
+		return w.tree
+	}
+	p := w.planner
+	if p.PermissionSource == nil {
+		return nil
+	}
+	tree, err := func() (*recipes.Tree, error) {
+		raw, err := p.PermissionSource.PermissionTree(ctx, p.ChainID, snapshot)
+		if err != nil {
+			return nil, err
+		}
+		tree, err := recipes.DecodeTree(raw)
+		if err != nil {
+			return nil, err
+		}
+		if tree.Root != snapshot.Root {
+			return nil, errors.Errorf("permission tree root %s is not the account's root %s", tree.Root.Hex(), snapshot.Root.Hex())
+		}
+		return tree, nil
+	}()
+	if err != nil {
+		reason := fmt.Sprintf("funding of account %s is estimated, not replayed: no permission tree for root %s: %v", snapshot.Account.Hex(), snapshot.Root.Hex(), err)
+		observability.Log(ctx).V(1).Info("3F funding simulation unavailable", "account", snapshot.Account.Hex(), "reason", reason)
+		observability.Decline(ctx, "funding_simulation_unavailable", reason)
+		return nil
+	}
+	return tree
+}
+
+// fundable is how much of asset one run of the committed recipe can put together for the account.
+// It replays the recipe's funding steps when the permission tree is at hand, so sources that share
+// liquidity count once. Failing that it adds up the recipe's limits, and failing that it is the
+// idle cash alone. Each step down is recorded with its reason.
+func (w *offerWorkflow) fundable(ctx context.Context, chain provider.Reader, pin provider.Snapshot, asset common.Address, cash *big.Int) (*big.Int, error) {
+	stepDown := func(code, reason string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		observability.Log(ctx).V(1).Info("3F funding capacity degraded", "account", pin.Account.Hex(), "reason", reason)
+		observability.Decline(ctx, code, reason)
+		return nil
+	}
+	if w.tree != nil {
+		simulated, err := merklerecipe.SimulatedFunding(ctx, chain, w.snapshot, w.recipe, w.tree, asset, pin.Account)
+		if err == nil {
+			return simulated, nil
+		}
+		if !errors.Is(err, merklerecipe.ErrNoFunding) {
+			if err := stepDown("funding_simulation_fallback", fmt.Sprintf("funding of %s falls back to the recipe's limits: simulation failed: %v", asset.Hex(), reverts.Explain(err))); err != nil {
+				return nil, err
+			}
+		}
+	}
+	capacity, err := merklerecipe.FundingCapacity(ctx, chain, pin.Executor, pin.BlockNumber, w.recipe, asset, pin.Account, cash)
+	if err == nil {
+		return capacity, nil
+	}
+	if err := stepDown("funding_capacity_fallback", fmt.Sprintf("funding capacity of %s falls back to idle cash %s: %v", asset.Hex(), cash, err)); err != nil {
+		return nil, err
+	}
+	return cash, nil
 }
 
 // Offers precede mint authorization, so full mint simulation cannot admit them.
@@ -235,16 +311,9 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 			return err
 		}
 		// Offers count what the recipe can fund, not only idle cash: the mint withdraws the rest
-		// from the recipe's committed sources. An unreadable source falls back to idle cash.
-		if capacity, fundingErr := merklerecipe.FundingCapacity(ctx, chain, pin.Executor, pin.BlockNumber, w.recipe, market.Asset, pin.Account, observed.AvailableCash); fundingErr != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			reason := fmt.Sprintf("funding capacity of %s falls back to idle cash %s: %v", market.Asset.Hex(), observed.AvailableCash, fundingErr)
-			observability.Log(ctx).V(1).Info("3F funding capacity unavailable", "account", pin.Account.Hex(), "reason", reason)
-			observability.Decline(ctx, "funding_capacity_fallback", reason)
-		} else {
-			observed.AvailableCash = capacity
+		// from the recipe's committed sources.
+		if observed.AvailableCash, err = w.fundable(ctx, chain, pin, market.Asset, observed.AvailableCash); err != nil {
+			return err
 		}
 		observations[i] = observed
 		memberships[i] = make(map[common.Address]bool)

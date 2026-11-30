@@ -1211,11 +1211,13 @@ Configure one recipe `executor`, `policy: ${THREEF_POLICY}`, one broker and an A
 described in [the 3F Merkle runbook](docs/THREEF-MERKLE.md). The generic `merkle`
 solver rejects the `threeF` field. The policy and executor must use the same maker account.
 Offers use that policy's live budgets, the account's idle cash plus what the recipe's committed
-funding sources can withdraw, and 3F auction asset data,
-without fetching Curator permissions. An offer expires at the auction's solve start plus
+funding sources can withdraw, and 3F auction asset data. That funding figure comes from replaying
+the recipe's funding steps in one `eth_call`, which needs the account's Curator permission tree
+(fetched once per root) and an RPC that accepts `eth_call` code overrides. Offers do not depend on
+either: without them the figure is estimated from the recipe's limits. An offer expires at the auction's solve start plus
 `offerExpiryBuffer` (default `4h`), and an unaccepted offer is re-posted in place when
 more principal fits or its return is above the current price. Curator supplies permission data and proofs
-only for mint execution. The recipe caller may be the process signer or an
+for mint execution and for that replay. The recipe caller may be the process signer or an
 AccessManager granting that signer immediate `RecipeExecutor.execute` permission.
 The solver rechecks this grant before submitting offers and uses the shared SDK
 for forwarded mint simulation and execution. Its recipe must support

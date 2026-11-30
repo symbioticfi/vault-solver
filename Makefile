@@ -334,6 +334,11 @@ test-rfq-merkle-anvil: ## Execute canonical RFQ outer settlement boundaries on l
 	@command -v anvil >/dev/null
 	go test -race -tags integration -run '^TestAnvil(ConnectorOuterFillCanonicalBoundaries|SplitConnectorOrder)$$' -v ./internal/solvers/merkle/rfq
 
+.PHONY: test-merkle-funding-anvil
+test-merkle-funding-anvil: ## Replay shared-liquidity funding steps through the SDK prefix lens on local Anvil
+	@command -v anvil >/dev/null
+	go test -race -tags integration -run TestAnvilSimulatedFunding -v ./internal/merklerecipe
+
 .PHONY: test-iris-fork
 test-iris-fork: ## Run the IRIS solver end to end against a mainnet fork (needs ETH_RPC_URL_MAINNET)
 	@command -v anvil >/dev/null
