@@ -135,6 +135,11 @@ func marketReads(t *testing.T, snapshot provider.Snapshot, recipe recipes.Recipe
 				return method.Outputs.Pack(big.NewInt(2_000_000))
 			}
 		}
+		// The recipe's funding sources are read by the executor; here they report nothing to
+		// withdraw, so funding capacity stays at the cash balance.
+		if msg.From == snapshot.Executor {
+			return make([]byte, 32), nil
+		}
 		return next(ctx, msg, block)
 	}
 }

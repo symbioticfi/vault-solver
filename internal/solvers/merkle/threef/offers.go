@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"maps"
 	"math"
 	"math/big"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/vault-solver/api/threef"
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	threefrates "github.com/symbioticfi/vault-solver/internal/threef"
 )
 
 type offerClient interface {
@@ -38,8 +41,14 @@ type offerMarket struct {
 type offerBot struct {
 	Client  offerClient
 	pending []*intent
-	Send    bool
-	Now     func() time.Time
+	// cancelled maps each offer this process cancelled to its auction. Those cancellations do not
+	// block a new bid; one made elsewhere (the curator UI, or before a restart) still does.
+	// shortcut: never pruned, 16 bytes per cancel; prune against the listing if cancels become frequent.
+	cancelled map[uint64]uint64
+	Send      bool
+	// ExpiryBuffer is added to an auction's solve start to set an offer's expiration.
+	ExpiryBuffer time.Duration
+	Now          func() time.Time
 }
 
 type liveOffer struct {
@@ -80,7 +89,8 @@ func (b *offerBot) readOffers(ctx context.Context, account common.Address) ([]th
 }
 
 // tickInventory returns true after an API mutation so the caller discards its
-// shared inventory. Maintenance-only passes never create a new commitment.
+// shared inventory. Maintenance-only passes withdraw, retry and re-post existing offers but
+// never bid on a new auction.
 func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctions []threef.AuctionDto, offers []threef.OfferDto, create bool) (bool, error) {
 	if err := validateMarket(market); err != nil {
 		return false, err
@@ -92,7 +102,7 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 	if err != nil {
 		return false, err
 	}
-	live, blocked, err := inventory(market.Account, offers, byID)
+	live, blocked, err := inventory(market.Account, offers, byID, b.cancelled)
 	if err != nil {
 		return false, err
 	}
@@ -111,30 +121,43 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 	}
 	reserved, pairReserved := reserveOffers(market, live, pending)
 	capacity := minInt(new(big.Int).Sub(market.Budget, pairReserved), new(big.Int).Sub(market.AvailableCash, reserved))
-	for _, offer := range live {
+	// Every unaccepted offer is reviewed once: withdrawn if the market can no longer support it,
+	// re-posted if better terms fit. Withdrawals go first; one re-post waits behind the retries.
+	var improved *liveOffer
+	var improvement *threef.CreateOfferDto
+	for index := range live {
+		offer := &live[index]
 		if offer.dto.Status != "SUBMITTED" {
 			continue
 		}
-		reason, reasonErr := cancelReason(market, offer, findIntent(pending, offer.id), byID[offer.auctionID], reserved, pairReserved)
-		if reasonErr != nil {
-			return false, reasonErr
+		reason, update, reviewErr := b.review(market, *offer, findIntent(pending, offer.id), byID[offer.auctionID], reserved, pairReserved, capacity)
+		if reviewErr != nil {
+			return false, reviewErr
 		}
-		if reason != "" {
-			observability.Log(ctx).Info("cancelling 3F offer", "account", market.Account.Hex(),
-				"offerId", offer.id, "auctionId", offer.auctionID, "reason", reason)
-			response, cancelErr := b.Client.Cancel(ctx, offer.id)
-			if cancelErr != nil {
-				return false, errors.Errorf("cancel 3F submitted offer: %w", cancelErr)
-			}
-			if response == nil || response.Status != "CANCELLED" {
-				return false, errors.Errorf("3F cancel of offer %d did not confirm cancellation", offer.id)
-			}
-			if id, idErr := dtoID(response.Id); idErr != nil || id != offer.id {
-				return false, errors.Errorf("3F cancel of offer %d returned offer %v", offer.id, response.Id)
-			}
-			observability.Decline(ctx, "offer_cancelled", fmt.Sprintf("offer %d on auction %d: %s", offer.id, offer.auctionID, reason))
-			return true, nil
+		if update != nil && improved == nil {
+			improved, improvement = offer, update
 		}
+		if reason == "" {
+			continue
+		}
+		observability.Log(ctx).Info("cancelling 3F offer", "account", market.Account.Hex(),
+			"offerId", offer.id, "auctionId", offer.auctionID, "reason", reason)
+		response, cancelErr := b.Client.Cancel(ctx, offer.id)
+		if cancelErr != nil {
+			return false, errors.Errorf("cancel 3F submitted offer: %w", cancelErr)
+		}
+		if response == nil || response.Status != "CANCELLED" {
+			return false, errors.Errorf("3F cancel of offer %d did not confirm cancellation", offer.id)
+		}
+		if id, idErr := dtoID(response.Id); idErr != nil || id != offer.id {
+			return false, errors.Errorf("3F cancel of offer %d returned offer %v", offer.id, response.Id)
+		}
+		observability.Decline(ctx, "offer_cancelled", fmt.Sprintf("offer %d on auction %d: %s", offer.id, offer.auctionID, reason))
+		if b.cancelled == nil {
+			b.cancelled = make(map[uint64]uint64)
+		}
+		b.cancelled[offer.id] = offer.auctionID
+		return true, nil
 	}
 	for _, previous := range pending {
 		if previous.OfferID != 0 || !previous.matchesMarket(market) {
@@ -166,6 +189,9 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 		}
 		return true, b.postIntent(ctx, market, previous, false)
 	}
+	if improved != nil {
+		return true, b.repost(ctx, market, *improved, improvement, pending)
+	}
 	if !create {
 		return false, nil
 	}
@@ -190,7 +216,7 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 		skip := func(format string, args ...any) {
 			skips.addf("auction %d: "+format, append([]any{id}, args...)...)
 		}
-		if !strings.EqualFold(auction.Status, "open") && !strings.EqualFold(auction.Status, "solvable") {
+		if !biddable(auction) {
 			skip("status %q is not open or solvable", auction.Status)
 			continue
 		}
@@ -214,26 +240,18 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 			skip("deposit asset %s does not match market asset %s", asset.Hex(), market.Asset.Hex())
 			continue
 		}
-		amountText, ok := auction.GetAmountRequestedOk()
-		if !ok || amountText == nil {
-			return false, errors.Errorf("3F auction %d has no amountRequested", id)
-		}
-		requested, amountErr := uintAmount(*amountText)
+		requested, amountErr := requestedAmount(auction)
 		if amountErr != nil {
-			return false, errors.Errorf("3F auction %d amountRequested: %w", id, amountErr)
+			return false, amountErr
 		}
 		amount := minInt(remaining, market.MaxPrincipal, requested)
 		if amount.Sign() <= 0 {
 			skip("amount is 0 (capacity %s, maxPrincipal %s, requested %s)", remaining, market.MaxPrincipal, requested)
 			continue
 		}
-		yield := minimumReturn(amount, market.MinimumYield1e8)
-		auctionMinimum, _, rateErr := auctionReturnBounds(amount, auction)
+		yield, rateErr := offerReturn(market, amount, auction)
 		if rateErr != nil {
 			return false, rateErr
-		}
-		if yield.Cmp(auctionMinimum) < 0 {
-			yield = auctionMinimum
 		}
 		mismatch, fitErr := termsMismatch(market, amount, yield, auction)
 		if fitErr != nil {
@@ -249,14 +267,11 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 			return false, errors.Errorf("create 3F offer nonce: %w", randomErr)
 		}
 		nonce.Add(nonce, big.NewInt(1))
-		now := time.Now()
-		if b.Now != nil {
-			now = b.Now()
+		expiration, clockErr := b.expiration(auction)
+		if clockErr != nil {
+			return false, clockErr
 		}
-		if now.Unix() <= 0 || now.Unix() > int64(^uint64(0)>>1)-300 {
-			return false, errors.Errorf("3F offer clock %d is outside the valid Unix range", now.Unix())
-		}
-		offer := threef.CreateOfferDto{AuctionId: auction.Id, Maker: strings.ToLower(b.Client.Broker().Hex()), Amount: amount.String(), ExpectedReturn: yield.String(), Nonce: nonce.String(), Expiration: strconv.FormatInt(now.Unix()+300, 10)}
+		offer := threef.CreateOfferDto{AuctionId: auction.Id, Maker: strings.ToLower(b.Client.Broker().Hex()), Amount: amount.String(), ExpectedReturn: yield.String(), Nonce: nonce.String(), Expiration: expiration}
 		created := newIntent(market, request, offer)
 		// Capture the exact request before HTTP can accept it and lose the response.
 		b.pending = append(pending, created)
@@ -265,37 +280,140 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 	return false, nil
 }
 
-// cancelReason names why a SUBMITTED offer must be withdrawn, "" to keep it. An offer is managed here
-// when this market owns its intent or its request is eligible for this market.
-func cancelReason(m offerMarket, offer liveOffer, previous *intent, auction threef.AuctionDto, cash, pair *big.Int) (string, error) {
+// expiration anchors an offer to the auction's solve start plus the configured buffer, like the
+// non-Merkle 3F solver, so it stays live through the solve window and the mint lease after it.
+func (b *offerBot) expiration(auction threef.AuctionDto) (string, error) {
+	now := time.Now()
+	if b.Now != nil {
+		now = b.Now()
+	}
+	expires := threefrates.OfferExpiration(auction.GetSolveStartTime(), b.ExpiryBuffer, now)
+	if now.Unix() <= 0 || !expires.After(now) {
+		return "", errors.Errorf("3F offer expiration %d is not after clock %d (offerExpiryBuffer %s)", expires.Unix(), now.Unix(), b.ExpiryBuffer)
+	}
+	return strconv.FormatInt(expires.Unix(), 10), nil
+}
+
+// review is the one place an unaccepted offer is judged each pass. It returns a reason to withdraw
+// the offer when the market can no longer support it, new terms when better ones fit, or neither to
+// leave it as listed. An offer is managed here when this market owns its intent or its request is
+// eligible for this market. Better terms are a larger principal that now fits or a return at the
+// current price, as in the non-Merkle 3F solver. An offer is never shrunk: one that no longer fits
+// whole is withdrawn and its auction is bid on again at the size that does.
+func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auction threef.AuctionDto, cash, pair, capacity *big.Int) (withdraw string, update *threef.CreateOfferDto, err error) {
 	request := common.HexToAddress(offer.dto.RequestId)
 	owned := previous != nil && previous.Executor == m.Executor && previous.Policy == m.Policy && previous.Asset == m.Asset && previous.UnderlyingAsset == m.UnderlyingAsset
 	eligibleRequest := m.EligibleRequests[request]
-	sameAsset := offer.asset == m.Asset
-	var mismatch string
-	if sameAsset && eligibleRequest {
-		var err error
-		if mismatch, err = termsMismatch(m, offer.amount, offer.expectedReturn, auction); err != nil {
-			return "", err
-		}
-	}
 	switch {
 	case !owned && !eligibleRequest:
-		return "", nil
+		return "", nil, nil
 	case owned && !previous.matchesMarket(m):
-		return fmt.Sprintf("intent recipe hash %s no longer matches market recipe hash %s", previous.RecipeHash.Hex(), m.RecipeHash.Hex()), nil
+		return fmt.Sprintf("intent recipe hash %s no longer matches market recipe hash %s", previous.RecipeHash.Hex(), m.RecipeHash.Hex()), nil, nil
 	case owned && !eligibleRequest:
-		return fmt.Sprintf("request %s is no longer eligible for this market", request.Hex()), nil
-	case !sameAsset:
-		return "", nil
+		return fmt.Sprintf("request %s is no longer eligible for this market", request.Hex()), nil, nil
+	case offer.asset != m.Asset:
+		return "", nil, nil
 	case cash.Cmp(m.AvailableCash) > 0:
-		return fmt.Sprintf("reserved cash %s exceeds available cash %s", cash, m.AvailableCash), nil
+		return fmt.Sprintf("reserved cash %s exceeds available cash %s", cash, m.AvailableCash), nil, nil
 	case pair.Cmp(m.Budget) > 0:
-		return fmt.Sprintf("reserved budget %s exceeds policy budget %s", pair, m.Budget), nil
-	case mismatch != "":
-		return "terms no longer fit: " + mismatch, nil
+		return fmt.Sprintf("reserved budget %s exceeds policy budget %s", pair, m.Budget), nil, nil
 	}
-	return "", nil
+	stale, err := termsMismatch(m, offer.amount, offer.expectedReturn, auction)
+	if err != nil {
+		return "", nil, err
+	}
+	if stale != "" {
+		// Withdrawn below unless a re-post can carry terms that fit.
+		withdraw = "terms no longer fit: " + stale
+	}
+	// A re-post needs an open auction and an intent this market may rewrite.
+	if !biddable(auction) || previous != nil && (previous.updateRejected || !previous.matchesMarket(m)) {
+		return withdraw, nil, nil
+	}
+	if previous != nil && previous.Update != nil {
+		return "", previous.Update, nil // outcome unknown: retry the same re-post
+	}
+	requested, err := requestedAmount(auction)
+	if err != nil {
+		return "", nil, err
+	}
+	// The offer's own principal is already reserved, so it counts as available to itself.
+	grown := minInt(new(big.Int).Add(capacity, offer.amount), m.MaxPrincipal, requested)
+	for _, principal := range []*big.Int{grown, offer.amount} {
+		if principal.Cmp(offer.amount) < 0 {
+			continue
+		}
+		target, err := offerReturn(m, principal, auction)
+		if err != nil {
+			return "", nil, err
+		}
+		expiration, err := b.expiration(auction)
+		if err != nil {
+			return "", nil, err
+		}
+		candidate := threef.CreateOfferDto{AuctionId: offer.dto.AuctionId, Maker: strings.ToLower(b.Client.Broker().Hex()), Amount: principal.String(), ExpectedReturn: target.String(), Nonce: offer.dto.Nonce, Expiration: expiration}
+		problem, err := termsMismatch(m, principal, target, auction)
+		if err != nil {
+			return "", nil, err
+		}
+		if problem != "" || unsignedOfferProblem(candidate, b.Client.Broker()) != "" {
+			continue
+		}
+		if stale == "" && principal.Cmp(offer.amount) == 0 && offer.expectedReturn.Cmp(target) <= 0 {
+			return "", nil, nil // already at the best terms
+		}
+		return "", &candidate, nil
+	}
+	return withdraw, nil, nil
+}
+
+// repost sends update for offer under the offer's own nonce: 3F keys an update on the auction, maker
+// and nonce.
+func (b *offerBot) repost(ctx context.Context, market offerMarket, offer liveOffer, update *threef.CreateOfferDto, pending []*intent) error {
+	previous := findIntent(pending, offer.id)
+	if previous != nil && previous.Update != nil {
+		return b.postUpdate(ctx, market, previous, false)
+	}
+	if previous == nil {
+		// An offer made in the curator UI or before a restart: adopt the terms the API lists.
+		previous = newIntent(market, common.HexToAddress(offer.dto.RequestId), threef.CreateOfferDto{AuctionId: offer.dto.AuctionId, Maker: update.Maker, Amount: offer.dto.Amount, ExpectedReturn: offer.dto.ExpectedReturn, Nonce: offer.dto.Nonce, Expiration: offer.dto.Expiration})
+		previous.OfferID = offer.id
+		b.pending = append(pending, previous)
+	}
+	// Capture the re-post before HTTP can accept it and lose the response.
+	previous.Update = update
+	observability.Log(ctx).Info("re-posting 3F offer", "account", market.Account.Hex(), "offerId", offer.id, "auctionId", offer.auctionID,
+		"principal", offer.amount.String(), "newPrincipal", update.Amount, "expectedReturn", offer.expectedReturn.String(), "newExpectedReturn", update.ExpectedReturn)
+	return b.postUpdate(ctx, market, previous, true)
+}
+
+// postUpdate sends the retained re-post. A confirmed update replaces the intent's terms. A refusal
+// leaves the offer at its listed terms and stops further re-posts of it; an unknown outcome keeps the
+// re-post, so the larger principal stays reserved and the next pass retries it.
+func (b *offerBot) postUpdate(ctx context.Context, market offerMarket, pending *intent, first bool) error {
+	response, err := b.Client.Create(ctx, *pending.Update)
+	if err != nil {
+		var failure *apiStatusError
+		if !definiteRejection(err) && (!errors.As(err, &failure) || failure.status != http.StatusConflict) {
+			return errors.Errorf("3F offer %d update outcome unresolved; retained re-post for auction %v nonce %s: %w", pending.OfferID, pending.Offer.AuctionId, pending.Offer.Nonce, err)
+		}
+		pending.updateRejected = true
+		// A rejected retry cannot disprove acceptance of the earlier request.
+		if first {
+			pending.Update = nil
+		}
+		return errors.Errorf("3F offer %d update rejected; it stays at its listed terms: %w", pending.OfferID, err)
+	}
+	if response == nil {
+		return errors.Errorf("3F offer %d update outcome unresolved for auction %v nonce %s: empty response", pending.OfferID, pending.Offer.AuctionId, pending.Offer.Nonce)
+	}
+	if id, idErr := dtoID(response.Id); idErr != nil || id != pending.OfferID {
+		pending.updateRejected = true
+		return errors.Errorf("3F update of offer %d on auction %v returned offer %v instead of updating it", pending.OfferID, pending.Offer.AuctionId, response.Id)
+	}
+	pending.Offer, pending.Update = *pending.Update, nil
+	observability.Log(ctx).Info("3F PUSH offer updated", "account", market.Account.Hex(), "auctionId", pending.Offer.AuctionId, "offerId", pending.OfferID)
+	return nil
 }
 
 func (b *offerBot) postIntent(ctx context.Context, market offerMarket, pending *intent, first bool) error {
@@ -304,6 +422,9 @@ func (b *offerBot) postIntent(ctx context.Context, market offerMarket, pending *
 		// A rejected retry cannot disprove acceptance of the earlier request.
 		if first && definiteRejection(err) {
 			b.pending = withoutIntent(b.pending, pending)
+			// 3F refused a new offer on this auction: an earlier cancel of ours blocks it again.
+			auctionID, _ := dtoID(pending.Offer.AuctionId)
+			maps.DeleteFunc(b.cancelled, func(_, auction uint64) bool { return auction == auctionID })
 			return errors.Errorf("3F offer rejected: %w", err)
 		}
 		return errors.Errorf("3F offer POST outcome unresolved; retained intent for auction %v nonce %s: %w", pending.Offer.AuctionId, pending.Offer.Nonce, err)
@@ -327,11 +448,18 @@ func reserveOffers(m offerMarket, live []liveOffer, pending []*intent) (cash, pa
 	for _, offer := range live {
 		listed[offer.id] = true
 		if offer.asset == m.Asset {
-			cash.Add(cash, offer.amount)
 			previous := findIntent(pending, offer.id)
+			amount := offer.amount
+			// A re-post still in flight may already hold the larger principal.
+			if previous != nil && previous.Update != nil && offer.dto.Status == "SUBMITTED" {
+				if update, _ := uintAmount(previous.Update.Amount); update.Cmp(amount) > 0 {
+					amount = update
+				}
+			}
+			cash.Add(cash, amount)
 			ownedPair := previous != nil && previous.Policy == m.Policy && previous.UnderlyingAsset == m.UnderlyingAsset
 			if ownedPair || m.EligibleRequests[common.HexToAddress(offer.dto.RequestId)] {
-				pair.Add(pair, offer.amount)
+				pair.Add(pair, amount)
 			}
 		}
 	}
@@ -398,7 +526,9 @@ func indexAuctions(auctions []threef.AuctionDto) (map[uint64]threef.AuctionDto, 
 	return indexed, nil
 }
 
-func inventory(maker common.Address, offers []threef.OfferDto, auctions map[uint64]threef.AuctionDto) ([]liveOffer, map[uint64]bool, error) {
+// inventory lists the maker's live offers and the auctions it must not bid on again. A cancelled
+// offer blocks its auction unless this process cancelled it (selfCancelled).
+func inventory(maker common.Address, offers []threef.OfferDto, auctions map[uint64]threef.AuctionDto, selfCancelled map[uint64]uint64) ([]liveOffer, map[uint64]bool, error) {
 	live := make([]liveOffer, 0, len(offers))
 	blocked := make(map[uint64]bool)
 	seen := make(map[uint64]bool)
@@ -426,7 +556,7 @@ func inventory(maker common.Address, offers []threef.OfferDto, auctions map[uint
 		if err != nil {
 			return nil, nil, errors.Errorf("3F offer %d: %w", id, err)
 		}
-		if offer.Status == "CANCELLED" || offer.Status == "CANCELED" {
+		if _, own := selfCancelled[id]; !own && (offer.Status == "CANCELLED" || offer.Status == "CANCELED") {
 			blocked[auctionID] = true
 		}
 		for _, field := range []struct{ name, value string }{

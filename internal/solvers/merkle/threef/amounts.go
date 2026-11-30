@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
@@ -61,8 +62,38 @@ func minInt(values ...*big.Int) *big.Int {
 	return result
 }
 
+// yieldPrecision is YIELD_PRECISION in the ThreeFPolicy contract.
+const yieldPrecision = 100_000_000
+
 func minimumReturn(principal, rate *big.Int) *big.Int {
-	return threefrates.MinYieldReturn(principal, rate, 100_000_000)
+	return threefrates.MinYieldReturn(principal, rate, yieldPrecision)
+}
+
+// offerReturn prices principal with the math shared with the non-Merkle 3F solver: the policy floor
+// plus the partial-fill margin, inside the auction's bounds. termsMismatch validates the result.
+func offerReturn(m offerMarket, principal *big.Int, auction threef.AuctionDto) (*big.Int, error) {
+	minimum, maximum, err := auctionReturnBounds(principal, auction)
+	if err != nil {
+		return nil, err
+	}
+	return threefrates.OfferReturn(principal, m.MinimumYield1e8, yieldPrecision, minimum, maximum), nil
+}
+
+// requestedAmount is the auction's amountRequested.
+func requestedAmount(auction threef.AuctionDto) (*big.Int, error) {
+	text, ok := auction.GetAmountRequestedOk()
+	if !ok || text == nil {
+		return nil, errors.Errorf("3F auction %v has no amountRequested", auction.Id)
+	}
+	requested, err := uintAmount(*text)
+	if err != nil {
+		return nil, errors.Errorf("3F auction %v amountRequested: %w", auction.Id, err)
+	}
+	return requested, nil
+}
+
+func biddable(auction threef.AuctionDto) bool {
+	return strings.EqualFold(auction.Status, "open") || strings.EqualFold(auction.Status, "solvable")
 }
 
 // termsMismatch names the native authorization or auction rate bound the offer breaks, "" when it fits.
@@ -77,6 +108,11 @@ func termsMismatch(m offerMarket, principal, yield *big.Int, auction threef.Auct
 	}
 	if floor := minimumReturn(principal, m.MinimumYield1e8); yield.Cmp(floor) < 0 {
 		return fmt.Sprintf("return %s is below policy minimum %s", yield, floor), nil
+	}
+	// At the bare floor only a whole fill clears the policy: 3F pro-rates a partial fill's return
+	// downwards while the policy rounds its floor up. The margin is what covers partial fills.
+	if safe := threefrates.PartialSafeMinYieldReturn(principal, m.MinimumYield1e8, yieldPrecision); yield.Cmp(safe) < 0 {
+		return fmt.Sprintf("return %s is below %s, the policy minimum plus the partial-fill margin", yield, safe), nil
 	}
 	minimum, maximum, err := auctionReturnBounds(principal, auction)
 	if err != nil {

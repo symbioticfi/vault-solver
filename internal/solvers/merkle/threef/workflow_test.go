@@ -489,3 +489,47 @@ func TestOfferTickAuthenticatesWithoutPermissionServiceOrMint(t *testing.T) {
 		})
 	}
 }
+
+// The fixture recipe tops the account up from two committed sources before it mints, so an offer may
+// promise the cash plus what both can pay. An unreadable source falls back to the cash.
+func TestOfferSizingCountsRecipeFundingSources(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		sourceErr error
+		want      string
+	}{
+		{"cash plus what both sources can pay", nil, "70000"},
+		{"an unreadable source falls back to cash", errors.New("rpc down"), "10000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, client, data := offerPassFixture(t)
+			w.recipe = data.recipe
+			market := data.markets[0]
+			auction := testAuction(data.market, 1, common.HexToAddress("0x1000000000000000000000000000000000000001"))
+			auction.AdditionalProperties[exactMaxRateKey] = "1000"
+			base := eligibilityReads(t, data.pin, data.recipe, data.tree, func(ethereum.CallMsg) error { return nil })
+			sourceReads := 0
+			chain := readFunc(func(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+				switch {
+				case msg.From == data.pin.Executor:
+					sourceReads++
+					return common.BigToHash(big.NewInt(30000)).Bytes(), tc.sourceErr
+				case *msg.To == market.Asset:
+					return tokenABI.GetABI().Methods["balanceOf"].Outputs.Pack(big.NewInt(10000))
+				case *msg.To == market.Policy && bytes.HasPrefix(msg.Data, policySchema.Methods["remainingAssets"].ID):
+					return policySchema.Methods["remainingAssets"].Outputs.Pack(big.NewInt(1_000_000))
+				}
+				return base(ctx, msg, block)
+			})
+			if err := w.evaluate(t.Context(), chain, data.pin, data.markets, []threef.AuctionDto{auction}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if sourceReads == 0 {
+				t.Fatal("the recipe's funding source was never read")
+			}
+			if len(client.created) != 1 || client.created[0].Amount != tc.want {
+				t.Fatalf("offers = %+v, want one of %s", client.created, tc.want)
+			}
+		})
+	}
+}
