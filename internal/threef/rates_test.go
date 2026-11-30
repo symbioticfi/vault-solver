@@ -3,6 +3,7 @@ package threef
 import (
 	"math/big"
 	"testing"
+	"time"
 )
 
 func TestMinYieldReturnAtPolicyPrecision(t *testing.T) {
@@ -71,6 +72,75 @@ func TestReturnBoundsRejectsInvalidInput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, _, err := ReturnBounds(tc.principal, tc.rate, tc.basis); err == nil {
 				t.Fatal("invalid inputs accepted")
+			}
+		})
+	}
+}
+
+func TestOfferReturn(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		principal, floor          int64
+		precision                 int64
+		minimum, maximum, wantRet int64
+	}{
+		{"floor plus margin, ppm", 100_000_000, 80_000, 1_000_000, 2_500_000, 10_000_000, 8_000_100},
+		{"floor plus margin, 1e8", 100_000_000, 8_000_000, 100_000_000, 2_500_000, 10_000_000, 8_000_100},
+		{"dust margin is two units", 800_001, 19_000, 100_000_000, 40, 160, 155},
+		{"no floor uses the maximum", 100_000_000, 0, 100_000_000, 250_000, 1_000_000, 1_000_000},
+		{"margin overshoots a maximum that clears the floor", 100_000_000, 8_000_000, 100_000_000, 2_000_001, 8_000_005, 8_000_005},
+		{"maximum below the floor keeps the floor price", 100_000_000, 8_000_000, 100_000_000, 1_750_000, 7_000_000, 8_000_100},
+		{"raised to the auction minimum", 100_000_000, 10_000, 100_000_000, 250_000, 1_000_000, 250_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := OfferReturn(big.NewInt(tc.principal), big.NewInt(tc.floor), tc.precision, big.NewInt(tc.minimum), big.NewInt(tc.maximum))
+			if got.Int64() != tc.wantRet {
+				t.Fatalf("offer return = %s, want %d", got, tc.wantRet)
+			}
+		})
+	}
+}
+
+// The mainnet partial consumption that failed at the exact floor, at both policy precisions: 3F
+// pro-rates the return with floor division and the policy requires the rounded-up floor on the part.
+func TestPartialSafeMinYieldReturnClearsPartialConsumption(t *testing.T) {
+	principal, part := big.NewInt(30_000_035_000), big.NewInt(29_946_365_238)
+	for _, tc := range []struct {
+		name             string
+		floor, precision int64
+	}{
+		{"native ppm", 190, 1_000_000},
+		{"merkle 1e8", 19_000, 100_000_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			floor := big.NewInt(tc.floor)
+			prorated := func(offered *big.Int) *big.Int {
+				return new(big.Int).Quo(new(big.Int).Mul(offered, part), principal)
+			}
+			if exact := MinYieldReturn(principal, floor, tc.precision); MeetsMinYield(prorated(exact), part, floor, tc.precision) {
+				t.Fatalf("exact floor %s unexpectedly survives the partial consumption", exact)
+			}
+			if safe := PartialSafeMinYieldReturn(principal, floor, tc.precision); !MeetsMinYield(prorated(safe), part, floor, tc.precision) {
+				t.Fatalf("margin price %s fails the partial consumption", safe)
+			}
+		})
+	}
+}
+
+func TestOfferExpiration(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0)
+	for _, tc := range []struct {
+		name, solveStart string
+		want             int64
+	}{
+		{"future solve start", "2030-03-17T18:00:00Z", 1_900_000_800 + 7200},
+		{"past solve start", "2020-01-01T00:00:00Z", 1_900_000_000 + 7200},
+		{"missing solve start", "", 1_900_000_000 + 7200},
+		{"malformed solve start", "soon", 1_900_000_000 + 7200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := OfferExpiration(tc.solveStart, 2*time.Hour, now).Unix(); got != tc.want {
+				t.Fatalf("expiration = %d, want %d", got, tc.want)
 			}
 		})
 	}

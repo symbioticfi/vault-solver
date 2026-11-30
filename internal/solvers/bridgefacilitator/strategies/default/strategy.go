@@ -275,15 +275,7 @@ func offerReturn(principal, floor *big.Int, auction types.AuctionSnapshot) (*big
 	if err != nil {
 		return nil, err
 	}
-	expectedReturn := types.PartialSafeMinYieldReturn(principal, floor)
-	if expectedReturn.Sign() <= 0 {
-		expectedReturn = maximum
-	} else if expectedReturn.Cmp(maximum) > 0 && types.MeetsMinYield(maximum, principal, floor) {
-		expectedReturn = maximum
-	}
-	if expectedReturn.Cmp(minimum) < 0 {
-		expectedReturn = minimum
-	}
+	expectedReturn := types.OfferReturn(principal, floor, minimum, maximum)
 	if err := types.ValidateYield(expectedReturn, principal, floor, maxRate, basis); err != nil {
 		return nil, err
 	}

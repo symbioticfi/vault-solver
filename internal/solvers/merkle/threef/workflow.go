@@ -16,6 +16,7 @@ import (
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 	"github.com/symbioticfi/vault-solver/api/threef"
+	"github.com/symbioticfi/vault-solver/internal/merklerecipe"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 )
 
@@ -34,7 +35,11 @@ func (p *mintPlanning) PrepareExecution(ctx context.Context, strategies []keeper
 	}
 	for _, member := range plan.Members {
 		if len(member.Plan.Outputs) != 1 || len(member.Plan.Outputs[0]) != 1 {
-			return keeper.ExecutionPlan{}, errors.New("3f plan requires one provider")
+			providers := 0
+			if len(member.Plan.Outputs) > 0 {
+				providers = len(member.Plan.Outputs[0])
+			}
+			return keeper.ExecutionPlan{}, errors.Errorf("3f plan has %d output groups and %d providers in the first, want exactly 1 of each", len(member.Plan.Outputs), providers)
 		}
 		if err := p.runtime.ValidateLease(ctx, member.Plan.Snapshot, member.Plan.Outputs[0][0]); err != nil {
 			return keeper.ExecutionPlan{}, err
@@ -51,11 +56,21 @@ type offerWorkflow struct {
 		Auctions(context.Context) ([]threef.AuctionDto, error)
 	}
 	bot *offerBot
+	// recipe is the committed recipe of the pass being evaluated; its funding steps size offers.
+	recipe recipes.Recipe
+	// snapshot and tree let the pass replay those funding steps. tree is nil when Curator could
+	// not supply the account's current tree; funding is then estimated from the recipe's limits.
+	snapshot recipes.Snapshot
+	tree     *recipes.Tree
 }
 
 func (w *offerWorkflow) Tick(ctx context.Context) (err error) {
 	ctx, end := tracer.Start(ctx, "threef-merkle.offers.tick", observability.AttrAdapter.String(w.strategy.Config.Account))
-	defer func() { end(err) }()
+	defer func() {
+		// Wrapped read and SDK errors keep their RPC errors; name any revert once, here.
+		err = reverts.Explain(err)
+		end(err)
+	}()
 	p := w.planner
 	prepared, err := recipes.DiscoverBatch(ctx, p.Chain, []common.Address{common.HexToAddress(w.strategy.Config.Executor)}, []common.Address{common.HexToAddress(w.strategy.Config.Account)}, p.Caller, recipes.PreparationOptions{ChainID: p.ChainID, Cache: p.RecipeCache})
 	if err != nil {
@@ -70,8 +85,8 @@ func (w *offerWorkflow) Tick(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	if len(auctions) > 4096 {
-		return errors.New("3f auction inventory exceeds 4096-row bound")
+	if len(auctions) > maxRows {
+		return errors.Errorf("3f auction inventory of %d rows exceeds the %d-row bound", len(auctions), maxRows)
 	}
 	// Consider unanswered auctions in stable oldest-first order.
 	sort.SliceStable(auctions, func(i, j int) bool { return auctions[i].Id < auctions[j].Id })
@@ -92,9 +107,82 @@ func (w *offerWorkflow) Tick(ctx context.Context) (err error) {
 	for _, slot := range inspection.Slots {
 		leaves = append(leaves, slot.Leaves...)
 	}
+	w.recipe = recipe
+	// The replay calls the lens straight from the caller: who signs the real transaction has no
+	// bearing on what the sources pay.
+	w.snapshot = snapshot
+	w.snapshot.Sender = common.Address{}
+	w.tree = w.permissionTree(ctx, snapshot)
 	return w.evaluate(ctx, p.Chain, pin, markets, auctions, offers, func(ctx context.Context) error {
 		return w.validateOfferAuthorization(ctx, prepared[0], leaves)
 	})
+}
+
+// permissionTree returns the account's permission tree for the snapshot's root, asking Curator once
+// per root. Offers do not depend on it: nil means funding is estimated rather than replayed.
+func (w *offerWorkflow) permissionTree(ctx context.Context, snapshot recipes.Snapshot) *recipes.Tree {
+	if w.tree != nil && w.tree.Root == snapshot.Root {
+		return w.tree
+	}
+	p := w.planner
+	if p.PermissionSource == nil {
+		return nil
+	}
+	tree, err := func() (*recipes.Tree, error) {
+		raw, err := p.PermissionSource.PermissionTree(ctx, p.ChainID, snapshot)
+		if err != nil {
+			return nil, err
+		}
+		tree, err := recipes.DecodeTree(raw)
+		if err != nil {
+			return nil, err
+		}
+		if tree.Root != snapshot.Root {
+			return nil, errors.Errorf("permission tree root %s is not the account's root %s", tree.Root.Hex(), snapshot.Root.Hex())
+		}
+		return tree, nil
+	}()
+	if err != nil {
+		reason := fmt.Sprintf("funding of account %s is estimated, not replayed: no permission tree for root %s: %v", snapshot.Account.Hex(), snapshot.Root.Hex(), err)
+		observability.Log(ctx).V(1).Info("3F funding simulation unavailable", "account", snapshot.Account.Hex(), "reason", reason)
+		observability.Decline(ctx, "funding_simulation_unavailable", reason)
+		return nil
+	}
+	return tree
+}
+
+// fundable is how much of asset one run of the committed recipe can put together for the account.
+// It replays the recipe's funding steps when the permission tree is at hand, so sources that share
+// liquidity count once. Failing that it adds up the recipe's limits, and failing that it is the
+// idle cash alone. Each step down is recorded with its reason.
+func (w *offerWorkflow) fundable(ctx context.Context, chain provider.Reader, pin provider.Snapshot, asset common.Address, cash *big.Int) (*big.Int, error) {
+	stepDown := func(code, reason string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		observability.Log(ctx).V(1).Info("3F funding capacity degraded", "account", pin.Account.Hex(), "reason", reason)
+		observability.Decline(ctx, code, reason)
+		return nil
+	}
+	if w.tree != nil {
+		simulated, err := merklerecipe.SimulatedFunding(ctx, chain, w.snapshot, w.recipe, w.tree, asset, pin.Account)
+		if err == nil {
+			return simulated, nil
+		}
+		if !errors.Is(err, merklerecipe.ErrNoFunding) {
+			if err := stepDown("funding_simulation_fallback", fmt.Sprintf("funding of %s falls back to the recipe's limits: simulation failed: %v", asset.Hex(), reverts.Explain(err))); err != nil {
+				return nil, err
+			}
+		}
+	}
+	capacity, err := merklerecipe.FundingCapacity(ctx, chain, pin.Executor, pin.BlockNumber, w.recipe, asset, pin.Account, cash)
+	if err == nil {
+		return capacity, nil
+	}
+	if err := stepDown("funding_capacity_fallback", fmt.Sprintf("funding capacity of %s falls back to idle cash %s: %v", asset.Hex(), cash, err)); err != nil {
+		return nil, err
+	}
+	return cash, nil
 }
 
 // Offers precede mint authorization, so full mint simulation cannot admit them.
@@ -106,8 +194,8 @@ func (w *offerWorkflow) validateOfferAuthorization(ctx context.Context, original
 		return err
 	}
 	a, b := original.Snapshot, fresh[0].Snapshot
-	if a.Executor != b.Executor || a.Account != b.Account || a.Caller != b.Caller || a.RecipeHash != b.RecipeHash || a.RecipeBlock != b.RecipeBlock || a.Root != b.Root || a.BlockNumber > b.BlockNumber {
-		return errors.New("3f offer authorization changed; prepare again")
+	if changed := authorizationChange(a, b); changed != "" {
+		return errors.Errorf("3f offer authorization changed (%s); prepare again", changed)
 	}
 	binding := accountbinding.NewMerkleAccount()
 	requests := make([]protocolio.ReadRequest, len(leaves))
@@ -121,14 +209,14 @@ func (w *offerWorkflow) validateOfferAuthorization(ctx context.Context, original
 	for i := range leaves {
 		result := roles.At(i)
 		if result.Err != nil {
-			return errors.Errorf("3f read offer leaf role: %w", result.Err)
+			return errors.Errorf("3f read offer leaf role %s: %w", leaves[i].Hex(), result.Err)
 		}
 		allowed, err := binding.UnpackHasRole(result.Data)
 		if err != nil {
 			return errors.Errorf("3f decode offer leaf role: %w", err)
 		}
 		if !allowed {
-			return errors.New("3f executor lacks offer leaf role")
+			return errors.Errorf("3f executor %s lacks offer leaf role %s on account %s", b.Executor.Hex(), leaves[i].Hex(), b.Account.Hex())
 		}
 	}
 	sender := p.Sender
@@ -143,17 +231,38 @@ func (w *offerWorkflow) validateOfferAuthorization(ctx context.Context, original
 	return nil
 }
 
+// authorizationChange names how the fresh snapshot b differs from the prepared one a, "" when it does not.
+func authorizationChange(a, b recipes.Snapshot) string {
+	switch {
+	case a.Executor != b.Executor:
+		return fmt.Sprintf("executor %s became %s", a.Executor.Hex(), b.Executor.Hex())
+	case a.Account != b.Account:
+		return fmt.Sprintf("account %s became %s", a.Account.Hex(), b.Account.Hex())
+	case a.Caller != b.Caller:
+		return fmt.Sprintf("caller %s became %s", a.Caller.Hex(), b.Caller.Hex())
+	case a.RecipeHash != b.RecipeHash:
+		return fmt.Sprintf("recipe hash %s became %s", a.RecipeHash.Hex(), b.RecipeHash.Hex())
+	case a.RecipeBlock != b.RecipeBlock:
+		return fmt.Sprintf("recipe block %d became %d", a.RecipeBlock, b.RecipeBlock)
+	case a.Root != b.Root:
+		return fmt.Sprintf("root %s became %s", a.Root.Hex(), b.Root.Hex())
+	case a.BlockNumber > b.BlockNumber:
+		return fmt.Sprintf("block %d is older than prepared block %d", b.BlockNumber, a.BlockNumber)
+	}
+	return ""
+}
+
 // evaluate is owned by Run. Every membership result, including rejection,
 // belongs to this exact pin and is discarded after the pass.
 func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin provider.Snapshot, markets []mintMarket, auctions []threef.AuctionDto, offers []threef.OfferDto, validate func(context.Context) error) error {
-	if len(offers) > 4096 || len(auctions) > 4096 {
-		return errors.New("3F offer inventory exceeds 4096-row bound")
+	if len(offers) > maxRows || len(auctions) > maxRows {
+		return errors.Errorf("3F offer inventory of %d auctions and %d offers exceeds the %d-row bound", len(auctions), len(offers), maxRows)
 	}
 	byID, err := indexAuctions(auctions)
 	if err != nil {
 		return err
 	}
-	live, blocked, err := inventory(pin.Account, offers, byID)
+	live, blocked, err := inventory(pin.Account, offers, byID, w.bot.cancelled)
 	if err != nil {
 		return err
 	}
@@ -199,6 +308,11 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 	for i, market := range markets {
 		observed, err := observePolicy(ctx, chain, pin, market)
 		if err != nil {
+			return err
+		}
+		// Offers count what the recipe can fund, not only idle cash: the mint withdraws the rest
+		// from the recipe's committed sources.
+		if observed.AvailableCash, err = w.fundable(ctx, chain, pin, market.Asset, observed.AvailableCash); err != nil {
 			return err
 		}
 		observations[i] = observed

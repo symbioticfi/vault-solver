@@ -98,7 +98,8 @@ membership and verifies the exact funding pair's budget debit; an API position
 manager address is never substituted for collateral underlying. This simulation
 is a read, not a live transaction or proof of signer access.
 
-Offer discovery and sizing do not call Curator or decode a permission bundle.
+Offer discovery does not call Curator. Sizing asks it for the permission tree once per
+root, to replay the funding steps, and carries on without it.
 They use the configured policy, auction metadata, on-chain asset resolution and
 native policy eligibility simulation. Before each API mutation, shared SDK
 discovery authenticates fresh account, caller, recipe and root metadata. The host
@@ -110,7 +111,40 @@ with the actual permission data and Merkle proofs. Configure the executor recipe
 to support the policy's enabled funding pairs; additional recipe-specific amount
 restrictions are applied during execution, not advertised as policy capacity.
 
-Automatic offers conservatively use **idle cash already held by the account**.
+Automatic offers count **what the committed recipe can fund**: the account's idle cash
+plus what its funding sources pay. A funding recipe tops the balance up from its
+sources in order, each withdrawing `min(amount - live balance, limit)`.
+
+The pass first **replays those steps** (`internal/merklerecipe.SimulatedFunding`): one
+`eth_call` at the pinned block runs the recipe up to its last withdrawal through the
+SDK's prefix lens, code placed at the executor for that call only, and reads the
+account's balance afterwards. Every withdrawal really happens inside the call and is
+checked against the permission tree, and each limit is read after the withdrawals
+before it, so sources that share liquidity pay only what is there. The probe is not a
+run of the recipe: the amount wanted is set out of reach so each source pays all it
+can, and the recipe's checks on its keeper inputs (the per-run principal bound among
+them) are left out, while checks on what the steps did still run. It needs the
+account's permission tree, which the pass fetches from Curator once per root, and an
+RPC that accepts `eth_call` code overrides. Nothing is sent.
+
+When the replay cannot run (Curator down, no override support, a funding step that
+depends on another keeper input, a withdrawal that reverts at its full limit) the pass
+falls back to the **estimate** `internal/merklerecipe.FundingCapacity` and records why
+on the span. The estimate finds every limit by reading the recipe backwards from its managed
+steps, evaluates the limits once from the recipe's own queries (static calls from the
+executor, as it would make them), and adds them to the cash. Nothing is simulated.
+Aave V4 spokes on one hub withdraw from the same hub liquidity, and each spoke's limit
+reports all of it, so those limits are capped together at the hub asset's liquidity
+(`Spoke.getReserve`, then `Hub.getAssetLiquidity`, at the same block) instead of being
+added. That cap is the only sharing the estimate knows about: other kinds of sources
+that share liquidity are still counted in full each here. The replay above has no such
+gap, since it detects nothing and simply runs the withdrawals.
+The same estimate is what rfq-backend publishes as `maxAssets`, and the package is
+shared so other Merkle solvers can use it. Both figures hold at one block: a source
+can pay less by mint time, in which case the mint reverts on the recipe's own checks
+and the window is missed. If a limit cannot be read (an RPC failure, a query bound to
+runtime values, a limit that scales with a keeper input), sizing falls back to idle
+cash for that pass and the reason is recorded on the span.
 New offers use cryptographically random nonces from 1 through 2^63-1, encoded as decimal
 strings. Although the on-chain field is uint256, 3F's offer storage is limited to 64 bits.
 The API client rejects larger nonces locally. A saved nonce wider than 64 bits is
@@ -127,25 +161,57 @@ twice. Missing API rows retain their reservations. Unknown POST outcomes retry t
 same maker, auction, nonce and terms after rechecking native eligibility, remaining
 cash, pair budget and rates. Another market cannot cancel or rekey that intent.
 The workflow may cancel its own unaccepted offers or eligible requests within its
-current market. Supply cash to the account
-before enabling automatic bidding. The actual mint recipe can still use its
-committed funding sources; API-key offers created in the UI are reconciled by the
-same mint provider. This bot does not promise a quote against liquidity that may
-need a later withdrawal from another market or the adapter.
+current market. API-key offers created in the UI are reconciled by the
+same mint provider. Liquidity outside the recipe's committed funding sources is never
+counted.
 
-Yield is the ceiling of principal times the policy's minimum divided by 1e8;
-this is the nonannual yield/principal ratio. The auction's exact decimal maximum
+Offers are priced by `internal/threef.OfferReturn`, the function the non-Merkle 3F
+solver also uses, so the two cannot drift. The price is the policy floor (the ceiling
+of principal times the policy's minimum divided by 1e8, a nonannual yield/principal
+ratio) plus a partial-fill margin of `max(2, ceil(principal / 1e6))` base units. An
+offer priced exactly at the floor fails the policy check when 3F accepts part of it,
+because the pro-rated return rounds down while the floor rounds up. With no floor the
+price is the auction maximum, and it is never below the auction minimum. The margin
+is required, not best effort: `termsMismatch` rejects any return under floor plus
+margin. So an auction whose maximum leaves no room for the margin is skipped (the
+shared function would price it at the maximum, which the native solver accepts), and
+an existing offer priced at the bare floor is re-posted with the margin, or withdrawn
+if it cannot be. The auction's exact decimal maximum
 rate bounds that offer, scaled by its `rateBasisSeconds` over a 365-day year when
 provided. Both the rate and period use the original JSON numbers before generated float32
 decoding. Negative, fractional and overflowing periods are rejected; an omitted,
 null or zero period uses the unscaled comparison. The policy
 floor is not annualized. One unsigned PUSH POST uses the BF as wire `maker`, omits
 `chainId`, `executionMode` and signatures, and sets `useCallback:false`. The API
-stores the account as maker. A five-minute offer expiration is independent of the
-post-acceptance mint lease. Unaccepted offers reserve their full principal;
+stores the account as maker. An offer expires at the auction's `solve_start_time` plus
+`offerExpiryBuffer` (default 4 hours: two of solve-window slack, as the non-Merkle
+solver uses, plus the two-hour mint lease), or at now plus the buffer when the solve
+start is missing or past. On chain the expiration is independent of the mint lease:
+`Request.mint` reads only the authorized amounts, and only the pull path
+(`Request.consume`) checks `offer.expiration`. The lease is enforced by 3F off chain,
+so the buffer also covers it rather than rely on that. Unaccepted offers reserve their full principal;
 accepted mint windows reserve their pending principal. Manual UI cancellations
-suppress automatic replacement for that auction. Unaccepted commitments within authenticated cancellation scope that exceed
-cash/budget or the bot's changed terms are cancelled before new offers are created.
+suppress automatic replacement for that auction. A cancellation this process made
+itself (remembered by offer ID in RAM) does not, so the auction is bid on again once
+the cause clears; after a restart, or if 3F refuses the new bid, the cancelled row
+blocks it again.
+
+An unaccepted (`SUBMITTED`) offer is judged in one place each pass (`review`): it is
+withdrawn when the market can no longer support it (reserved cash or budget above
+what is there, an ineligible request, a changed recipe, or terms no price can fix),
+re-posted when better terms fit, and otherwise left alone. Withdrawals go first, then
+retries of unknown posts, then one re-post. Better terms are a larger principal that
+now fits (`min(capacity + its principal, maxPrincipal, amountRequested)`), a return
+above the current price, or terms that no longer fit but can be re-priced. 3F keys an update on auction, maker and nonce. An
+offer is never shrunk and an accepted offer is never touched. This covers every
+unaccepted offer on an eligible request with this market's funding asset, including
+ones made in the curator UI, because after a restart the bot cannot tell them apart.
+The re-post is retained in RAM before the POST. A confirmed update replaces the
+intent's terms. While the outcome is unknown the larger principal stays reserved, the
+API row may carry either set of terms, and the same re-post is retried. A refusal
+(4xx, including 409) or a response naming another offer stops further re-posts of
+that offer and leaves it at its listed terms. Unaccepted commitments within authenticated cancellation scope that exceed
+cash/budget, or whose terms no re-post can fix, are cancelled before new offers are created.
 At zero remaining pair budget, the native check cannot attest a UI
 request without a retained intent: the canonical `ThreeFPolicy.consume` requires positive principal and
 `AssetRateLimits.consume` rejects disabled or exhausted budgets. The bot therefore
@@ -162,7 +228,7 @@ offer inventory and one auction response. Eligibility considers live commitments
 and open/solvable candidates with the relevant funding token, not historical
 auctions. Positive and negative results are memoized per request/market at the
 current pin. A confirmed cancellation or creation ends the pass and discards its
-inventory. Historical auctions with live commitments still participate in maintenance. Unknown POST outcomes retry only the original immutable request. A definite rejection of the first POST clears that unsent intent. Rejection of a retry does not clear an earlier uncertain submission, and local expiration alone cannot prove an accepted mint authorization is gone. A confirmed offer missing from API inventory is not reposted; its principal stays reserved. Other auctions can use the remaining capacity. A pending signed transaction retains ownership. Simulation mode never submits
+inventory. Historical auctions with live commitments still participate in maintenance. Unknown POST outcomes of a new offer retry only the original immutable request. A definite rejection of the first POST clears that unsent intent. Rejection of a retry does not clear an earlier uncertain submission, and local expiration alone cannot prove an accepted mint authorization is gone. A confirmed offer missing from API inventory is not reposted; its principal stays reserved. Other auctions can use the remaining capacity. A pending signed transaction retains ownership. Simulation mode never submits
 or cancels offers.
 
 `AWAITING_MINT` is readiness, not funding completion. The provider reads the native
@@ -216,9 +282,21 @@ shared caller/sender discovery, configured policy/account binding, grouped recip
 cross-account rejection, reorgs, invalid accounts and failure before API mutation.
 AccessManager tests cover immediate, missing, delayed and revoked grants, RPC and
 decode failures, and reorgs after permission reads. Multi-auction tests cover shared cash, separate pair budgets, partial remaining capacity, RAM retry identity and cancellation isolation.
+Offer tests cover the shared price at both policy precisions with the mainnet partial
+consumption, expiration from the solve start, growing and re-pricing an open offer,
+unresolved and refused updates, and re-bidding after the bot's own cancellation.
 Regression tests also cover committed funding gates, exact raw JSON rate periods,
 offers without a permission service, on-chain pair discovery, historical filtering, negative membership memoization,
 full auction scans before bidding, maintenance before optional RPC failure and zero-budget
 cancellation ownership.
 Authenticated live-provider approval, enrollment and mainnet minting require
 separate validation; local fixtures do not establish them.
+
+## Open items
+
+- [ ] Confirm with 3F that a POST under an existing nonce updates an unsigned API-key
+      PUSH offer. 3F confirmed it for signed PULL offers (`docs/3F-PLAN.md`); their API
+      text says a signed PUSH retry must carry identical terms. If 3F refuses the update, the bot logs it once
+      per offer and keeps the offer at its listed terms.
+- [ ] Confirm with 3F whether an accepted offer's mint lease is cut short when the
+      offer's `expiration` passes. The contract does not check it.

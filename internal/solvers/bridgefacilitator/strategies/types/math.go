@@ -18,12 +18,6 @@ const yieldPpmScale = 1_000_000
 // expectedReturn covers rateBasisSeconds, so a per-term rate is just basis == YearSeconds.
 const YearSeconds = threefrates.YearSeconds
 
-// Read-only big.Int constants for the yield math, hoisted out of the per-offer hot path.
-var (
-	bigYieldPpmScale = big.NewInt(yieldPpmScale)
-	bigCeilBias      = big.NewInt(yieldPpmScale - 1) // for ceil(x/1e6) = (x + 1e6-1) / 1e6
-)
-
 // AuctionReturnBounds keeps native API rate precision in whole ppm before applying
 // the same auction bounds as the Merkle solver.
 func AuctionReturnBounds(principal *big.Int, maxRateBps float64, basisSeconds int64) (minimum, maximum *big.Int, err error) {
@@ -83,41 +77,17 @@ func MinYieldReturn(principal, minYieldPpm *big.Int) *big.Int {
 // The on-chain fill enforces this exactly, so an offer under it settles as FAILED — the check is integer
 // to avoid the float/bps rounding that lets a truncated maxRate offer land a hair below the floor.
 func MeetsMinYield(expectedReturn, principal, minYieldPpm *big.Int) bool {
-	if minYieldPpm == nil || minYieldPpm.Sign() <= 0 {
-		return true
-	}
-	lhs := new(big.Int).Mul(expectedReturn, bigYieldPpmScale)
-	rhs := new(big.Int).Mul(principal, minYieldPpm)
-	return lhs.Cmp(rhs) >= 0
+	return threefrates.MeetsMinYield(expectedReturn, principal, minYieldPpm, yieldPpmScale)
 }
 
-// bigTwo is the minimum partial-consumption pricing margin (see PartialSafeMinYieldReturn).
-var bigTwo = big.NewInt(2)
-
-// PartialSafeMinYieldReturn prices an offer above MinYieldReturn by a margin that keeps PARTIAL
-// consumptions clear of the floor. The Request contract pro-rates a partially consumed offer's return
-// with floor division — yt = expectedReturn*pt/principal — and requires ceil(pt*minYieldPpm/1e6), so an
-// offer priced exactly at MinYieldReturn carries under one base unit of slack and most partial amounts
-// truncate one unit below the floor, reverting TooLowYield. (Mainnet tx 0xc637…8386: 30,000.035000 USDC
-// offered at the 190 ppm floor was consumed at 29,946.365238 and delivered 5,689,809 against the
-// required 5,689,810.)
-//
-// The margin is max(2, ceil(principal/1e6)) — one ppm of principal, floored at two base units. Since
-// margin*pt >= principal implies the pro-rated return exceeds the requirement by at least a full unit,
-// this guarantees floor(return*pt/principal) >= ceil(pt*minYieldPpm/1e6) for every pt >=
-// principal/margin: every consumption of at least half the offer and, for principals above 2e6 base
-// units, everything down to the ppm quantum (1e6 base units) — for any floor ppm and any token scale.
-// The rate cost is ~1 ppm (two base units on dust principals). Returns 0 when there is no floor, like
-// MinYieldReturn.
+// PartialSafeMinYieldReturn is MinYieldReturn plus the margin that keeps partial consumptions clear of
+// the floor; the math and its derivation are shared with the Merkle solver.
 func PartialSafeMinYieldReturn(principal, minYieldPpm *big.Int) *big.Int {
-	ret := MinYieldReturn(principal, minYieldPpm)
-	if ret.Sign() <= 0 {
-		return ret
-	}
-	margin := new(big.Int).Add(principal, bigCeilBias)
-	margin.Quo(margin, bigYieldPpmScale)
-	if margin.Cmp(bigTwo) < 0 {
-		margin.Set(bigTwo)
-	}
-	return ret.Add(ret, margin)
+	return threefrates.PartialSafeMinYieldReturn(principal, minYieldPpm, yieldPpmScale)
+}
+
+// OfferReturn is the shared 3F offer price inside the auction's [minimum, maximum] at the adapter's
+// ppm floor.
+func OfferReturn(principal, minYieldPpm, minimum, maximum *big.Int) *big.Int {
+	return threefrates.OfferReturn(principal, minYieldPpm, yieldPpmScale, minimum, maximum)
 }
