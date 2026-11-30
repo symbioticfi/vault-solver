@@ -308,8 +308,11 @@ func (e *Engine) Await(ctx context.Context) (*Outcome, error) {
 // executable intent can accompany an error from the independent award refresh.
 func (e *Engine) Run(ctx context.Context, next func(context.Context, bool) (*Intent, error)) error {
 	return runFillLoop(ctx, e, next, func(ctx context.Context, intent *Intent) (<-chan bool, error) {
-		if intent == nil || ctx.Err() != nil {
+		if intent == nil {
 			return nil, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		return e.startFill(ctx, intent)
 	})
