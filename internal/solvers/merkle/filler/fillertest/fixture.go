@@ -116,7 +116,7 @@ func (d *Discounts) ListDiscounts(context.Context) (*discounts.List, error) {
 	return &discounts.List{Discounts: d.Listed}, nil
 }
 
-func (d *Discounts) Resolve(_ context.Context, id string) (*discounts.Resolved, error) {
+func (d *Discounts) Resolve(_ context.Context, id, _ string) (*discounts.Resolved, error) {
 	d.Resolves++
 	if d.ResolveErr != nil {
 		return nil, d.ResolveErr

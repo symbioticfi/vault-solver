@@ -91,7 +91,7 @@ func (s *Solver) fillDiscountQuotes(
 				DiscountID: *candidate.DiscountID,
 				Adapter:    candidate.Adapter, TokenIn: candidate.TokenIn,
 			}
-			resolved, resolveErr := s.discounts.Resolve(resolveCtx, candidate.DiscountID.Hex())
+			resolved, resolveErr := s.discounts.Resolve(resolveCtx, candidate.DiscountID.Hex(), "")
 			if resolveErr != nil {
 				observability.ErrorUnlessCanceled(
 					resolveCtx, resolveErr, "private discounts: resolve", "discountId", candidate.DiscountID.Hex())

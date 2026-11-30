@@ -55,7 +55,7 @@ func (b *fakeBackend) listDiscounts(context.Context) (*discounts.List, error) {
 	b.reads++
 	return b.listed, nil
 }
-func (b *fakeBackend) resolveDiscount(ctx context.Context, id string) (*discounts.Resolved, error) {
+func (b *fakeBackend) resolveDiscount(ctx context.Context, id, _ string) (*discounts.Resolved, error) {
 	b.reads++
 	if b.beforeResolve != nil {
 		if err := b.beforeResolve(ctx); err != nil {

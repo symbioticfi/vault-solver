@@ -326,6 +326,16 @@
             "items": {
               "type": "object",
               "properties": {
+                "minOracleValue": {
+                  "description": "Inclusive gross oracle value in payout token base units.",
+                  "type": "string",
+                  "pattern": "^\\d+$"
+                },
+                "maxOracleValue": {
+                  "description": "Exclusive gross oracle value in payout token base units.",
+                  "type": "string",
+                  "pattern": "^\\d+$"
+                },
                 "discountPrecision": {
                   "description": "Discount denominator: 1000000 for native adapters, 100000000 for connectors.",
                   "type": "string",
@@ -465,6 +475,10 @@
               "discountId": {
                 "type": "string",
                 "pattern": "^0x[a-fA-F0-9]{64}$"
+              },
+              "recipeExecutor": {
+                "type": "string",
+                "pattern": "^0x[a-fA-F0-9]{40}$"
               }
             }
           },
@@ -547,6 +561,21 @@
                   "1000000",
                   "100000000"
                 ]
+              },
+              "minOracleValue": {
+                "description": "Inclusive gross oracle value in payout token base units.",
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "maxOracleValue": {
+                "description": "Exclusive gross oracle value in payout token base units.",
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              "recipeHash": {
+                "type": "string",
+                "pattern": "^0x[a-fA-F0-9]{64}$",
+                "description": "Recipe hash to which the oracle range applies."
               },
               "discount": {
                 "type": "object",
@@ -631,6 +660,21 @@
                         "1000000",
                         "100000000"
                       ]
+                    },
+                    "minOracleValue": {
+                      "description": "Inclusive gross oracle value in payout token base units.",
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "maxOracleValue": {
+                      "description": "Exclusive gross oracle value in payout token base units.",
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "recipeHash": {
+                      "type": "string",
+                      "pattern": "^0x[a-fA-F0-9]{64}$",
+                      "description": "Recipe hash to which the oracle range applies."
                     },
                     "discount": {
                       "type": "object",

@@ -149,6 +149,24 @@ func TestFactoryQuotesAuthenticateMerkleRouteWhileTransactionPending(t *testing.
 		}
 	}
 
+	tiered := body
+	tiered.Adapters = []quoteAdapter{body.Adapters[0], body.Adapters[0]}
+	tiered.Adapters[0].MaxOracleValue = new("456")
+	tiered.Adapters[1].MinOracleValue = new("456")
+	tiered.Adapters[1].Discount = "50000000"
+	tiered.Adapters[1].DiscountID = new(common.Hash{1}.Hex())
+	for _, tc := range []struct{ input, payout string }{
+		{"455000000000000", "455"},
+		{"456000000000000", "228"},
+	} {
+		tiered.Amount = tc.input
+		response := do(t, s.server.handler(), http.MethodPost, "/quote", "test-secret", tiered)
+		var quoted quoteResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &quoted); err != nil || response.Code != http.StatusOK || quoted.AmountOut != tc.payout {
+			t.Fatalf("tier quote for %s = status %d, body %s; want payout %s", tc.input, response.Code, response.Body, tc.payout)
+		}
+	}
+
 	_, quoteAccount, quoteRouteFound := s.merkle.ResolveRoute(common.HexToAddress(body.Adapters[0].Adapter), common.HexToAddress(body.TokenIn), tOut)
 	if !quoteRouteFound {
 		t.Fatal("fixture quote route is missing")

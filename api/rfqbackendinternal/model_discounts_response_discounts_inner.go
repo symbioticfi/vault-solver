@@ -19,6 +19,10 @@ var _ MappedNullable = &DiscountsResponseDiscountsInner{}
 
 // DiscountsResponseDiscountsInner struct for DiscountsResponseDiscountsInner
 type DiscountsResponseDiscountsInner struct {
+	// Inclusive gross oracle value in payout token base units.
+	MinOracleValue *string `json:"minOracleValue,omitempty" validate:"regexp=^\\d+$"`
+	// Exclusive gross oracle value in payout token base units.
+	MaxOracleValue *string `json:"maxOracleValue,omitempty" validate:"regexp=^\\d+$"`
 	// Discount denominator: 1000000 for native adapters, 100000000 for connectors.
 	DiscountPrecision  *string `json:"discountPrecision,omitempty"`
 	DiscountId         string  `json:"discountId" validate:"regexp=^0x[a-fA-F0-9]{64}$"`
@@ -63,6 +67,70 @@ func NewDiscountsResponseDiscountsInner(discountId string, adapter string, token
 func NewDiscountsResponseDiscountsInnerWithDefaults() *DiscountsResponseDiscountsInner {
 	this := DiscountsResponseDiscountsInner{}
 	return &this
+}
+
+// GetMinOracleValue returns the MinOracleValue field value if set, zero value otherwise.
+func (o *DiscountsResponseDiscountsInner) GetMinOracleValue() string {
+	if o == nil || IsNil(o.MinOracleValue) {
+		var ret string
+		return ret
+	}
+	return *o.MinOracleValue
+}
+
+// GetMinOracleValueOk returns a tuple with the MinOracleValue field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *DiscountsResponseDiscountsInner) GetMinOracleValueOk() (*string, bool) {
+	if o == nil || IsNil(o.MinOracleValue) {
+		return nil, false
+	}
+	return o.MinOracleValue, true
+}
+
+// HasMinOracleValue returns a boolean if a field has been set.
+func (o *DiscountsResponseDiscountsInner) HasMinOracleValue() bool {
+	if o != nil && !IsNil(o.MinOracleValue) {
+		return true
+	}
+
+	return false
+}
+
+// SetMinOracleValue gets a reference to the given string and assigns it to the MinOracleValue field.
+func (o *DiscountsResponseDiscountsInner) SetMinOracleValue(v string) {
+	o.MinOracleValue = &v
+}
+
+// GetMaxOracleValue returns the MaxOracleValue field value if set, zero value otherwise.
+func (o *DiscountsResponseDiscountsInner) GetMaxOracleValue() string {
+	if o == nil || IsNil(o.MaxOracleValue) {
+		var ret string
+		return ret
+	}
+	return *o.MaxOracleValue
+}
+
+// GetMaxOracleValueOk returns a tuple with the MaxOracleValue field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *DiscountsResponseDiscountsInner) GetMaxOracleValueOk() (*string, bool) {
+	if o == nil || IsNil(o.MaxOracleValue) {
+		return nil, false
+	}
+	return o.MaxOracleValue, true
+}
+
+// HasMaxOracleValue returns a boolean if a field has been set.
+func (o *DiscountsResponseDiscountsInner) HasMaxOracleValue() bool {
+	if o != nil && !IsNil(o.MaxOracleValue) {
+		return true
+	}
+
+	return false
+}
+
+// SetMaxOracleValue gets a reference to the given string and assigns it to the MaxOracleValue field.
+func (o *DiscountsResponseDiscountsInner) SetMaxOracleValue(v string) {
+	o.MaxOracleValue = &v
 }
 
 // GetDiscountPrecision returns the DiscountPrecision field value if set, zero value otherwise.
@@ -347,6 +415,12 @@ func (o DiscountsResponseDiscountsInner) MarshalJSON() ([]byte, error) {
 
 func (o DiscountsResponseDiscountsInner) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.MinOracleValue) {
+		toSerialize["minOracleValue"] = o.MinOracleValue
+	}
+	if !IsNil(o.MaxOracleValue) {
+		toSerialize["maxOracleValue"] = o.MaxOracleValue
+	}
 	if !IsNil(o.DiscountPrecision) {
 		toSerialize["discountPrecision"] = o.DiscountPrecision
 	}
@@ -386,6 +460,8 @@ func (o *DiscountsResponseDiscountsInner) UnmarshalJSON(data []byte) (err error)
 	additionalProperties := make(map[string]interface{})
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "minOracleValue")
+		delete(additionalProperties, "maxOracleValue")
 		delete(additionalProperties, "discountPrecision")
 		delete(additionalProperties, "discountId")
 		delete(additionalProperties, "adapter")

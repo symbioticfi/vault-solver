@@ -38,6 +38,7 @@ type Offer struct {
 	TokenInDecimals  int
 	TokenOutDecimals int
 
+	OracleRange liquidlane.OracleRange
 	DiscountID  common.Hash
 	Discount    *big.Int
 	MaxAssets   *big.Int
@@ -161,7 +162,7 @@ func (o Offer) Read(ctx context.Context, chain Caller, chainID int64, block *big
 	}
 	item.RecipeExecutor, item.DiscountPrecision = o.RecipeExecutor, Precision
 	item.Discount, item.AdapterMinDiscount = new(big.Int).Set(o.Discount), minimum
-	item.Price = price
+	item.Price, item.OracleRange = price, o.OracleRange
 	// Upstream funding stays as old as its observation, even though policy was read now.
 	item.BlockNumber = min(o.BlockNumber, block.Uint64())
 	return &item, nil

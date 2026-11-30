@@ -66,11 +66,9 @@ func solveExactInputQuote(
 		)
 		return nil
 	}
-	allocation := allocator.allocateExactInputWithPolicy(
-		amountIn,
-		maxRoutes,
-		task.InputPolicy == strategies.RejectUncoveredInput,
-	)
+	allocation := allocator.allocate(allocationRequest{
+		amount: amountIn, maxRoutes: maxRoutes, inputPolicy: task.InputPolicy,
+	})
 	if len(allocation.Allocations) == 0 {
 		reason := "no-allocation"
 		if len(allocator.sources) > 0 {
@@ -144,35 +142,20 @@ func solveExactOutputQuote(task strategies.QuoteTask, allocator allocator) *stra
 		task.Trace.Decline("quote", "invalid-exact-output")
 		return nil
 	}
-	solution := solveExactOutputQuoteGreedy(task, allocator)
-	if solution == nil {
-		return nil
-	}
-	if task.MinInput != nil && solution.AmountIn.Cmp(task.MinInput) < 0 {
-		task.Trace.Log(
-			"liquidlane exact-output minimum input applied",
-			"calculatedAmountIn", solution.AmountIn.String(),
-			"minInput", task.MinInput.String(),
-		)
+	if min(task.MaxRoutes, len(allocator.sources)) > 1 && task.MinInput != nil && task.MinInput.Cmp(big.NewInt(1)) > 0 {
+		// Pricing exact input first lets multiple legs share the configured floor.
 		minimumQuote := solveExactInputQuote(task, allocator, task.MinInput, task.MaxRoutes)
-		if minimumQuote == nil || minimumQuote.AmountOut.Cmp(task.ExactOutput) < 0 {
-			task.Trace.Decline(
-				"quote", "minimum-input-cannot-cover-output",
-				"exactOutput", task.ExactOutput.String(),
-				"minInput", task.MinInput.String(),
-			)
-			return nil
+		if minimumQuote != nil && minimumQuote.AmountOut.Cmp(task.ExactOutput) >= 0 {
+			minimumQuote.AmountOut = liquidlane.CloneBig(task.ExactOutput)
+			return minimumQuote
 		}
-		minimumQuote.AmountOut = liquidlane.CloneBig(task.ExactOutput)
-		return minimumQuote
 	}
-	return solution
-}
-
-func solveExactOutputQuoteGreedy(task strategies.QuoteTask, allocator allocator) *strategies.QuoteSolution {
 	targetGross := grossOutputForNet(task.ExactOutput, new(big.Int), task.OutputBufferBps)
 	for targetGross.Sign() > 0 {
-		allocation := allocator.allocateExactOutput(targetGross, task.MaxRoutes)
+		allocation := allocator.allocate(allocationRequest{
+			amount: targetGross, minInput: task.MinInput,
+			maxRoutes: task.MaxRoutes, exactOutput: true, inputPolicy: task.InputPolicy,
+		})
 		if len(allocation.Allocations) == 0 || allocation.Remaining.Sign() != 0 {
 			task.Trace.Decline(
 				"quote", insufficientCapacityReason,

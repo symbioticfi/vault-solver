@@ -390,8 +390,12 @@ func maxInputWithinCapacity(
 	if maxInput.Sign() > 0 {
 		maxInput.Sub(maxInput, big.NewInt(1))
 	}
-	if maxInput.Cmp(inputLimit) > 0 {
-		maxInput.Set(inputLimit)
+	if q := quote.Pricing; q != nil && quote.DiscountID != nil && q.MaxAmountIn != nil {
+		inputLimit = minBig(inputLimit, q.MaxAmountIn)
+	}
+	maxInput = minBig(maxInput, inputLimit)
+	if q := quote.Pricing; q != nil && q.MinAmountIn != nil && maxInput.Cmp(q.MinAmountIn) < 0 {
+		maxInput.SetInt64(0)
 	}
 	return maxInput
 }

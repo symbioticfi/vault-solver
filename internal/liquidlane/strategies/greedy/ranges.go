@@ -47,7 +47,8 @@ func dominates(left, right liquidlane.QuoteCandidate) bool {
 	}
 	if left.Rate.Cmp(right.Rate) < 0 ||
 		left.MaxAmountIn.Cmp(right.MaxAmountIn) < 0 ||
-		left.MaxAmountOut.Cmp(right.MaxAmountOut) < 0 {
+		left.MaxAmountOut.Cmp(right.MaxAmountOut) < 0 ||
+		(left.MinAmountIn != nil && (right.MinAmountIn == nil || left.MinAmountIn.Cmp(right.MinAmountIn) > 0)) {
 		return false
 	}
 	if right.ValidUntil.IsZero() {

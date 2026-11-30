@@ -201,7 +201,7 @@ type discountsResponse = discounts.List
 // entries) is rejected so we never fill on an ambiguous resolution.
 func (c *backendClient) resolveDiscount(ctx context.Context, discountID string) (*resolveDiscountResponse, error) {
 	ctx = backendRequestContext(ctx)
-	result, err := c.discounts.Resolve(ctx, discountID)
+	result, err := c.discounts.Resolve(ctx, discountID, "")
 	return result, backendError(ctx, err)
 }
 

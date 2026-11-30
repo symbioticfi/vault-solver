@@ -312,11 +312,11 @@ type recoveringDiscounts struct {
 	up atomic.Bool
 }
 
-func (d *recoveringDiscounts) Resolve(ctx context.Context, id string) (*discounts.Resolved, error) {
+func (d *recoveringDiscounts) Resolve(ctx context.Context, id, recipeExecutor string) (*discounts.Resolved, error) {
 	if !d.up.Load() {
 		return nil, errors.New("backend timeout")
 	}
-	return d.Discounts.Resolve(ctx, id)
+	return d.Discounts.Resolve(ctx, id, recipeExecutor)
 }
 
 // Outside feed recovery a retryable result alone waits for the next reconnect. A failed fill
