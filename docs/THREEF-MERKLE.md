@@ -98,7 +98,8 @@ membership and verifies the exact funding pair's budget debit; an API position
 manager address is never substituted for collateral underlying. This simulation
 is a read, not a live transaction or proof of signer access.
 
-Offer discovery and sizing do not call Curator or decode a permission bundle.
+Offer discovery does not call Curator. Sizing asks it for the permission tree once per
+root, to replay the funding steps, and carries on without it.
 They use the configured policy, auction metadata, on-chain asset resolution and
 native policy eligibility simulation. Before each API mutation, shared SDK
 discovery authenticates fresh account, caller, recipe and root metadata. The host
@@ -111,14 +112,35 @@ to support the policy's enabled funding pairs; additional recipe-specific amount
 restrictions are applied during execution, not advertised as policy capacity.
 
 Automatic offers count **what the committed recipe can fund**: the account's idle cash
-plus what each funding source in the recipe may withdraw, read at the pass's pinned
-block by `internal/merklerecipe.FundingCapacity`. A funding recipe tops the balance up
-from its sources in order, each withdrawing `min(amount - live balance, limit)`. The
-function finds every such limit by reading the recipe backwards from its managed
+plus what its funding sources pay. A funding recipe tops the balance up from its
+sources in order, each withdrawing `min(amount - live balance, limit)`.
+
+The pass first **replays those steps** (`internal/merklerecipe.SimulatedFunding`): one
+`eth_call` at the pinned block runs the recipe up to its last withdrawal through the
+SDK's prefix lens, code placed at the executor for that call only, and reads the
+account's balance afterwards. Every withdrawal really happens inside the call and is
+checked against the permission tree, and each limit is read after the withdrawals
+before it, so sources that share liquidity pay only what is there. The probe is not a
+run of the recipe: the amount wanted is set out of reach so each source pays all it
+can, and the recipe's checks on its keeper inputs (the per-run principal bound among
+them) are left out, while checks on what the steps did still run. It needs the
+account's permission tree, which the pass fetches from Curator once per root, and an
+RPC that accepts `eth_call` code overrides. Nothing is sent.
+
+When the replay cannot run (Curator down, no override support, a funding step that
+depends on another keeper input, a withdrawal that reverts at its full limit) the pass
+falls back to the **estimate** `internal/merklerecipe.FundingCapacity` and records why
+on the span. The estimate finds every limit by reading the recipe backwards from its managed
 steps, evaluates the limits once from the recipe's own queries (static calls from the
 executor, as it would make them), and adds them to the cash. Nothing is simulated.
+Aave V4 spokes on one hub withdraw from the same hub liquidity, and each spoke's limit
+reports all of it, so those limits are capped together at the hub asset's liquidity
+(`Spoke.getReserve`, then `Hub.getAssetLiquidity`, at the same block) instead of being
+added. That cap is the only sharing the estimate knows about: other kinds of sources
+that share liquidity are still counted in full each here. The replay above has no such
+gap, since it detects nothing and simply runs the withdrawals.
 The same estimate is what rfq-backend publishes as `maxAssets`, and the package is
-shared so other Merkle solvers can use it. It is an estimate at one block: a source
+shared so other Merkle solvers can use it. Both figures hold at one block: a source
 can pay less by mint time, in which case the mint reverts on the recipe's own checks
 and the window is missed. If a limit cannot be read (an RPC failure, a query bound to
 runtime values, a limit that scales with a keeper input), sizing falls back to idle

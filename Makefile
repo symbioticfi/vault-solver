@@ -75,6 +75,7 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
             IVaultController:3f/vaultcontroller IWhitelist:3f/whitelist \
             IThreeFPositionManager:3f/positionmanager IThreeFUnderlyingAsset:3f/underlyingasset \
             IRecipeCapability:merkle/recipecapability IThreeFPolicy:merkle/threefpolicy \
+            AaveV4Liquidity:merkle/aavev4liquidity \
             LiquidLaneAdapter:liquidlane/adapter LiquidLaneConnector:liquidlane/connector \
             Executor:rfq/executor Reactor:rfq/reactor \
             LiquidLaneLifiExecutor:lifi/executor LiquidLaneUniswapXExecutor:uniswapx/executor \
@@ -94,6 +95,11 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
 # uses erc20.
 # api/abi/IrisBlm.json is hand-vendored to IBlm.bondRequirement(Quote) from iris-core
 # src/interfaces/IBlm.sol: IRIS ships no ABI artifact and the solver only reads the requirement.
+# api/abi/AaveV4Liquidity.json is hand-vendored from adapters
+# src/contracts/merkle-adapter/automations/liquidity/AaveV4Liquidity.sol to the three entries the funding
+# capacity reader uses: the source's own liquidity(spoke, reserveId, account) and the two Aave V4 reads it
+# makes, Spoke.getReserve and Hub.getAssetLiquidity (declared as file-level interfaces there, so no
+# artifact carries all three).
 # Multicall3 is v2 like everything else — api/abi/Multicall3.json is hand-vendored (not a Foundry contract),
 # so it's in BINDINGS_V2 but not ABIS. The chain.Multicall transport packs/unpacks aggregate3 and does its
 # own eth_call. getCurrentBlockTimestamp is sourced from
@@ -327,6 +333,11 @@ refresh-rfq-merkle-fixture: ## Re-vendor pinned canonical EVM fixture artifacts 
 test-rfq-merkle-anvil: ## Execute canonical RFQ outer settlement boundaries on local Anvil
 	@command -v anvil >/dev/null
 	go test -race -tags integration -run '^TestAnvil(ConnectorOuterFillCanonicalBoundaries|SplitConnectorOrder)$$' -v ./internal/solvers/merkle/rfq
+
+.PHONY: test-merkle-funding-anvil
+test-merkle-funding-anvil: ## Replay shared-liquidity funding steps through the SDK prefix lens on local Anvil
+	@command -v anvil >/dev/null
+	go test -race -tags integration -run TestAnvilSimulatedFunding -v ./internal/merklerecipe
 
 .PHONY: test-iris-fork
 test-iris-fork: ## Run the IRIS solver end to end against a mainnet fork (needs ETH_RPC_URL_MAINNET)

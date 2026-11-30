@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	ethereum "github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/go-errors/errors"
@@ -526,6 +527,95 @@ func TestOfferSizingCountsRecipeFundingSources(t *testing.T) {
 			}
 			if sourceReads == 0 {
 				t.Fatal("the recipe's funding source was never read")
+			}
+			if len(client.created) != 1 || client.created[0].Amount != tc.want {
+				t.Fatalf("offers = %+v, want one of %s", client.created, tc.want)
+			}
+		})
+	}
+}
+
+// lensChain is a pinned reader whose RPC also runs the SDK's prefix lens.
+type lensChain struct {
+	readFunc
+
+	lens func() ([]byte, error)
+}
+
+func (c lensChain) CallContractWithCode(context.Context, ethereum.CallMsg, *big.Int, []byte) ([]byte, error) {
+	return c.lens()
+}
+
+// With the permission tree at hand the pass replays the recipe's funding steps and sizes on the
+// balance that leaves, not on the sum of the limits. A replay that fails steps down to that sum.
+func TestOfferSizingReplaysFundingSteps(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		lensErr error
+		want    string
+	}{
+		{"the replayed balance sizes the offer", nil, "25000"},
+		{"a failed replay falls back to the limits", errors.New("execution reverted"), "40000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, client, data := offerPassFixture(t)
+			market := data.markets[0]
+			leaf := recipes.Leaf{Target: common.HexToAddress("0xfeed"), Value: new(big.Int), Data: make([]byte, 68), DataMask: append(make([]byte, 36), bytes.Repeat([]byte{0xff}, 32)...)}
+			var err error
+			if leaf.Hash, err = recipes.HashLeaf(leaf); err != nil {
+				t.Fatal(err)
+			}
+			pack := func(arguments abi.Arguments, values ...any) []byte {
+				packed, err := arguments.Pack(values...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return packed
+			}
+			operand := func(source uint8, value int64) *big.Int {
+				return new(big.Int).Or(new(big.Int).Lsh(big.NewInt(int64(source)), 216), big.NewInt(value))
+			}
+			query, pair := recipes.Arguments("address", "bytes", "uint256[]", "uint256"), recipes.Arguments("uint256", "uint256")
+			amount := operand(recipes.Result, 3)
+			// One source: withdraw min(principal less the live balance, what the venue can pay).
+			w.recipe = recipes.Recipe{
+				Queries: [][]byte{
+					pack(query, market.Asset, tokenABI.PackBalanceOf(data.pin.Account), []*big.Int{}, new(big.Int)),
+					pack(query, leaf.Target, make([]byte, 36), []*big.Int{}, new(big.Int)),
+				},
+				Steps: [][]byte{
+					append([]byte{recipes.Read}, common.BigToHash(big.NewInt(0)).Bytes()...),
+					append([]byte{recipes.SaturatingSub}, pack(pair, operand(recipes.Input, 1), operand(recipes.Result, 0))...),
+					append([]byte{recipes.Read}, common.BigToHash(big.NewInt(1)).Bytes()...),
+					append([]byte{recipes.Min}, pack(pair, operand(recipes.Result, 1), operand(recipes.Result, 2))...),
+					append([]byte{recipes.Manage}, pack(recipes.Arguments("uint256", "bytes32[]", "uint256[][]"), amount, [][32]byte{leaf.Hash}, [][]*big.Int{{new(big.Int).Or(new(big.Int).Lsh(big.NewInt(36), 224), amount)}})...),
+				},
+			}
+			w.tree = &recipes.Tree{Root: leaf.Hash, Leaves: []recipes.Leaf{leaf}}
+			w.snapshot = recipes.Snapshot{BlockNumber: data.pin.BlockNumber.Uint64(), Executor: data.pin.Executor, Account: data.pin.Account, Caller: common.HexToAddress("0xca11"), Root: leaf.Hash}
+			auction := testAuction(data.market, 1, common.HexToAddress("0x1000000000000000000000000000000000000001"))
+			auction.AdditionalProperties[exactMaxRateKey] = "1000"
+			base := eligibilityReads(t, data.pin, data.recipe, data.tree, func(ethereum.CallMsg) error { return nil })
+			chain := lensChain{
+				readFunc: func(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+					switch {
+					case msg.From == data.pin.Executor:
+						return common.BigToHash(big.NewInt(30000)).Bytes(), nil
+					case *msg.To == market.Asset:
+						return tokenABI.GetABI().Methods["balanceOf"].Outputs.Pack(big.NewInt(10000))
+					case *msg.To == market.Policy && bytes.HasPrefix(msg.Data, policySchema.Methods["remainingAssets"].ID):
+						return policySchema.Methods["remainingAssets"].Outputs.Pack(big.NewInt(1_000_000))
+					}
+					return base(ctx, msg, block)
+				},
+				lens: func() ([]byte, error) {
+					// Five steps and the appended balance read, which is the answer.
+					values := []*big.Int{new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), big.NewInt(25000)}
+					return pack(recipes.Arguments("uint256[]"), values), tc.lensErr
+				},
+			}
+			if err := w.evaluate(t.Context(), chain, data.pin, data.markets, []threef.AuctionDto{auction}, nil, nil); err != nil {
+				t.Fatal(err)
 			}
 			if len(client.created) != 1 || client.created[0].Amount != tc.want {
 				t.Fatalf("offers = %+v, want one of %s", client.created, tc.want)

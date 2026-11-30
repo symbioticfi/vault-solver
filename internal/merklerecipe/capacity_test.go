@@ -22,10 +22,12 @@ var (
 	account  = common.HexToAddress("0xacc0")
 )
 
-// reads answers each query target with one word, and records who asked and at which block.
+// reads answers each query target with one word, or with a whole reply when it has one, and
+// records who asked and at which block.
 type reads struct {
 	t       *testing.T
 	answers map[common.Address]*big.Int
+	replies map[common.Address][]byte
 	asked   []common.Address
 	err     error
 }
@@ -37,6 +39,9 @@ func (r *reads) CallContract(_ context.Context, msg ethereum.CallMsg, at *big.In
 	r.asked = append(r.asked, *msg.To)
 	if r.err != nil {
 		return nil, r.err
+	}
+	if reply, whole := r.replies[*msg.To]; whole {
+		return reply, nil
 	}
 	answer, known := r.answers[*msg.To]
 	if !known {
@@ -87,8 +92,21 @@ func mulDiv(t *testing.T, a, b, c *big.Int) []byte {
 func withdrawal(t *testing.T, amount *big.Int) []byte {
 	t.Helper()
 	bound := new(big.Int).Or(new(big.Int).Lsh(big.NewInt(36), 224), amount)
-	payload, err := manage.Pack(amount, [][32]byte{{1}}, [][]*big.Int{{bound}})
+	payload, err := manage.Pack(amount, [][32]byte{testLeaf(t).Hash}, [][]*big.Int{{bound}})
 	return step(t, recipes.Manage, payload, err)
+}
+
+// testLeaf is the managed call every withdrawal makes: one free amount word at calldata offset 36.
+// It is alone in its tree, so its hash is the root and its proof is empty.
+func testLeaf(t *testing.T) recipes.Leaf {
+	t.Helper()
+	leaf := recipes.Leaf{Target: venueA, Value: new(big.Int), Data: make([]byte, 68), DataMask: append(make([]byte, 36), bytes.Repeat([]byte{0xff}, 32)...)}
+	hash, err := recipes.HashLeaf(leaf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf.Hash = hash
+	return leaf
 }
 
 func query(t *testing.T, target common.Address, bindings ...*big.Int) []byte {
@@ -193,6 +211,60 @@ func TestFundingCapacity(t *testing.T) {
 				if target == cashToken {
 					t.Fatal("cash was read again; the caller supplies it")
 				}
+			}
+		})
+	}
+}
+
+// Two Aave V4 spokes each report what their hub can pay. On one hub that is the same liquidity, so
+// the pair is worth the hub's liquidity once; on two hubs each counts in full.
+func TestFundingCapacityCapsAaveV4SpokesAtTheirHub(t *testing.T) {
+	spokeA, spokeB := common.HexToAddress("0x5a"), common.HexToAddress("0x5b")
+	hubOne, hubTwo := common.HexToAddress("0x41"), common.HexToAddress("0x42")
+	reserve := func(underlying, hub common.Address) []byte {
+		reply := append(common.LeftPadBytes(underlying.Bytes(), 32), common.LeftPadBytes(hub.Bytes(), 32)...)
+		reply = append(reply, common.BigToHash(big.NewInt(7)).Bytes()...) // the hub's asset ID
+		return append(reply, make([]byte, 4*32)...)
+	}
+	spokeQuery := func(target, spoke common.Address) []byte {
+		encoded, err := queryArguments.Pack(target, aaveV4.PackLiquidity(spoke, big.NewInt(3), account), []*big.Int{}, new(big.Int))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	for _, tc := range []struct {
+		name       string
+		secondHub  common.Address
+		underlying common.Address
+		each       int64
+		want       int64
+		wantErr    string
+	}{
+		{"one hub", hubOne, cashToken, 100, 400, ""},
+		{"one hub, smaller positions", hubOne, cashToken, 60, 400, ""},
+		{"two hubs", hubTwo, cashToken, 100, 500, ""},
+		{"a reserve of another token", hubOne, venueA, 100, 0, "holds " + venueA.Hex()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipe := twoSources(t, func() ([][]byte, *big.Int) { return [][]byte{read(t, 2)}, result(7) })
+			recipe.Queries[1], recipe.Queries[2] = spokeQuery(venueA, spokeA), spokeQuery(venueB, spokeB)
+			chain := &reads{
+				t: t,
+				answers: map[common.Address]*big.Int{
+					venueA: big.NewInt(tc.each), venueB: big.NewInt(tc.each), hubOne: big.NewInt(100), hubTwo: big.NewInt(100),
+				},
+				replies: map[common.Address][]byte{spokeA: reserve(tc.underlying, hubOne), spokeB: reserve(tc.underlying, tc.secondHub)},
+			}
+			got, err := FundingCapacity(t.Context(), chain, executor, block, recipe, cashToken, account, big.NewInt(300))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want it to name %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got.Int64() != tc.want {
+				t.Fatalf("capacity = %v err %v, want %d", got, err, tc.want)
 			}
 		})
 	}
