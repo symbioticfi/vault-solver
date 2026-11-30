@@ -533,6 +533,9 @@ is returned, and Iris pulls the bond from the account at `take`.
   return data and logs. Merkle senders on Ethereum mainnet submit signed transactions through
   the SDK's built-in builder network. Ordered groups travel in one bundle. These senders use
   `rpcUrl` for nonce, funding and receipt reads.
+  With the built-in routes, fresh standalone sends without a business deadline or fixed target
+  also get one attempt via Flashbots Protect Fast and MEV Blocker Fast. Flashbots gets a two-block
+  cap. MEV Blocker Fast has no block cap field.
   Set `chain.bundleRelayUrls` to replace the built-in list.
   `chain.bundleAuthKeyEnv` can supply a persistent bundle
   authentication identity separate from the transaction signer.
