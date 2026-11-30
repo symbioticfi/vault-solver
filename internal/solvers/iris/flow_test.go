@@ -219,7 +219,7 @@ func TestIndicativeQuoteFallsBackToAPostableMarket(t *testing.T) {
 	equal(t, "insufficient_bond_balance", refused.reason)
 }
 
-func TestSignedBlock(t *testing.T) {
+func TestSignedReceipt(t *testing.T) {
 	mined := &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(9)}
 	tests := []struct {
 		name   string
@@ -233,10 +233,10 @@ func TestSignedBlock(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			block, err := signedBlock(tt.result)
+			receipt, err := signedReceipt(tt.result)
 			if tt.reason == "" {
 				must(t, err)
-				equal(t, big.NewInt(9), block)
+				equal(t, mined, receipt)
 				return
 			}
 			var refused *declined
@@ -244,8 +244,38 @@ func TestSignedBlock(t *testing.T) {
 			equal(t, tt.reason, refused.reason)
 		})
 	}
-	_, err := signedBlock(transaction.Result{Attempts: []common.Hash{{1}}, Err: transaction.ErrNonceConsumed})
+	_, err := signedReceipt(transaction.Result{Attempts: []common.Hash{{1}}, Err: transaction.ErrNonceConsumed})
 	ok(t, errors.Is(err, transaction.ErrNonceConsumed), err)
+}
+
+type quoteConfirmationChain struct {
+	*fakeChain
+
+	signature []byte
+}
+
+func (c *quoteConfirmationChain) CallContract(context.Context, ethereum.CallMsg, *big.Int) ([]byte, error) {
+	return c.signature, nil
+}
+
+func TestConfirmQuoteRechecksSigningBlock(t *testing.T) {
+	head := &types.Header{Number: big.NewInt(9)}
+	chain := &fakeChain{head: head}
+	s, r := indicativeSolver(t, chain)
+	m := s.markets.Load().candidates(r.CollateralToken, r.DebtToken, r.VenueBitmap)[0]
+	q := newQuote(r, m, big.NewInt(6e16))
+	sig, err := accountBinding.GetABI().Methods["isValidSignature"].Outputs.Pack(erc1271Magic)
+	must(t, err)
+	s.chain = &quoteConfirmationChain{fakeChain: chain, signature: sig}
+	receipt := &types.Receipt{BlockNumber: head.Number, BlockHash: head.Hash()}
+	must(t, s.confirm(t.Context(), m, q, receipt))
+
+	chain.head = types.CopyHeader(head)
+	chain.head.Extra = []byte("different block at signing height")
+	err = s.confirm(t.Context(), m, q, receipt)
+	var refused *declined
+	ok(t, errors.As(err, &refused), err)
+	equal(t, "signature_reorged", refused.reason)
 }
 
 // revertError is a node revert carrying its payload.

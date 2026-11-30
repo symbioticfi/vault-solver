@@ -1,7 +1,6 @@
 # Independent native 3F PUSH offers and guarded Merkle mints.
 chain:
   rpcUrl: ${ETH_RPC_URL_MAINNET}
-  writeRpcUrl: ${WRITE_RPC_URL}
   chainId: 1
 signer:
   keyEnv: SOLVER_PRIVATE_KEY

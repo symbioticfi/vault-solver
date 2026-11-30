@@ -93,6 +93,17 @@ func (l *SpendLedger) Queued(id string) bool {
 	return found
 }
 
+// InFlight reports whether an unresolved transaction owns the award's spend.
+func (l *SpendLedger) InFlight(id string) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	spend, found := l.spends[id]
+	return found && spend.IncludedAt == 0
+}
+
 // PruneQueued releases awards absent from a complete open-order poll. Submitted
 // spends retain independent receipt ownership.
 func (l *SpendLedger) PruneQueued(open map[string]bool) {

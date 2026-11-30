@@ -62,11 +62,11 @@ from the quote fields inside a curator-approved recipe.
   plus `deadlineWindow`). Past it the manager drops the request and frees the signer for
   every solver on it; the stale transaction is replaced by the signer's next one at the same
   nonce, or lands late and harmless (its bond stays reserved until the quote deadline). The
-  keeper `Sender` is not used: it is always strict, so a signature that never gets a receipt
-  would hold the signer until restart. A firm quote declines `solver_busy` when the manager
-  is not ready for new work. Firm quotes run one at a time end to end, so each sees the
-  capacity the previous one reserved; a request that arrives meanwhile is declined
-  `solver_busy`.
+  strict keeper `Sender` retains the signer until a canonical outcome. Iris uses the
+  non-strict request lifecycle so the worker can advance the queue when a signing window closes.
+  Each Iris signing request confirms canonical inclusion in the signing block. Waiting for
+  a descendant would exceed the 5-second response window on 12-second slots. Iris rechecks
+  the signing block hash and the account's signature just before returning the quote.
 - The HTTP server follows the uniswapx quote server: own listen address, `TraceHandler`,
   panic recovery, `Shutdown` on context end.
 
@@ -151,6 +151,14 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is ย
   a market when `quoteTtl + responseSlack + blockTime` exceeds that bound.
 - Budget. A request handler waits at most `responseBudget` for the receipt. With 12 s
   mainnet slots this needs IRIS to raise our coordinator timeout to roughly 25-30 s.
+- Signing fees. Iris uses the SDK's default fee policy. The initial priority
+  fee uses the latest block's 50th-percentile reward, with a minimum of 1 wei.
+  Iris uses the SDK's access-list comparison and regional bundle delivery.
+- Admission. Iris picks the slot after the SDK grants the signing lane. The SDK
+  simulates compatible multicalls and sends independent calls with consecutive
+  nonces in one bundle. Iris prices each quote and reserves its bond through
+  confirmation or uncertainty. Identical in-flight requests share an attempt
+  even if the first HTTP connection closes.
 - Exposure. The curator's standing Iris allowance is the on-chain cap on bonds Iris can
   pull: every taken quote's loss is at most its bond, and Iris pulls nothing else from the
   solver. The recipe tops cash up only to the current bond, so two open quotes could share
@@ -241,7 +249,10 @@ would bypass the allowance cap.
 11. Morpho market: once cash covers it, a quote signs on the Morpho market at the 6.5%
     floor with the payload read from Morpho, and the borrower takes it.
 12. Solver declines: a bitmap without any market's venue, and a cleared allowance.
-13. One lane: of two concurrent firm requests one is signed and one gets `solver_busy`.
+13. Batch signing: two concurrent firm quotes with enough aggregate bond funding
+    receive distinct valid signatures from one transaction. An identical concurrent
+    retry receives the original digest and nonce. A separate fork regression mines only
+    the first 12-second slot and checks that both replies arrive within the 5-second window.
 14. Recipe and keeper changes: unchanged refreshes skip discovery; `setRecipe` triggers it;
     a caller change keeps the old index and quotes decline until it is restored; a revoked
     AccessManager role declines quotes until it is granted again.
@@ -279,6 +290,7 @@ the zero signature and the registry headers).
 - [x] Quote flow: funding, simulation, send, confirmation.
 - [x] HTTP server, indicative endpoint, metrics.
 - [x] Fork test with the real Iris (ยง8.1), on the curator UI's recipes.
+- [ ] Measure on-time confirmation through production builder routes after activation.
 - [x] Curator UI offer recipes: decoding, per-market limits, Morpho payloads, reservations.
 - [ ] Release reservations at take (Take events) if they cap capacity in practice.
 - [ ] Discover offer executors from the factory instead of listing them in config.
