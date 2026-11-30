@@ -20,6 +20,7 @@ const (
 
 type firmPlan struct {
 	candidate
+
 	call recipes.RoutedExecution
 }
 
