@@ -145,7 +145,6 @@ func (s *Solver) quote(ctx context.Context, r request, indicative bool) (quoteRe
 	// the request and the signer's next transaction reuses the nonce.
 	results, accepted := s.sender.SendAsync(ctx, transaction.Request{
 		To: call.Executor, Data: call.Data, Deadline: slot.Add(s.cfg.Timing.DeadlineWindow), Label: "iris_sign", Solver: Name,
-		FeeHistoryPolicy: transaction.FeeHistoryPolicy{BlockCount: 20, RewardPercentile: 10, MaxPriorityFeeWei: 100_000_000},
 	})
 	if !accepted {
 		return quoteResponse{}, declineWith("deadline_missed", "sign request not accepted: %v", context.Cause(ctx))

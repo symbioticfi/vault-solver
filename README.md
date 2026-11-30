@@ -520,11 +520,10 @@ is returned, and Iris pulls the bond from the account at `take`.
   requirement, and the Iris allowance must cover it and every quote still open. The solver
   simulates the recipe (which draws any bond shortfall from the curator's funding venues) for
   the passing markets, sends the cheapest
-  that passes, and returns the quote once the receipt shows the digest is valid. The
-  signing tip is the lower median of the latest 20 blocks' 10th-percentile tips,
-  capped at 0.1 gwei with a 1 wei floor. Lower tips can take longer to confirm. The
-  signature field is 65 zero bytes. One quote is signed at a time; others decline with
-  `solver_busy`, as does a request while the transaction manager is busy. A signature that
+  that passes, and returns the quote once the receipt shows the digest is valid. Iris uses
+  the SDK's default fee policy. The signature field is 65 zero bytes. One quote is signed
+  at a time; others decline with `solver_busy`, as does a request while the transaction
+  manager is busy. A signature that
   misses its window is dropped by the shared transaction manager rather than holding the
   signer.
 - `POST /quote/indicative` returns the same terms unsigned, after the same checks and a
