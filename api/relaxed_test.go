@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/symbioticfi/vault-solver/api/circleattestation"
 	"github.com/symbioticfi/vault-solver/api/lifiorder"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
 	"github.com/symbioticfi/vault-solver/api/rfqbackendinternal"
@@ -22,6 +23,7 @@ func TestGeneratedClientsTolerateDrift(t *testing.T) {
 		"rfqbackendinternal": &rfqbackendinternal.DiscountsResponse{},
 		"lifiorder":          &lifiorder.CompactOrderResponseDto{},
 		"uniswapxservice":    &uniswapxservice.DutchOrderEntity{},
+		"circleattestation":  &circleattestation.MessagesV2Response{},
 	}
 	for name, target := range targets {
 		for _, body := range []string{`{}`, `{"fieldAddedUpstream":1}`} {

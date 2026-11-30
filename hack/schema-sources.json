@@ -6,7 +6,7 @@
     "this list, so a newly added integration cannot silently escape drift detection.",
     "When you vendor a new schema, add it here in the same commit.",
     "",
-    "Covered: every integration's HTTP/GraphQL contract \u2014 3F, RFQ backend, LI.FI, UniswapX, Morpho \u2014",
+    "Covered: every integration's HTTP/GraphQL contract \u2014 3F, RFQ backend, LI.FI, UniswapX, Morpho, Circle CCTP \u2014",
     "plus RedStone's WebSocket zod as a 'manual' entry (no public endpoint to diff).",
     "",
     "Deliberately out of scope (not a gap in this registry):",
@@ -67,6 +67,15 @@
       "fetch": "json",
       "url": "https://raw.githubusercontent.com/Uniswap/uniswapx-service/main/swagger.json",
       "refresh": "make refresh-uniswapx-openapi && make refresh-uniswapx-client"
+    },
+    {
+      "name": "Circle CCTP attestation API (OpenAPI)",
+      "vendored": "openapi/circle-attestation.openapi.yaml",
+      "mode": "auto",
+      "fetch": "text",
+      "url": "https://developers.circle.com/openapi/cctp.yaml",
+      "refresh": "make refresh-circle-attestation-openapi && make refresh-circle-attestation-client",
+      "note": "Circle publishes this document as YAML, so it is vendored verbatim and diffed as text; its header carries the upstream commit, so any republish reports drift. The solver only calls GET /v2/messages/{sourceDomainId}. Live responses differ from the document in ways the client tolerates but callers must know (checked against mainnet on 2026-11-30): eventNonce and decodedMessage.nonce are 0x-prefixed bytes32, not the decimal in the examples; destinationCaller is bytes32, not a 20-byte address; a pending message has message \"0x\", attestation \"PENDING\" and a null decodedMessage; the 404 body is {\"error\": ...}, not {code, message}. The generated default server is the sandbox, so callers must set the origin."
     },
     {
       "name": "Morpho (GraphQL SDL)",
