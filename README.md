@@ -522,12 +522,10 @@ is returned, and Iris pulls the bond from the account at `take`.
   requirement, and the Iris allowance must cover it and every quote still open. The solver
   simulates the recipe (which draws any bond shortfall from the curator's funding venues) for
   the passing markets, sends the cheapest
-  that passes, and returns the quote once the receipt shows the digest is valid. The
-  signing tip is the lower median of the latest 20 blocks' 10th-percentile tips,
-  capped at 0.1 gwei with a 1 wei floor. Lower tips can take longer to confirm. The
-  signature field is 65 zero bytes. Firm quotes wait for signing capacity within their
-  response budget. Concurrent requests with compatible on-chain routes and sufficient combined
-  bond funding can share one transaction. Repeated deliveries of the same in-flight payload
+  that passes, and returns the quote once the receipt shows the digest is valid. Iris uses
+  the SDK's default fee policy. The signature field is 65 zero bytes. Firm quotes wait for
+  signing capacity within their response budget. Concurrent requests with compatible on-chain
+  routes and sufficient combined bond funding can share one transaction. Repeated deliveries of the same in-flight payload
   share their signing attempt.
 - Compatible firm quotes share a multicall. Independent quotes on different routes can use
   separate transactions with consecutive nonces from the same signer in the target block.

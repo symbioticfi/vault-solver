@@ -151,10 +151,8 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is Â
   a market when `quoteTtl + responseSlack + blockTime` exceeds that bound.
 - Budget. A request handler waits at most `responseBudget` for the receipt. With 12 s
   mainnet slots this needs IRIS to raise our coordinator timeout to roughly 25-30 s.
-- Signing fees. The firm quote opts into the synchronizer's ordinary fee policy.
-  The manager takes the lower median of up to 20 blocks' 10th-percentile tips,
-  with a 1 wei floor and a 0.1 gwei initial tip cap. The initial total fee cap is
-  twice the next block's base fee plus that tip, subject to the manager's fee ceiling.
+- Signing fees. Iris uses the SDK's default fee policy. The initial priority
+  fee uses the latest block's 50th-percentile reward, with a minimum of 1 wei.
   Iris opts into the SDK's access-list comparison and single-block bundle delivery.
   The SDK compares gas, return data and logs before using the list, sends the same
   signed bytes to configured relays and the primary write RPC, and confirms the

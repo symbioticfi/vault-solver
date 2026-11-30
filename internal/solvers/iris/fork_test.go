@@ -68,7 +68,6 @@ const (
 	keeperRole     = 2                      // AccessManager role allowed to call execute
 	// Fork reads fetch state upstream, so slots leave the sender a few seconds like mainnet does.
 	forkBlockTime = 4
-	forkTipWei    = 3113 // The lower median for the replayed Iris signing transaction.
 )
 
 func forkAddress(label string) common.Address {
@@ -173,8 +172,8 @@ func TestForkIrisEndToEnd(t *testing.T) {
 		equal(t, 1, len(logs), "firm quote must have one mined signature")
 		tx, pending, err := f.client.TransactionByHash(f.ctx, logs[0].TxHash)
 		must(t, err)
-		if pending || tx.GasTipCap().Cmp(big.NewInt(forkTipWei)) > 0 {
-			t.Fatalf("firm signing transaction pending=%t with tip %s wei", pending, tx.GasTipCap())
+		if pending {
+			t.Fatal("firm signing transaction is still pending")
 		}
 		t.Logf("firm signing transaction confirmed with a %s wei tip and %ds of quote validity at response",
 			tx.GasTipCap(), mustInt(t, firm.Deadline)-received)
@@ -390,8 +389,15 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 
 func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool) {
 	t.Helper()
+	const parentTipWei = 1_000_000_000
 	f.rpcCall("evm_setAutomine", false)
 	parentTime := max(time.Now().Unix()+1, int64(f.head().Time)+1)
+	// The parent's only transaction sets a known default tip above the old Iris cap.
+	f.rpcCall("eth_sendTransaction", map[string]any{
+		"from": forkAdmin, "to": forkAdmin, "gas": "0x5208",
+		"maxPriorityFeePerGas": hexutil.EncodeUint64(parentTipWei),
+		"maxFeePerGas":         hexutil.EncodeUint64(1000e9),
+	})
 	f.rpcCall("evm_setNextBlockTimestamp", parentTime)
 	f.rpcCall("evm_mine")
 	parent := f.head()
@@ -476,6 +482,7 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 		must(t, err)
 		equal(t, forkSigner, sender, "signer")
 		equal(t, nonce+found, tx.Nonce(), "consecutive nonces in the signing block")
+		equal(t, big.NewInt(parentTipWei), tx.GasTipCap(), "SDK default tip from the signing parent")
 		found++
 	}
 	equal(t, txCount, found, "number of signing transactions in the block")
@@ -1048,12 +1055,7 @@ func (f *forkEVM) send(from, to common.Address, data []byte) *types.Receipt {
 
 func (f *forkEVM) transact(from common.Address, to *common.Address, data []byte) *types.Receipt {
 	f.t.Helper()
-	// Seed the local blocks with low tips so the firm quote tests inclusion at a low bid.
-	args := map[string]any{
-		"from": from, "data": hexutil.Encode(data), "gas": "0x1c9c380",
-		"maxPriorityFeePerGas": hexutil.EncodeUint64(forkTipWei),
-		"maxFeePerGas":         hexutil.EncodeUint64(1000e9),
-	}
+	args := map[string]any{"from": from, "data": hexutil.Encode(data), "gas": "0x1c9c380"}
 	if to != nil {
 		args["to"] = *to
 	}

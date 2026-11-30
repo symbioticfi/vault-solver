@@ -98,7 +98,6 @@ func (s *Solver) openFirm(ctx context.Context) (transaction.BatchWindow[[]candid
 			}
 			return transaction.Request{
 				To: call.Executor, Data: call.Data, Deadline: windowEnds, Label: "iris_sign", Solver: Name,
-				FeeHistoryPolicy:   transaction.FeeHistoryPolicy{BlockCount: 20, RewardPercentile: 10, MaxPriorityFeeWei: 100_000_000},
 				OptimizeAccessList: true,
 				Bundle:             transaction.BundleTarget{BlockNumber: head.Number.Uint64() + 1, Latest: windowEnds},
 				ConfirmAtInclusion: true,
