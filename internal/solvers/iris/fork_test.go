@@ -418,7 +418,7 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 	equal(t, parent.Number.Uint64()+1, signingBlock.Number.Uint64(), "first block after the parent")
 	equal(t, uint64(slot.Unix()), signingBlock.Time, "12-second slot timestamp")
 
-	var signingTx common.Hash
+	var signingTx, previousDigest common.Hash
 	for range 2 {
 		select {
 		case answer := <-replies:
@@ -431,6 +431,10 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 			q := f.quote(t, answer.request, response)
 			equal(t, slot.Add(timing.QuoteTTL).Unix(), q.Deadline.Int64(), "deadline from the signing slot")
 			digest := f.digest(t, q)
+			if digest == previousDigest {
+				t.Fatal("the two requests returned the same quote digest")
+			}
+			previousDigest = digest
 			logs, err := f.client.FilterLogs(f.ctx, ethereum.FilterQuery{
 				BlockHash: new(signingBlock.Hash()), Addresses: []common.Address{forkAccount},
 				Topics: [][]common.Hash{{f.abis["MerkleAccount"].Events["Sign"].ID}, {digest}},
