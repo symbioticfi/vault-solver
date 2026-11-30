@@ -36,6 +36,12 @@ func assembleRoute(recipe recipes.Recipe, tree *recipes.Tree, venue, token, reci
 		if boundToken != token {
 			continue
 		}
+		if tierHeader(signed.Discount.Nonce)>>32 == discountTierPrefix {
+			amount, err := action.Field(100)
+			if err != nil || amount.Source != recipes.Input || amount.Value.Sign() != 0 {
+				return assembledRoute{}, errors.Errorf("connector swap step %d amount must be bound to recipe input 0", action.Step)
+			}
+		}
 		actions[action.Key] = data
 	}
 	if len(actions) == 0 {

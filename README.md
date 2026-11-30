@@ -137,6 +137,11 @@ Configured native `adapters` scope both quoting and filling in either solver mod
 Native discount discovery requires `discountPrecision: "1000000"`; missing or other
 precision values are rejected. The backend supplies this metadata for older adapters too.
 Connector discounts require precision `100000000` and the configured Merkle path.
+Conditional connector discounts apply a single signed tier to the gross oracle
+value of the entire leg. Each configured cutoff is the last amount in its tier.
+All tiers share the connector's existing funding capacity. Exact-output quotes
+can use the first eligible input in a later tier if the cutoff leaves a gap in
+payouts.
 [Sepolia setup](docs/SEPOLIA.md) identifies the shared basis and the actual
 curator-created instances required before starting a solver.
 They preserve backend signature bytes, including ERC-1271 wallet signatures.

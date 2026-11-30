@@ -139,6 +139,7 @@ func (m listedSource) offer(ctx context.Context, decimals Decimals) (connector.O
 	}
 	return connector.Offer{
 		Venue: m.Venue, RecipeExecutor: m.RecipeExecutor, Account: m.Account, TokenIn: m.tokenIn, TokenOut: m.tokenOut,
+		OracleRange:     m.Listing.OracleRange,
 		TokenInDecimals: inDecimals, TokenOutDecimals: outDecimals,
 		DiscountID: m.DiscountID, Discount: discount, MaxAssets: m.MaxAssets,
 		BlockNumber: m.Listing.BlockNumber, ValidUntil: time.Unix(m.Listing.Deadline, 0),

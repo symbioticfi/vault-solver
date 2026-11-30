@@ -21,7 +21,7 @@ func (f *fakeProvider) ListDiscounts(context.Context) (*List, error) {
 	return &List{}, nil
 }
 
-func (f *fakeProvider) Resolve(_ context.Context, discountID string) (*Resolved, error) {
+func (f *fakeProvider) Resolve(_ context.Context, discountID, _ string) (*Resolved, error) {
 	f.requested = discountID
 	return f.resolved, nil
 }

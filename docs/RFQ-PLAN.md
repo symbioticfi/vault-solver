@@ -707,6 +707,18 @@ removed body field.
 
 Merkle connector acquisition is owned by `internal/solvers/merkle/rfq` over the shared `internal/liquidlane/connector` core, as described in [RFQ-MERKLE.md](RFQ-MERKLE.md). The backend uses an optional `recipeExecutors` list for each connector: absent means native adapter; present means connector. It estimates capacity from recipe reads and checks current roles with batched RPC calls, without scanning historical block ranges or fetching curator permission trees. Advertised maxAssets is a read estimate; exact ordered funding and settlement are validated by the solver's complete outer fill simulation. It supplies `maxAssets`, price, token decimals and discount precision in quote inventory; account and recipe identities stay internal to backend capacity filtering and local solver caches. The solver chooses native behavior from local `adapters` configuration or Merkle behavior from local `recipeExecutors`; configuring both fails startup. Merkle mode derives each payment connector from its committed recipe and shares the existing Merkle fill component. Overlapping recipes use one account/asset capacity within each quote, and awards select a configured executor with the matching connector and RWA. The solver resolves account and a unique compatible executor from its startup cache, including pinned RWA swap permissions, without quote-time I/O. Multiple compatible cached recipes are declined. Backend quote and liquidity capacities use the minimum across applicable recipe alternatives; failed capacity reads suppress the connector. Pending signed work holds the signer fence; confirmed fills persist account/asset inclusion watermarks that reject older quote snapshots (see RFQ-MERKLE.md). The Merkle execution path reads the unchanged original recipe from `SetRecipe` only at the executor's known publication block, fetches the existing permission tree, verifies current roles and simulates the complete outer RFQ fill. It uses the shared chain reader without a separate publication indexer URL. The recipe commits one signed swap with the awarded amount and payment as inputs 0 and 1; no capacity metadata or embedded proofs are added. Include that asset's original issuer grants when redemption is required; route failures never fall back to custody.
 
+Conditional connector discounts use an `LLTR` nonce header with a 16-bit tier
+count and a 16-bit tier index starting at one. The RFQ backend derives the gross
+oracle bounds from the published recipe and includes them in quote inventory.
+The solver converts the inclusive lower and exclusive upper cutoffs to input
+limits at the snapshot price, then prices them through the existing route and
+shared funding constraints. Resolution sends the configured recipe executor.
+The solver compares the returned hash to the active recipe and verifies the
+gross payout of the actual leg before it assembles and simulates the swap.
+When a strict greedy split leaves input uncovered and a route has a minimum
+input, the solver searches up to 1,024 candidate choices for a feasible split.
+It can decline a feasible split if that search reaches its budget first.
+
 Full Merkle RFQ deployments poll and reserve queued awards while the SDK transaction
 manager signs and reconciles the single in-flight fill. Queued payouts reduce quote capacity by
 funding account and output token. On submission, the prepared spend replaces that award's

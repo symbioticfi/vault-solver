@@ -141,7 +141,7 @@ func (e *Engine) prepareSwap(ctx context.Context, swap Swap, listed []discounts.
 			expiring = err
 		case errors.Is(err, ErrNotFillable):
 			declined = err
-		case errors.Is(err, connector.ErrInsufficientCapacity):
+		case errors.Is(err, connector.ErrInsufficientCapacity), errors.Is(err, connector.ErrOutsideOracleRange):
 		case failure == nil:
 			failure = err
 		}

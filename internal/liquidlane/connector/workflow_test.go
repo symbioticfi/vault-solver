@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector/connectortest"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 )
@@ -15,7 +16,12 @@ var outerSelector = [4]byte{0xaa, 0xbb, 0xcc, 0xdd}
 
 func testWorkflow(t *testing.T) (*Workflow, connectortest.Fixture) {
 	t.Helper()
-	terms, err := ParseDiscount(connectortest.DiscountFixture(), *connectortest.DiscountID(), vlt, tIn)
+	return testWorkflowWithDiscount(t, connectortest.DiscountFixture())
+}
+
+func testWorkflowWithDiscount(t *testing.T, resolved *discounts.Resolved) (*Workflow, connectortest.Fixture) {
+	t.Helper()
+	terms, err := ParseDiscount(resolved, *connectortest.DiscountID(), vlt, tIn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +37,7 @@ func testRequest() Request {
 	}
 }
 
-func resolveFixture(context.Context, string) (*discounts.Resolved, error) {
+func resolveFixture(context.Context, string, string) (*discounts.Resolved, error) {
 	return connectortest.DiscountFixture(), nil
 }
 
@@ -78,6 +84,71 @@ func TestPrepareTakesConnectorPayment(t *testing.T) {
 			}
 			if inputs := recipeInputs(t, legs[0].Call.Data); legs[0].AmountOut.Int64() != tc.want || inputs[1].Int64() != tc.want {
 				t.Fatalf("payment = %s, recipe input = %s, want %d", legs[0].AmountOut, inputs[1], tc.want)
+			}
+		})
+	}
+}
+
+func TestPrepareEnforcesTierAtActualLegAmount(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantErr                    string
+		tier                             byte
+		minimum, maximum, oracle, payout int64
+		omitHash, wrongHash              bool
+	}{
+		{name: "last unit of first tier", tier: 1, maximum: 500, oracle: 499, payout: 489},
+		{name: "first tier above cutoff", tier: 1, maximum: 500, oracle: 500, wantErr: "outside signed discount range"},
+		{name: "first unit of middle tier", tier: 2, minimum: 500, maximum: 600, oracle: 500, payout: 490},
+		{name: "middle tier below cutoff", tier: 2, minimum: 500, maximum: 600, oracle: 499, wantErr: "outside signed discount range"},
+		{name: "first unit of final tier", tier: 3, minimum: 600, oracle: 600, payout: 588},
+		{name: "middle tier missing maximum", tier: 2, minimum: 500, oracle: 501, wantErr: "unexpected gross bounds"},
+		{name: "older backend omits scope", tier: 2, oracle: 500, omitHash: true, wantErr: "does not match active recipe"},
+		{name: "stale recipe", tier: 2, minimum: 500, maximum: 600, oracle: 500, wrongHash: true, wantErr: "does not match active recipe"},
+		{name: "invalid tier", tier: 4, oracle: 901, wantErr: "invalid signed discount tier"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved := connectortest.DiscountFixture()
+			header := []byte{'L', 'L', 'T', 'R', 0, 3, 0, tc.tier}
+			resolved.Discount.Nonce = new(big.Int).Lsh(new(big.Int).SetBytes(header), 192).String()
+			w, f := testWorkflowWithDiscount(t, resolved)
+			request := testRequest()
+			f.Chain.AmountOutFor = func(amount *big.Int) *big.Int {
+				if amount.Cmp(request.AmountIn) != 0 {
+					t.Fatalf("oracle prices input %s, want actual leg %s", amount, request.AmountIn)
+				}
+				return big.NewInt(tc.oracle)
+			}
+			bounds := liquidlane.OracleRange{}
+			if tc.minimum > 0 {
+				bounds.Min = big.NewInt(tc.minimum)
+			}
+			if tc.maximum > 0 {
+				bounds.Max = big.NewInt(tc.maximum)
+			}
+			resolved.OracleRange = bounds
+			if !tc.omitHash {
+				resolved.RecipeHash = f.Chain.RecipeHash
+			}
+			if tc.wrongHash {
+				resolved.RecipeHash = common.Hash{1}
+			}
+			legs, err := w.PrepareLegs(t.Context(), []Request{request}, func(_ context.Context, id, executor string) (*discounts.Resolved, error) {
+				if id != request.DiscountID.Hex() || executor != request.Executor.Hex() {
+					t.Fatalf("resolve id %s and executor %s do not match request %+v", id, executor, request)
+				}
+				return resolved, nil
+			})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if inputs := recipeInputs(t, legs[0].Call.Data); legs[0].AmountOut.Int64() != tc.payout || inputs[1].Int64() != tc.payout {
+				t.Fatalf("payment = %s, recipe input = %s, want %d", legs[0].AmountOut, inputs[1], tc.payout)
 			}
 		})
 	}

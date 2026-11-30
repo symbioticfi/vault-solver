@@ -24,7 +24,7 @@ type PermissionSource interface {
 }
 
 // ResolveDiscount fetches the signed terms of one upstream discount.
-type ResolveDiscount func(ctx context.Context, id string) (*discounts.Resolved, error)
+type ResolveDiscount func(ctx context.Context, id, recipeExecutor string) (*discounts.Resolved, error)
 
 // Workflow prepares connector swaps for one settlement contract. Filler is the contract
 // that calls the recipe (directly or through its AccessManager) and receives the payment;
@@ -231,7 +231,7 @@ func (w *Workflow) prepareLeg(ctx context.Context, request Request, member recip
 	if err != nil {
 		return Prepared{}, err
 	}
-	resolved, err := resolve(ctx, request.DiscountID.Hex())
+	resolved, err := resolve(ctx, request.DiscountID.Hex(), request.Executor.Hex())
 	if err != nil {
 		return Prepared{}, errors.Errorf("resolve connector discount: %w", err)
 	}
@@ -239,9 +239,17 @@ func (w *Workflow) prepareLeg(ctx context.Context, request Request, member recip
 	if err != nil {
 		return Prepared{}, err
 	}
-	amountOut, err := w.payment(ctx, request, terms, block)
+	gross, err := w.OracleValue(ctx, request.Venue, request.TokenIn, request.AmountIn, block)
 	if err != nil {
 		return Prepared{}, err
+	}
+	if err := validateDiscountRange(resolved, terms.Swap.Discount.Nonce, snapshot.RecipeHash, gross); err != nil {
+		return Prepared{}, errors.Errorf("connector discount %s: %w", request.DiscountID.Hex(), err)
+	}
+	// Match the connector's two floor divisions without changing its signed terms.
+	amountOut := liquidlane.AmountOutAfterDiscountPrecision(gross, terms.Swap.Discount.Discount, Precision)
+	if amountOut.Sign() <= 0 {
+		return Prepared{}, errors.Errorf("connector pays nothing for the input: getAmountOut %s after discount %s", gross, terms.Swap.Discount.Discount)
 	}
 	if remaining.Cmp(amountOut) < 0 {
 		return Prepared{}, errors.Errorf("%w: connector %s remainingAssets %s below required output %s",
@@ -266,10 +274,9 @@ func (w *Workflow) prepareLeg(ctx context.Context, request Request, member recip
 	}, nil
 }
 
-// payment mirrors the connector's discounted swap pricing: the oracle amount for the whole
-// input after the signed discount, floored like the contract.
-func (w *Workflow) payment(ctx context.Context, request Request, terms Terms, block *big.Int) (*big.Int, error) {
-	raw, err := w.Chain.CallContract(ctx, ethereum.CallMsg{To: &request.Venue, Data: connectorBinding.PackGetAmountOut(request.TokenIn, request.AmountIn)}, block)
+// OracleValue reads the connector's undiscounted payout for the actual input.
+func (w *Workflow) OracleValue(ctx context.Context, venue, token common.Address, amount, block *big.Int) (*big.Int, error) {
+	raw, err := w.Chain.CallContract(ctx, ethereum.CallMsg{To: &venue, Data: connectorBinding.PackGetAmountOut(token, amount)}, block)
 	if err != nil {
 		return nil, errors.Errorf("connector getAmountOut: %w", w.Explain(err))
 	}
@@ -277,11 +284,7 @@ func (w *Workflow) payment(ctx context.Context, request Request, terms Terms, bl
 	if err != nil {
 		return nil, errors.Errorf("connector getAmountOut decode: %w", err)
 	}
-	amount := liquidlane.AmountOutAfterDiscountPrecision(gross, terms.Swap.Discount.Discount, Precision)
-	if amount.Sign() <= 0 {
-		return nil, errors.Errorf("connector pays nothing for the input: getAmountOut %s after discount %s", gross, terms.Swap.Discount.Discount)
-	}
-	return amount, nil
+	return gross, nil
 }
 
 // Validate admits the complete outer settlement transaction that carries every leg's Call.

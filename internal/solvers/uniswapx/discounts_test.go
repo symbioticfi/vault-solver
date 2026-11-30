@@ -30,7 +30,7 @@ func (f *fakeDiscountProvider) ListDiscounts(context.Context) (*liquiddiscounts.
 	return f.list, f.listErr
 }
 
-func (f *fakeDiscountProvider) Resolve(context.Context, string) (*liquiddiscounts.Resolved, error) {
+func (f *fakeDiscountProvider) Resolve(context.Context, string, string) (*liquiddiscounts.Resolved, error) {
 	return f.resolved, nil
 }
 

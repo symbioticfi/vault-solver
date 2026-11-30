@@ -29,7 +29,7 @@ func (f *fakeDiscountClient) ListDiscounts(context.Context) (*discounts.List, er
 	return f.listed, f.listErr
 }
 
-func (f *fakeDiscountClient) Resolve(context.Context, string) (*discounts.Resolved, error) {
+func (f *fakeDiscountClient) Resolve(context.Context, string, string) (*discounts.Resolved, error) {
 	f.resolveCalls++
 	return f.resolved, f.resolveErr
 }

@@ -56,10 +56,10 @@ func (d timedDiscounts) ListDiscounts(ctx context.Context) (*liquiddiscounts.Lis
 	return d.Provider.ListDiscounts(ctx)
 }
 
-func (d timedDiscounts) Resolve(ctx context.Context, id string) (*liquiddiscounts.Resolved, error) {
+func (d timedDiscounts) Resolve(ctx context.Context, id, recipeExecutor string) (*liquiddiscounts.Resolved, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
-	return d.Provider.Resolve(ctx, id)
+	return d.Provider.Resolve(ctx, id, recipeExecutor)
 }
 
 func (r *recipeSettlement) initialize(ctx context.Context) error { return r.lane.Initialize(ctx) }

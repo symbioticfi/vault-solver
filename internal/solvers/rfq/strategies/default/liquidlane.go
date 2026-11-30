@@ -143,6 +143,9 @@ func rfqFillTask(
 	}
 	maxRoutes := len(quotes)
 	inputPolicy := strategies.AbsorbUncoveredInput
+	if input.RequireFullCoverage {
+		inputPolicy = strategies.RejectUncoveredInput
+	}
 	if input.RequireSingleRoute {
 		maxRoutes = 1
 	}

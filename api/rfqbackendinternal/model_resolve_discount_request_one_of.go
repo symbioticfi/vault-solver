@@ -20,7 +20,8 @@ var _ MappedNullable = &ResolveDiscountRequestOneOf{}
 
 // ResolveDiscountRequestOneOf struct for ResolveDiscountRequestOneOf
 type ResolveDiscountRequestOneOf struct {
-	DiscountId           string `json:"discountId" validate:"regexp=^0x[a-fA-F0-9]{64}$"`
+	DiscountId           string  `json:"discountId" validate:"regexp=^0x[a-fA-F0-9]{64}$"`
+	RecipeExecutor       *string `json:"recipeExecutor,omitempty" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -68,6 +69,38 @@ func (o *ResolveDiscountRequestOneOf) SetDiscountId(v string) {
 	o.DiscountId = v
 }
 
+// GetRecipeExecutor returns the RecipeExecutor field value if set, zero value otherwise.
+func (o *ResolveDiscountRequestOneOf) GetRecipeExecutor() string {
+	if o == nil || IsNil(o.RecipeExecutor) {
+		var ret string
+		return ret
+	}
+	return *o.RecipeExecutor
+}
+
+// GetRecipeExecutorOk returns a tuple with the RecipeExecutor field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ResolveDiscountRequestOneOf) GetRecipeExecutorOk() (*string, bool) {
+	if o == nil || IsNil(o.RecipeExecutor) {
+		return nil, false
+	}
+	return o.RecipeExecutor, true
+}
+
+// HasRecipeExecutor returns a boolean if a field has been set.
+func (o *ResolveDiscountRequestOneOf) HasRecipeExecutor() bool {
+	if o != nil && !IsNil(o.RecipeExecutor) {
+		return true
+	}
+
+	return false
+}
+
+// SetRecipeExecutor gets a reference to the given string and assigns it to the RecipeExecutor field.
+func (o *ResolveDiscountRequestOneOf) SetRecipeExecutor(v string) {
+	o.RecipeExecutor = &v
+}
+
 func (o ResolveDiscountRequestOneOf) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -79,6 +112,9 @@ func (o ResolveDiscountRequestOneOf) MarshalJSON() ([]byte, error) {
 func (o ResolveDiscountRequestOneOf) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["discountId"] = o.DiscountId
+	if !IsNil(o.RecipeExecutor) {
+		toSerialize["recipeExecutor"] = o.RecipeExecutor
+	}
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -123,6 +159,7 @@ func (o *ResolveDiscountRequestOneOf) UnmarshalJSON(data []byte) (err error) {
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "discountId")
+		delete(additionalProperties, "recipeExecutor")
 		o.AdditionalProperties = additionalProperties
 	}
 
