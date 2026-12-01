@@ -4,11 +4,14 @@ package rfq
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
+	"github.com/symbioticfi/merkle-executor/sdk/transaction"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/reactor"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
@@ -80,7 +83,12 @@ func New(cfg Config, deps solver.Deps, observeOrderPoll func(time.Time)) (*Solve
 	return &Solver{Engine: engine, backend: newBackendClient(cfg.BackendURL), tokenPolicy: cfg.TokenPolicy, observeOrderPoll: observeOrderPoll}, nil
 }
 
-func (s *Solver) Run(ctx context.Context) error { return s.Engine.Run(ctx, s.pollAwards) }
+func (s *Solver) Run(ctx context.Context) error {
+	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok || !s.Sends() {
+		return s.RunAwardBatches(ctx, sender, s.pollAwardBatch)
+	}
+	return s.Engine.Run(ctx, s.pollAwards)
+}
 
 // CanQuote requires a healthy execution lane and a recent successful award refresh.
 func (s *Solver) CanQuote(now time.Time) bool {
@@ -142,6 +150,7 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 			Spend: s.Spend(token, order.Request.Deadline.Int64(), built.Legs...),
 		}, nil
 	}
+	grossByVenue := make(map[common.Address]*big.Int)
 	for _, route := range routes {
 		// Keep an executable single-connector fill when one can settle the award.
 		route.MaxAssets = s.Unreserved(route, token, row.OrderId)
@@ -149,6 +158,24 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 			reasons = append(reasons, fmt.Sprintf("%s: unreserved %s below required %s", route.Venue.Hex(), route.MaxAssets, required))
 			continue
 		}
+		// A queued award has not resolved its signed discount yet, so screen it
+		// against the advertised tier at the award loop's observed block.
+		if bounds := route.Listing.OracleRange; reserve && bounds.Bounded() {
+			gross := grossByVenue[route.Venue]
+			if gross == nil {
+				var err error
+				gross, err = s.Workflow.OracleValue(ctx, route.Venue, order.Request.TokenIn, order.Request.AmountIn, observed.BlockNumber)
+				if err != nil {
+					return nil, err
+				}
+				grossByVenue[route.Venue] = gross
+			}
+			if !bounds.Contains(gross) {
+				reasons = append(reasons, fmt.Sprintf("%s: gross oracle value %s outside [%v, %v)", route.Venue.Hex(), gross, bounds.Min, bounds.Max))
+				continue
+			}
+		}
+
 		intent, err := plan([]filler.Leg{{Source: route, AmountOut: required}})
 		if reserve || err == nil {
 			return intent, err

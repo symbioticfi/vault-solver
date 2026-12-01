@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rpc"
+	sdkchain "github.com/symbioticfi/merkle-executor/sdk/chain"
 )
 
 // EstimateGasNextBlock estimates a call against the latest state as if it were included in the block
@@ -51,6 +52,11 @@ func estimateGasArg(msg ethereum.CallMsg) map[string]any {
 		arg["gas"] = hexutil.Uint64(msg.Gas)
 	}
 	return arg
+}
+
+// OptimizedAccessList delegates the read-side probe through the host's RPC transport.
+func (c *Client) OptimizedAccessList(ctx context.Context, msg ethereum.CallMsg, head *types.Header) types.AccessList {
+	return sdkchain.OptimizeAccessList(ctx, c.Client.Client(), msg, head)
 }
 
 // SendTransaction broadcasts a signed transaction through the write client. It overrides the

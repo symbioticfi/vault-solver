@@ -20,8 +20,14 @@ var _ MappedNullable = &ResolveDiscountResponseOneOf{}
 
 // ResolveDiscountResponseOneOf struct for ResolveDiscountResponseOneOf
 type ResolveDiscountResponseOneOf struct {
-	DiscountId           string                               `json:"discountId" validate:"regexp=^0x[a-fA-F0-9]{64}$"`
-	DiscountPrecision    *string                              `json:"discountPrecision,omitempty"`
+	DiscountId        string  `json:"discountId" validate:"regexp=^0x[a-fA-F0-9]{64}$"`
+	DiscountPrecision *string `json:"discountPrecision,omitempty"`
+	// Inclusive gross oracle value in payout token base units.
+	MinOracleValue *string `json:"minOracleValue,omitempty" validate:"regexp=^\\d+$"`
+	// Exclusive gross oracle value in payout token base units.
+	MaxOracleValue *string `json:"maxOracleValue,omitempty" validate:"regexp=^\\d+$"`
+	// Recipe hash to which the oracle range applies.
+	RecipeHash           *string                              `json:"recipeHash,omitempty" validate:"regexp=^0x[a-fA-F0-9]{64}$"`
 	Discount             ResolveDiscountResponseOneOfDiscount `json:"discount"`
 	SignerSignature      string                               `json:"signerSignature" validate:"regexp=^0x[a-fA-F0-9]+$"`
 	ProtocolDeadline     int64                                `json:"protocolDeadline"`
@@ -107,6 +113,102 @@ func (o *ResolveDiscountResponseOneOf) HasDiscountPrecision() bool {
 // SetDiscountPrecision gets a reference to the given string and assigns it to the DiscountPrecision field.
 func (o *ResolveDiscountResponseOneOf) SetDiscountPrecision(v string) {
 	o.DiscountPrecision = &v
+}
+
+// GetMinOracleValue returns the MinOracleValue field value if set, zero value otherwise.
+func (o *ResolveDiscountResponseOneOf) GetMinOracleValue() string {
+	if o == nil || IsNil(o.MinOracleValue) {
+		var ret string
+		return ret
+	}
+	return *o.MinOracleValue
+}
+
+// GetMinOracleValueOk returns a tuple with the MinOracleValue field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ResolveDiscountResponseOneOf) GetMinOracleValueOk() (*string, bool) {
+	if o == nil || IsNil(o.MinOracleValue) {
+		return nil, false
+	}
+	return o.MinOracleValue, true
+}
+
+// HasMinOracleValue returns a boolean if a field has been set.
+func (o *ResolveDiscountResponseOneOf) HasMinOracleValue() bool {
+	if o != nil && !IsNil(o.MinOracleValue) {
+		return true
+	}
+
+	return false
+}
+
+// SetMinOracleValue gets a reference to the given string and assigns it to the MinOracleValue field.
+func (o *ResolveDiscountResponseOneOf) SetMinOracleValue(v string) {
+	o.MinOracleValue = &v
+}
+
+// GetMaxOracleValue returns the MaxOracleValue field value if set, zero value otherwise.
+func (o *ResolveDiscountResponseOneOf) GetMaxOracleValue() string {
+	if o == nil || IsNil(o.MaxOracleValue) {
+		var ret string
+		return ret
+	}
+	return *o.MaxOracleValue
+}
+
+// GetMaxOracleValueOk returns a tuple with the MaxOracleValue field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ResolveDiscountResponseOneOf) GetMaxOracleValueOk() (*string, bool) {
+	if o == nil || IsNil(o.MaxOracleValue) {
+		return nil, false
+	}
+	return o.MaxOracleValue, true
+}
+
+// HasMaxOracleValue returns a boolean if a field has been set.
+func (o *ResolveDiscountResponseOneOf) HasMaxOracleValue() bool {
+	if o != nil && !IsNil(o.MaxOracleValue) {
+		return true
+	}
+
+	return false
+}
+
+// SetMaxOracleValue gets a reference to the given string and assigns it to the MaxOracleValue field.
+func (o *ResolveDiscountResponseOneOf) SetMaxOracleValue(v string) {
+	o.MaxOracleValue = &v
+}
+
+// GetRecipeHash returns the RecipeHash field value if set, zero value otherwise.
+func (o *ResolveDiscountResponseOneOf) GetRecipeHash() string {
+	if o == nil || IsNil(o.RecipeHash) {
+		var ret string
+		return ret
+	}
+	return *o.RecipeHash
+}
+
+// GetRecipeHashOk returns a tuple with the RecipeHash field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ResolveDiscountResponseOneOf) GetRecipeHashOk() (*string, bool) {
+	if o == nil || IsNil(o.RecipeHash) {
+		return nil, false
+	}
+	return o.RecipeHash, true
+}
+
+// HasRecipeHash returns a boolean if a field has been set.
+func (o *ResolveDiscountResponseOneOf) HasRecipeHash() bool {
+	if o != nil && !IsNil(o.RecipeHash) {
+		return true
+	}
+
+	return false
+}
+
+// SetRecipeHash gets a reference to the given string and assigns it to the RecipeHash field.
+func (o *ResolveDiscountResponseOneOf) SetRecipeHash(v string) {
+	o.RecipeHash = &v
 }
 
 // GetDiscount returns the Discount field value
@@ -219,6 +321,15 @@ func (o ResolveDiscountResponseOneOf) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.DiscountPrecision) {
 		toSerialize["discountPrecision"] = o.DiscountPrecision
 	}
+	if !IsNil(o.MinOracleValue) {
+		toSerialize["minOracleValue"] = o.MinOracleValue
+	}
+	if !IsNil(o.MaxOracleValue) {
+		toSerialize["maxOracleValue"] = o.MaxOracleValue
+	}
+	if !IsNil(o.RecipeHash) {
+		toSerialize["recipeHash"] = o.RecipeHash
+	}
 	toSerialize["discount"] = o.Discount
 	toSerialize["signerSignature"] = o.SignerSignature
 	toSerialize["protocolDeadline"] = o.ProtocolDeadline
@@ -272,6 +383,9 @@ func (o *ResolveDiscountResponseOneOf) UnmarshalJSON(data []byte) (err error) {
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "discountId")
 		delete(additionalProperties, "discountPrecision")
+		delete(additionalProperties, "minOracleValue")
+		delete(additionalProperties, "maxOracleValue")
+		delete(additionalProperties, "recipeHash")
 		delete(additionalProperties, "discount")
 		delete(additionalProperties, "signerSignature")
 		delete(additionalProperties, "protocolDeadline")

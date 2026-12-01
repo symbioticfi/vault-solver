@@ -132,7 +132,8 @@ depends on another keeper input, a withdrawal that reverts at its full limit) th
 falls back to the **estimate** `internal/merklerecipe.FundingCapacity` and records why
 on the span. The estimate finds every limit by reading the recipe backwards from its managed
 steps, evaluates the limits once from the recipe's own queries (static calls from the
-executor, as it would make them), and adds them to the cash. Nothing is simulated.
+executor, as it would make them), and adds them to the cash. When a reader takes a bound
+shortfall, the estimate calls its uncapped overload. The replay retains the original bindings.
 Aave V4 spokes on one hub withdraw from the same hub liquidity, and each spoke's limit
 reports all of it, so those limits are capped together at the hub asset's liquidity
 (`Spoke.getReserve`, then `Hub.getAssetLiquidity`, at the same block) instead of being
@@ -271,8 +272,9 @@ recipe input extraction and the mint provider. One Run goroutine evaluates guard
 maintenance precedes a full scan of relevant unanswered auctions. One API client, planner, provider and RAM sender serve one executor strategy. The SDK keeper owns mint progress.
 The mint provider logs the failed check at debug level before returning an idle result.
 The solver records an offer cancellation after the API confirms it. The keeper admits no new offer work
-while a signed recipe is pending. `transaction.Manager.Sender` uses the same SDK
-transaction engine as the generic recipe host. There is no
+while a signed recipe is pending. The SDK keeper's sender uses the shared
+execution-group path for the configured mint strategy, including access-list
+simulation and relay fanout when configured. There is no
 optional 3F dispatch in `merkle` and no dependency on `bridgefacilitator` strategies.
 
 Tests retain API wire/identity/bounds checks, ambiguous-POST retry identity,

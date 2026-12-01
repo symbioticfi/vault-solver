@@ -58,6 +58,27 @@ func NewQuoteCandidateWithTrace(
 			"capacity", maxAmountOut, "rate", candidate.Rate, "maxInput", candidate.MaxAmountIn)
 		return nil
 	}
+	if item.OracleRange.Bounded() {
+		if !candidate.ExactPricing() {
+			trace.Decline("inventory", "oracle range requires exact pricing", "route", item.ID,
+				"price", item.Price, "discount", discount)
+			return nil
+		}
+		// The first input reaching a gross cutoff is the first input on the next
+		// side of the range, even when rounding skips that exact gross value.
+		if item.OracleRange.Min != nil {
+			candidate.MinAmountIn = liquidlane.MinAmountInForAmountOut(item.OracleRange.Min, item.Price, item.TokenInDecimals, item.TokenOutDecimals)
+		}
+		if item.OracleRange.Max != nil {
+			firstAbove := liquidlane.MinAmountInForAmountOut(item.OracleRange.Max, item.Price, item.TokenInDecimals, item.TokenOutDecimals)
+			candidate.MaxAmountIn = minBig(candidate.MaxAmountIn, firstAbove.Sub(firstAbove, big.NewInt(1)))
+		}
+		if !candidate.ContainsInput(candidate.MaxAmountIn) {
+			trace.Decline("inventory", "no input within buffered capacity and oracle range", "route", item.ID,
+				"capacity", maxAmountOut, "rate", candidate.Rate, "minInput", candidate.MinAmountIn, "maxInput", candidate.MaxAmountIn)
+			return nil
+		}
+	}
 	if out := candidate.AmountOutFor(candidate.MaxAmountIn); out.Sign() <= 0 {
 		trace.Decline("inventory", "maximum input rounds down to zero output", "route", item.ID,
 			"maxInput", candidate.MaxAmountIn, "rate", candidate.Rate)

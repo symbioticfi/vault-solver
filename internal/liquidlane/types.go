@@ -46,6 +46,7 @@ type Inventory struct {
 
 	// A nonzero RecipeExecutor selects the connector surface; zero means native adapter.
 	RecipeExecutor    common.Address `json:"-"`
+	OracleRange       OracleRange    `json:"-"`
 	DiscountPrecision int64          `json:"-"`
 
 	MaxAssets *big.Int `json:"maxAssets"`
@@ -77,6 +78,7 @@ type QuoteCandidate struct {
 	Route             Route       `json:"route"`
 
 	Rate         *big.Int `json:"rate"`
+	MinAmountIn  *big.Int `json:"minAmountIn,omitempty"`
 	MaxAmountIn  *big.Int `json:"maxAmountIn"`
 	MaxAmountOut *big.Int `json:"maxAmountOut"`
 
@@ -101,6 +103,12 @@ func (i Inventory) PayoutDiscount() *big.Int {
 // ExactPricing reports whether the candidate carries the adapter's price and payout discount.
 func (c QuoteCandidate) ExactPricing() bool {
 	return validPricingPrecision(c.Price, c.Discount, c.PricingPrecision())
+}
+
+// ContainsInput reports whether amountIn is in the candidate's executable interval.
+func (c QuoteCandidate) ContainsInput(amountIn *big.Int) bool {
+	return amountIn.Sign() > 0 && amountIn.Cmp(c.MaxAmountIn) <= 0 &&
+		(c.MinAmountIn == nil || amountIn.Cmp(c.MinAmountIn) >= 0)
 }
 
 // AmountOutFor returns the candidate's output for amountIn, before its MaxAmountOut cap.

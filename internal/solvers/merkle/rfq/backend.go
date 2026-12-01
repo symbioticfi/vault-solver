@@ -55,8 +55,8 @@ func (b *backendClient) orders(ctx context.Context, filler string) ([]rfqbackend
 	}
 }
 
-func (b *backendClient) resolveDiscount(ctx context.Context, id string) (*discounts.Resolved, error) {
-	return b.discounts.Resolve(ctx, id)
+func (b *backendClient) resolveDiscount(ctx context.Context, id, recipeExecutor string) (*discounts.Resolved, error) {
+	return b.discounts.Resolve(ctx, id, recipeExecutor)
 }
 
 func (b *backendClient) listDiscounts(ctx context.Context) (*discounts.List, error) {

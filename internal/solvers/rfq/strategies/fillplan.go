@@ -126,7 +126,11 @@ func validateLeg(
 	if candidate.Rate == nil || candidate.Rate.Sign() <= 0 {
 		return liquidlane.QuoteCandidate{}, errors.Errorf("candidate %q has invalid rate %v", leg.CandidateID, candidate.Rate)
 	}
-	if requireFullCoverage && (candidate.MaxAmountIn == nil || leg.AmountIn.Cmp(candidate.MaxAmountIn) > 0) {
+	if candidate.MinAmountIn != nil && leg.AmountIn.Cmp(candidate.MinAmountIn) < 0 {
+		return liquidlane.QuoteCandidate{}, errors.Errorf("leg %d amountIn %s is below candidate minAmountIn %s",
+			index, leg.AmountIn, candidate.MinAmountIn)
+	}
+	if (requireFullCoverage || candidate.DiscountID != nil) && (candidate.MaxAmountIn == nil || leg.AmountIn.Cmp(candidate.MaxAmountIn) > 0) {
 		return liquidlane.QuoteCandidate{}, errors.Errorf("leg %d amountIn %s exceeds candidate maxAmountIn %v",
 			index, leg.AmountIn, candidate.MaxAmountIn)
 	}

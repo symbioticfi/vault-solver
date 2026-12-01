@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
 
 	"github.com/symbioticfi/vault-solver/api/rfqbackendinternal"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 )
 
@@ -37,6 +39,8 @@ type Resolved struct {
 	SignerSignature   string
 	ProtocolDeadline  int64
 	ProtocolSignature string
+	OracleRange       liquidlane.OracleRange
+	RecipeHash        common.Hash
 }
 
 // ListItem is one currently advertised private discount.
@@ -53,6 +57,7 @@ type ListItem struct {
 	MaxAssets          string
 	// BlockNumber is the block maxAssets was read at.
 	BlockNumber uint64
+	OracleRange liquidlane.OracleRange
 }
 
 // List projects discount data and the X-Request-Id header into solver-owned types.
@@ -88,10 +93,12 @@ func NewClientWithHTTPClient(baseURL string, client *http.Client) *Client {
 //
 // The backend response is an anyOf union of a single resolved discount and a batch. Solvers resolve one
 // discountId at a time, so a batch is accepted only when it has exactly one entry.
-func (c *Client) Resolve(ctx context.Context, discountID string) (*Resolved, error) {
-	body := rfqbackendinternal.ResolveDiscountRequest{
-		ResolveDiscountRequestOneOf: rfqbackendinternal.NewResolveDiscountRequestOneOf(discountID),
+func (c *Client) Resolve(ctx context.Context, discountID, recipeExecutor string) (*Resolved, error) {
+	selector := rfqbackendinternal.NewResolveDiscountRequestOneOf(discountID)
+	if recipeExecutor != "" {
+		selector.SetRecipeExecutor(recipeExecutor)
 	}
+	body := rfqbackendinternal.ResolveDiscountRequest{ResolveDiscountRequestOneOf: selector}
 	resp, httpResp, err := c.api.RFQAPI.ApiInternalV1DiscountsPost(ctx).ResolveDiscountRequest(body).Execute()
 	closeResp(httpResp)
 	if err != nil {
@@ -101,20 +108,32 @@ func (c *Client) Resolve(ctx context.Context, discountID string) (*Resolved, err
 		return nil, errors.New("private discounts: resolve: empty response")
 	}
 	if single := resp.ResolveDiscountResponseOneOf; single != nil {
-		return resolvedFromSingle(httpResp.Header.Get("X-Request-Id"), single), nil
+		return resolvedFromSingle(httpResp.Header.Get("X-Request-Id"), single)
 	}
 	if batch := resp.ResolveDiscountResponseOneOf1; batch != nil {
 		items := batch.GetDiscounts()
 		if len(items) != 1 {
 			return nil, errors.Errorf("private discounts: resolve: expected a single discount, got %d", len(items))
 		}
-		return resolvedFromSingle(httpResp.Header.Get("X-Request-Id"), &items[0]), nil
+		return resolvedFromSingle(httpResp.Header.Get("X-Request-Id"), &items[0])
 	}
 	return nil, errors.New("private discounts: resolve: response matched neither discount shape")
 }
 
-func resolvedFromSingle(requestID string, s *rfqbackendinternal.ResolveDiscountResponseOneOf) *Resolved {
+func resolvedFromSingle(requestID string, s *rfqbackendinternal.ResolveDiscountResponseOneOf) (*Resolved, error) {
+	bounds, err := liquidlane.ParseOracleRange(s.MinOracleValue, s.MaxOracleValue)
+	if err != nil {
+		return nil, errors.Errorf("private discounts: resolve %s: %w", s.GetDiscountId(), err)
+	}
+	var recipeHash common.Hash
+	if s.RecipeHash != nil {
+		if err := recipeHash.UnmarshalText([]byte(*s.RecipeHash)); err != nil || recipeHash == (common.Hash{}) {
+			return nil, errors.Errorf("private discounts: resolve %s: invalid recipeHash %q", s.GetDiscountId(), *s.RecipeHash)
+		}
+	}
 	return &Resolved{
+		OracleRange:       bounds,
+		RecipeHash:        recipeHash,
 		RequestID:         requestID,
 		DiscountID:        s.GetDiscountId(),
 		DiscountPrecision: s.GetDiscountPrecision(),
@@ -122,7 +141,7 @@ func resolvedFromSingle(requestID string, s *rfqbackendinternal.ResolveDiscountR
 		SignerSignature:   s.GetSignerSignature(),
 		ProtocolDeadline:  s.GetProtocolDeadline(),
 		ProtocolSignature: s.GetProtocolSignature(),
-	}
+	}, nil
 }
 
 func termsFromModel(d rfqbackendinternal.ResolveDiscountResponseOneOfDiscount) Terms {
@@ -158,7 +177,12 @@ func (c *Client) ListDiscounts(ctx context.Context) (*List, error) {
 		if err != nil {
 			return nil, errors.Errorf("private discounts: list: blockNumber: invalid decimal %q", d.GetBlockNumber())
 		}
+		bounds, err := liquidlane.ParseOracleRange(d.MinOracleValue, d.MaxOracleValue)
+		if err != nil {
+			return nil, errors.Errorf("private discounts: list %s: %w", d.GetDiscountId(), err)
+		}
 		out.Discounts = append(out.Discounts, ListItem{
+			OracleRange:        bounds,
 			DiscountID:         d.GetDiscountId(),
 			DiscountPrecision:  d.GetDiscountPrecision(),
 			Adapter:            d.GetAdapter(),

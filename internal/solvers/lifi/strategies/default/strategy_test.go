@@ -1820,3 +1820,40 @@ func TestFixedPointDecimal(t *testing.T) {
 		}
 	}
 }
+
+func TestRangedQuoteHonorsInteriorTier(t *testing.T) {
+	strategy, err := New(Config{MinAmount: "50", RangeCount: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := liquidlane.Route{ID: "connector", TokenInDecimals: 6, TokenOutDecimals: 6}
+	var candidates []liquidlane.QuoteCandidate
+	for i, bounds := range []liquidlane.OracleRange{
+		{Max: big.NewInt(101)},
+		{Min: big.NewInt(101), Max: big.NewInt(201)},
+		{Min: big.NewInt(201)},
+	} {
+		item := liquidlane.DiscountInventory(route, big.NewInt(300), nil, common.Hash{31: byte(i + 1)}, time.Time{})
+		item.DiscountPrecision, item.Discount = 100_000_000, new(big.Int)
+		if i == 1 {
+			item.Discount.SetInt64(50_000_000)
+		}
+		item.Price, item.OracleRange = big.NewInt(1_000_000_000_000_000_000), bounds
+		candidates = append(candidates, *liquidgreedy.NewQuoteCandidate(item, item.MaxAssets))
+	}
+	ranges, _, err := strategy.buildQuoteRanges(candidates, 1, liquidstrategies.GasPricing{})
+	if err != nil || len(ranges) != 1 || ranges[0].MinAmount.Int64() != 50 || ranges[0].MaxAmount.Int64() != 300 {
+		t.Fatalf("ranges = %+v, %v; want range [50,300]", ranges, err)
+	}
+	rate, ok := new(big.Rat).SetString(ranges[0].Quote)
+	if !ok || rate.Cmp(big.NewRat(1, 2)) > 0 {
+		t.Fatalf("range rate %q exceeds the middle tier's 50%% payout", ranges[0].Quote)
+	}
+
+	ranges, _, err = strategy.buildQuoteRanges(
+		[]liquidlane.QuoteCandidate{candidates[0], candidates[2]}, 1, liquidstrategies.GasPricing{},
+	)
+	if err != nil || len(ranges) != 1 || ranges[0].MinAmount.Int64() != 201 {
+		t.Fatalf("ranges = %+v, %v; want only the continuous suffix above the gap", ranges, err)
+	}
+}

@@ -13,7 +13,7 @@ import (
 )
 
 type discountResolver interface {
-	resolveDiscount(ctx context.Context, id string) (*discounts.Resolved, error)
+	resolveDiscount(ctx context.Context, id, recipeExecutor string) (*discounts.Resolved, error)
 }
 
 type builtFill struct {

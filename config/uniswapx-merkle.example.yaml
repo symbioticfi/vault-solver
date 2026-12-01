@@ -2,7 +2,6 @@
 # Supply deployed addresses; the pending fill is held in RAM. See docs/MERKLE-FILLERS.md.
 chain:
   rpcUrl: ${ETH_RPC_URL_MAINNET}
-  writeRpcUrl: ${WRITE_RPC_URL}
   chainId: 1
 
 signer:

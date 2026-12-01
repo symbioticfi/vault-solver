@@ -34,6 +34,8 @@ type quoteRequest struct {
 
 // quoteAdapter is one adapter inventory entry the backend offers for the request.
 type quoteAdapter struct {
+	MinOracleValue    *string `json:"minOracleValue,omitempty" pattern:"^[0-9]+$"`
+	MaxOracleValue    *string `json:"maxOracleValue,omitempty" pattern:"^[0-9]+$"`
 	DiscountPrecision string  `json:"discountPrecision" enum:"1000000,100000000"`
 	Price             string  `json:"price,omitempty" pattern:"^[0-9]+$" doc:"Undiscounted oracle price scaled by 1e18; required for every quote"`
 	TokenInDecimals   *int    `json:"tokenInDecimals,omitempty" minimum:"0" maximum:"255"`
@@ -198,6 +200,14 @@ func (v *quoteAdapter) parse(index int, chainID int64, tokenIn common.Address, r
 		return solverInventory{}, errors.Errorf("%s: quote requires a positive uint256 price", idxField(index, "price"))
 	}
 
+	bounds, err := liquidlane.ParseOracleRange(v.MinOracleValue, v.MaxOracleValue)
+	if err != nil {
+		return solverInventory{}, errors.Errorf("adapters[%d]: %w", index, err)
+	}
+	if bounds.Bounded() && recipeExecutor == (common.Address{}) {
+		return solverInventory{}, errors.Errorf("adapters[%d]: oracle range requires a connector", index)
+	}
+
 	route := liquidlane.NewRoute(chainID, adapter, account, tokenIn, asset, inputDecimals, v.AssetDecimals)
 	// All quotes use the backend pricing snapshot; fills revalidate current state.
 	inventory := liquidlane.DirectInventory(route, maxAssets, nil)
@@ -211,7 +221,7 @@ func (v *quoteAdapter) parse(index int, chainID int64, tokenIn common.Address, r
 		inventory.RecipeExecutor = recipeExecutor
 	}
 	inventory.BlockNumber = blockNumber
-	inventory.Price = price
+	inventory.Price, inventory.OracleRange = price, bounds
 	return inventory, nil
 }
 

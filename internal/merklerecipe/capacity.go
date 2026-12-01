@@ -55,6 +55,7 @@ func FundingCapacity(ctx context.Context, chain provider.Reader, executor common
 		return nil, err
 	}
 	limits := found.limits
+	recipe.Queries = found.queries
 	run := evaluation{ctx: ctx, chain: chain, executor: executor, block: block, recipe: recipe, results: make(map[uint64]*big.Int)}
 	capacity := new(big.Int).Set(cash)
 	left := make(map[hubAsset]*big.Int)
@@ -102,6 +103,7 @@ type hubAsset struct {
 
 // funding is what a recipe's withdrawals towards one balance look like to a reader.
 type funding struct {
+	queries [][]byte // Unbound equivalents used only for the read-only capacity estimate.
 	// limits holds each distinct limit expression once: two steps reading the same source share
 	// one snapshot.
 	limits []fundingLimit
@@ -113,7 +115,10 @@ type funding struct {
 
 // scanFunding finds every withdrawal the recipe may make towards account's balance of token.
 func scanFunding(recipe recipes.Recipe, token, account common.Address) (funding, error) {
-	found := funding{targets: make(map[uint64]bool)}
+	found := funding{queries: append([][]byte(nil), recipe.Queries...), targets: make(map[uint64]bool)}
+	estimate := recipe
+	estimate.Queries = found.queries
+	paid := make(map[uint64]bool)
 	inspection, err := recipes.Inspect(recipe)
 	if err != nil {
 		return found, err
@@ -131,26 +136,42 @@ func scanFunding(recipe recipes.Recipe, token, account common.Address) (funding,
 		}
 		for _, candidate := range candidates {
 			index, ok := resultIndex(recipe, candidate, uint64(slot.StepIndex))
-			if !ok || recipe.Steps[index][0] != recipes.Min {
+			if !ok {
 				continue
 			}
-			operands, err := recipes.Operands(recipe, uint(index))
-			if err != nil {
-				return found, err
-			}
-			limit := operands[1]
-			target, short := shortfallTarget(recipe, operands[0], token, account, index)
-			if !short {
-				limit = operands[0]
-				if target, short = shortfallTarget(recipe, operands[1], token, account, index); !short {
+			limit := candidate
+			var target recipes.Value
+			if recipe.Steps[index][0] == recipes.Min {
+				operands, err := recipes.Operands(recipe, uint(index))
+				if err != nil {
+					return found, err
+				}
+				limit = operands[1]
+				var short bool
+				target, short = shortfallTarget(recipe, operands[0], token, account, index, paid)
+				if !short {
+					limit = operands[0]
+					if target, short = shortfallTarget(recipe, operands[1], token, account, index, paid); !short {
+						continue
+					}
+				}
+			} else {
+				bound, short, err := cappedFundingRead(recipe, candidate, uint64(slot.StepIndex), token, account, paid)
+				if err != nil {
+					return found, err
+				}
+				if !short {
 					continue
 				}
+				target = bound.target
+				found.queries[bound.query] = bound.uncapped
 			}
+			paid[index] = true
 			found.steps = uint64(slot.StepIndex) + 1
 			if target.Source == recipes.Input && target.Value.IsUint64() {
 				found.targets[target.Value.Uint64()] = true
 			}
-			key, err := expressionKey(recipe, limit, index)
+			key, err := expressionKey(estimate, limit, uint64(slot.StepIndex))
 			if err != nil {
 				return found, err
 			}
@@ -159,7 +180,7 @@ func scanFunding(recipe recipes.Recipe, token, account common.Address) (funding,
 			}
 			seen[key] = true
 			spokes := make(map[string]spokeReserve)
-			if err := spokeReads(recipe, limit, index, spokes); err != nil {
+			if err := spokeReads(estimate, limit, uint64(slot.StepIndex), spokes); err != nil {
 				return found, err
 			}
 			if len(spokes) > 1 {
@@ -187,7 +208,7 @@ func resultIndex(recipe recipes.Recipe, value recipes.Value, before uint64) (uin
 // shortfallTarget reports whether value is what account still lacks of token: some amount less the
 // account's live balance, a saturating subtraction of a balanceOf(account) read on token. It
 // returns that amount, the target the recipe tops the balance up to.
-func shortfallTarget(recipe recipes.Recipe, value recipes.Value, token, account common.Address, before uint64) (recipes.Value, bool) {
+func shortfallTarget(recipe recipes.Recipe, value recipes.Value, token, account common.Address, before uint64, paid map[uint64]bool) (recipes.Value, bool) {
 	index, ok := resultIndex(recipe, value, before)
 	if !ok || recipe.Steps[index][0] != recipes.SaturatingSub {
 		return recipes.Value{}, false
@@ -196,20 +217,106 @@ func shortfallTarget(recipe recipes.Recipe, value recipes.Value, token, account 
 	if err != nil {
 		return recipes.Value{}, false
 	}
-	balance, ok := resultIndex(recipe, operands[1], index)
-	if !ok || recipe.Steps[balance][0] != recipes.Read {
-		return recipes.Value{}, false
+	return operands[0], fundingBalance(recipe, operands[1], token, account, index, paid)
+}
+
+func fundingBalance(recipe recipes.Recipe, value recipes.Value, token, account common.Address, before uint64, paid map[uint64]bool) bool {
+	index, ok := resultIndex(recipe, value, before)
+	if !ok {
+		return false
 	}
-	query, err := queryIndex(recipe, balance)
+	if recipe.Steps[index][0] == recipes.Add {
+		operands, err := recipes.Operands(recipe, uint(index))
+		if err != nil {
+			return false
+		}
+		for i, operand := range operands {
+			withdrawal, isEarlier := resultIndex(recipe, operand, index)
+			if isEarlier && paid[withdrawal] && fundingBalance(recipe, operands[1-i], token, account, index, paid) {
+				return true
+			}
+		}
+		return false
+	}
+	if recipe.Steps[index][0] != recipes.Read {
+		return false
+	}
+	query, err := queryIndex(recipe, index)
 	if err != nil {
-		return recipes.Value{}, false
+		return false
 	}
 	decoded, err := queryArguments.Unpack(recipe.Queries[query])
 	if err != nil {
-		return recipes.Value{}, false
+		return false
 	}
 	target, data, bindings, offset := decoded[0].(common.Address), decoded[1].([]byte), decoded[2].([]*big.Int), decoded[3].(*big.Int)
-	return operands[0], target == token && len(bindings) == 0 && offset.Sign() == 0 && bytes.Equal(data, balanceOfCall(account))
+	return target == token && len(bindings) == 0 && offset.Sign() == 0 && bytes.Equal(data, balanceOfCall(account))
+}
+
+type cappedRead struct {
+	target   recipes.Value
+	query    uint64
+	uncapped []byte
+}
+
+// Capped liquidity readers expose an equivalent overload without the final shortfall word.
+var cappedLiquidity = map[[4]byte]struct {
+	offset   int
+	selector [4]byte
+}{
+	{0xb5, 0x44, 0xe3, 0xd7}: {offset: 100, selector: [4]byte{0xd6, 0x71, 0x15, 0x97}}, // Aave V3
+	{0x06, 0x9b, 0x73, 0x63}: {offset: 100, selector: [4]byte{0x22, 0x19, 0x6d, 0x40}}, // Aave V4
+	{0x62, 0xad, 0xf2, 0xc9}: {offset: 68, selector: [4]byte{0xb2, 0x21, 0x72, 0x81}},  // ERC-4626
+	{0xd6, 0xbb, 0x8e, 0xdf}: {offset: 228, selector: [4]byte{0x6b, 0x41, 0x66, 0x7b}}, // Morpho Blue
+}
+
+func cappedFundingRead(recipe recipes.Recipe, value recipes.Value, before uint64, token, account common.Address, paid map[uint64]bool) (cappedRead, bool, error) {
+	index, ok := resultIndex(recipe, value, before)
+	if !ok {
+		return cappedRead{}, false, nil
+	}
+	if recipe.Steps[index][0] == recipes.MulDiv {
+		// Passive Aave funding multiplies the capped amount by its debt-free predicate.
+		operands, err := recipes.Operands(recipe, uint(index))
+		if err != nil {
+			return cappedRead{}, false, err
+		}
+		return cappedFundingRead(recipe, operands[0], index, token, account, paid)
+	}
+	if recipe.Steps[index][0] != recipes.Read {
+		return cappedRead{}, false, nil
+	}
+	query, err := queryIndex(recipe, index)
+	if err != nil {
+		return cappedRead{}, false, err
+	}
+	decoded, err := queryArguments.Unpack(recipe.Queries[query])
+	if err != nil {
+		return cappedRead{}, false, errors.Errorf("decode query %d: %w", query, err)
+	}
+	target, data, bindings, offset := decoded[0].(common.Address), decoded[1].([]byte), decoded[2].([]*big.Int), decoded[3].(*big.Int)
+	if len(data) < 4 || len(bindings) != 1 || offset.Sign() > 0 {
+		return cappedRead{}, false, nil
+	}
+	reader, ok := cappedLiquidity[[4]byte(data[:4])]
+	if !ok || len(data) != reader.offset+32 {
+		return cappedRead{}, false, nil
+	}
+	binding := bindings[0].FillBytes(make([]byte, 32))
+	if new(big.Int).SetBytes(binding[:4]).Uint64() != uint64(reader.offset) {
+		return cappedRead{}, false, nil
+	}
+	shortfall := recipes.Value{Source: binding[4], Value: new(big.Int).SetBytes(binding[5:])}
+	principal, ok := shortfallTarget(recipe, shortfall, token, account, index, paid)
+	if !ok {
+		return cappedRead{}, false, nil
+	}
+	uncapped := append(bytes.Clone(reader.selector[:]), data[4:reader.offset]...)
+	encoded, err := queryArguments.Pack(target, uncapped, []*big.Int{}, offset)
+	if err != nil {
+		return cappedRead{}, false, errors.Errorf("encode uncapped query %d: %w", query, err)
+	}
+	return cappedRead{target: principal, query: query, uncapped: encoded}, true, nil
 }
 
 func balanceOfCall(account common.Address) []byte {

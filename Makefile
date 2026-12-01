@@ -332,7 +332,7 @@ refresh-rfq-merkle-fixture: ## Re-vendor pinned canonical EVM fixture artifacts 
 .PHONY: test-rfq-merkle-anvil
 test-rfq-merkle-anvil: ## Execute canonical RFQ outer settlement boundaries on local Anvil
 	@command -v anvil >/dev/null
-	go test -race -tags integration -run '^TestAnvil(ConnectorOuterFillCanonicalBoundaries|SplitConnectorOrder)$$' -v ./internal/solvers/merkle/rfq
+	go test -race -tags integration -run '^TestAnvil(ConnectorOuterFillCanonicalBoundaries|SplitConnectorOrder|TwoAwardsIn12SecondBlock)$$' -v ./internal/solvers/merkle/rfq
 
 .PHONY: test-merkle-funding-anvil
 test-merkle-funding-anvil: ## Replay shared-liquidity funding steps through the SDK prefix lens on local Anvil
@@ -342,7 +342,7 @@ test-merkle-funding-anvil: ## Replay shared-liquidity funding steps through the 
 .PHONY: test-iris-fork
 test-iris-fork: ## Run the IRIS solver end to end against a mainnet fork (needs ETH_RPC_URL_MAINNET)
 	@command -v anvil >/dev/null
-	go test -tags integration -run TestForkIrisEndToEnd -failfast -v -timeout 18m ./internal/solvers/iris
+	go test -tags integration -run '^TestForkIris(EndToEnd|SignsBatchIn12SecondSlot)$$' -failfast -v -timeout 18m ./internal/solvers/iris
 
 .PHONY: refresh-iris-fixture
 refresh-iris-fixture: ## Recompile the IRIS recipes with the curator UI (a curator-frontend checkout with pnpm install done)

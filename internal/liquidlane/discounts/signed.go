@@ -27,7 +27,7 @@ type Selection struct {
 // Provider is the shared signed-discount API surface used by direct LiquidLane clients.
 type Provider interface {
 	ListDiscounts(ctx context.Context) (*List, error)
-	Resolve(ctx context.Context, discountID string) (*Resolved, error)
+	Resolve(ctx context.Context, discountID, recipeExecutor string) (*Resolved, error)
 }
 
 // ValidateSigned verifies fresh signed terms against the selected route and current on-chain quote.
@@ -99,7 +99,7 @@ func ResolveAndValidate(
 	if provider == nil {
 		return nil, errors.New("discount route cannot be resolved")
 	}
-	resolved, err := provider.Resolve(ctx, selection.DiscountID.Hex())
+	resolved, err := provider.Resolve(ctx, selection.DiscountID.Hex(), "")
 	if err != nil {
 		return nil, err
 	}

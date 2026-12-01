@@ -313,3 +313,52 @@ func TestFundingCapacityOnCompiledRecipe(t *testing.T) {
 		t.Fatal("a failed venue read passed as cash alone")
 	}
 }
+
+func TestCappedFundingReadsUseUnboundedBalanceForEstimates(t *testing.T) {
+	capped := func(venue common.Address, shortfall uint64) []byte {
+		bind := new(big.Int).Or(new(big.Int).Lsh(big.NewInt(100), 224), result(shortfall))
+		data := append([]byte{0xb5, 0x44, 0xe3, 0xd7}, make([]byte, 128)...)
+		query, err := queryArguments.Pack(venue, data, []*big.Int{bind}, new(big.Int))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return query
+	}
+	recipe := recipes.Recipe{
+		Queries: [][]byte{
+			cashQuery(t, cashToken, account),
+			capped(venueA, 1),
+			capped(venueB, 5),
+		},
+		Steps: [][]byte{
+			read(t, 0),
+			arithmetic(t, recipes.SaturatingSub, word(recipes.Input, 0), result(0)),
+			read(t, 1),
+			withdrawal(t, result(2)),
+			arithmetic(t, recipes.Add, result(0), result(2)),
+			arithmetic(t, recipes.SaturatingSub, word(recipes.Input, 0), result(4)),
+			read(t, 2),
+			mulDiv(t, result(6), word(recipes.Literal, 1), word(recipes.Literal, 1)),
+			withdrawal(t, result(7)),
+		},
+	}
+	chain := &reads{t: t, answers: map[common.Address]*big.Int{venueA: big.NewInt(700), venueB: big.NewInt(50)}}
+	got, err := FundingCapacity(t.Context(), chain, executor, block, recipe, cashToken, account, big.NewInt(300))
+	if err != nil || got.Int64() != 1050 {
+		t.Fatalf("capacity = %v, err %v, want 1050", got, err)
+	}
+	scanned, err := scanFunding(recipe, cashToken, account)
+	if err != nil || scanned.steps != 9 || !scanned.targets[0] {
+		t.Fatalf("funding prefix = %d, targets = %v, err = %v", scanned.steps, scanned.targets, err)
+	}
+	for i := 1; i <= 2; i++ {
+		original, err := queryArguments.Unpack(recipe.Queries[i])
+		if err != nil || len(original[2].([]*big.Int)) != 1 {
+			t.Fatalf("simulation lost shortfall binding on query %d: %v", i, err)
+		}
+		estimate, err := queryArguments.Unpack(scanned.queries[i])
+		if err != nil || !bytes.Equal(estimate[1].([]byte)[:4], []byte{0xd6, 0x71, 0x15, 0x97}) {
+			t.Fatalf("estimate did not use the uncapped overload for query %d: %v", i, err)
+		}
+	}
+}

@@ -21,6 +21,22 @@ func (s *Solver) pollAwards(ctx context.Context, forSubmission bool) (*filler.In
 }
 
 func (s *Solver) pollAwardsWithin(ctx context.Context, forSubmission bool, budget time.Duration) (*filler.Intent, error) {
+	limit := 0
+	if forSubmission {
+		limit = 1
+	}
+	intents, err := s.pollAwardBatchWithin(ctx, limit, false, budget)
+	if len(intents) == 0 {
+		return nil, err
+	}
+	return intents[0], err
+}
+
+func (s *Solver) pollAwardBatch(ctx context.Context, limit int) ([]*filler.Intent, error) {
+	return s.pollAwardBatchWithin(ctx, limit, true, filler.OperationTimeout)
+}
+
+func (s *Solver) pollAwardBatchWithin(ctx context.Context, limit int, promote bool, budget time.Duration) ([]*filler.Intent, error) {
 	refresh, cancelRefresh := context.WithTimeout(ctx, budget)
 	defer cancelRefresh()
 	rows, err := s.backend.orders(refresh, strings.ToLower(s.Workflow.Filler.Hex()))
@@ -44,7 +60,7 @@ func (s *Solver) pollAwardsWithin(ctx context.Context, forSubmission bool, budge
 		}
 		open[id] = true
 		switch {
-		case pending != nil && id == pending.OrderID:
+		case pending != nil && id == pending.OrderID || s.Spends.InFlight(id):
 			log.V(1).Info("RFQ award not planned", "orderId", id, "reason", "its fill owns the signer lane")
 			continue
 		case s.Spends.Finalized(id):
@@ -77,14 +93,14 @@ func (s *Solver) pollAwardsWithin(ctx context.Context, forSubmission bool, budge
 	if len(unreserved) != 0 {
 		listed, refreshErr = s.awardDiscounts(refresh)
 		if refreshErr == nil {
-			_, refreshErr = s.planAwards(refresh, unreserved, listed.Discounts, observed, true)
+			_, refreshErr = s.planAwardList(refresh, unreserved, listed.Discounts, observed, true, false, 1)
 		}
 	}
 	if refreshErr == nil {
 		refreshErr = s.markAwardRefresh(refresh, polledAt)
 	}
 	cancelRefresh()
-	if !forSubmission || ctx.Err() != nil {
+	if limit == 0 || ctx.Err() != nil {
 		return nil, errors.Join(refreshErr, ctx.Err())
 	}
 	prepare, cancelPrepare := context.WithTimeout(ctx, budget)
@@ -95,8 +111,8 @@ func (s *Solver) pollAwardsWithin(ctx context.Context, forSubmission bool, budge
 			return nil, errors.Join(refreshErr, err)
 		}
 	}
-	intent, prepareErr := s.planAwards(prepare, queued, listed.Discounts, observed, false)
-	return intent, errors.Join(refreshErr, prepareErr)
+	intents, prepareErr := s.planAwardList(prepare, queued, listed.Discounts, observed, false, promote, limit)
+	return intents, errors.Join(refreshErr, prepareErr)
 }
 
 func (s *Solver) awardDiscounts(ctx context.Context) (*discounts.List, error) {
@@ -149,29 +165,34 @@ func reasonKey(reason string) string {
 	})
 }
 
-func (s *Solver) planAwards(ctx context.Context, rows []rfqbackend.OrdersResponseOrdersInner, listed []discounts.ListItem, observed filler.Observation, reserve bool) (*filler.Intent, error) {
+func (s *Solver) planAwardList(ctx context.Context, rows []rfqbackend.OrdersResponseOrdersInner, listed []discounts.ListItem, observed filler.Observation, reserve, promote bool, limit int) ([]*filler.Intent, error) {
 	price := s.prices.reader(observed.BlockHash, func(ctx context.Context, offers []discounts.ListItem) ([]liquidlane.Inventory, error, error) {
 		return s.InventoryAt(ctx, offers, observed.BlockNumber)
 	})
+	var intents []*filler.Intent
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return intents, err
 		}
 		intent, err := s.planAward(ctx, row, listed, observed, reserve, price)
+		if ctx.Err() != nil {
+			return intents, ctx.Err()
+		}
+		if err == nil && intent != nil && promote {
+			err = s.ReserveSpend(intent)
+		}
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
 			s.logSkip(ctx, awardPass{row.OrderId, reserve}, err.Error())
 			continue
 		}
 		delete(s.skipped, awardPass{row.OrderId, reserve})
-		if intent != nil {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			return intent, nil
+		if intent == nil {
+			continue
+		}
+		intents = append(intents, intent)
+		if len(intents) == limit {
+			break
 		}
 	}
-	return nil, ctx.Err()
+	return intents, ctx.Err()
 }

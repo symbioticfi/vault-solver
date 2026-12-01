@@ -108,8 +108,8 @@ func (s *Strategy) firstSafeRangeInput(
 		return nil
 	}
 
-	// For a fixed upper bound, the candidate base rate and maximum loss are fixed.
-	// Raising the lower bound only reduces the loss amortized into its rate.
+	// Raising the lower bound can exclude unusable inputs and reduces the
+	// rounding and gas loss that the quoted rate needs to cover.
 	unsafeInput := new(big.Int).Set(lower)
 	safeInput := new(big.Int).Set(upper)
 	one := big.NewInt(1)
@@ -270,21 +270,33 @@ func candidateFloorRate(
 	exactRoutes := 0
 	for _, alternatives := range byRoute {
 		maxInput := new(big.Int)
-		exact := false
+		var exact, bounded bool
 		for _, candidate := range alternatives {
 			if candidate.MaxAmountIn.Cmp(maxInput) > 0 {
 				maxInput.Set(candidate.MaxAmountIn)
 			}
 			exact = exact || candidate.ExactPricing()
+			bounded = bounded || candidate.MinAmountIn != nil
 		}
 		if exact {
 			exactRoutes++
 		}
 		legLimit := minBig(maximumInput, maxInput)
 		var best *big.Int
-		for _, candidate := range alternatives {
-			if candidate.MaxAmountIn.Cmp(legLimit) >= 0 && (best == nil || candidate.Rate.Cmp(best) > 0) {
-				best = candidate.Rate
+		if bounded {
+			legMinimum := big.NewInt(1)
+			if routeCount == 1 {
+				legMinimum = minimumInput
+			}
+			best = coveredRangeFloor(alternatives, legMinimum, legLimit)
+			if best == nil {
+				return new(big.Int)
+			}
+		} else {
+			for _, candidate := range alternatives {
+				if candidate.MaxAmountIn.Cmp(legLimit) >= 0 && (best == nil || candidate.Rate.Cmp(best) > 0) {
+					best = candidate.Rate
+				}
 			}
 		}
 		if best != nil && (rate == nil || best.Cmp(rate) < 0) {
@@ -321,6 +333,40 @@ func candidateFloorRate(
 		return new(big.Int)
 	}
 	return rate
+}
+
+// coveredRangeFloor proves that every input in the interval has a tier. An
+// interior tier can pay less than the tiers selected at the range's endpoints.
+func coveredRangeFloor(alternatives []liquidlane.QuoteCandidate, lower, upper *big.Int) *big.Int {
+	one := big.NewInt(1)
+	start := func(candidate liquidlane.QuoteCandidate) *big.Int {
+		if candidate.MinAmountIn != nil {
+			return candidate.MinAmountIn
+		}
+		return one
+	}
+	sort.Slice(alternatives, func(i, j int) bool { return start(alternatives[i]).Cmp(start(alternatives[j])) < 0 })
+	next := liquidlane.CloneBig(lower)
+	var floor *big.Int
+	for _, candidate := range alternatives {
+		minimum := start(candidate)
+		if minimum.Cmp(next) > 0 || minimum.Cmp(upper) > 0 {
+			break
+		}
+		if candidate.MaxAmountIn.Cmp(lower) < 0 {
+			continue
+		}
+		if candidate.MaxAmountIn.Cmp(next) >= 0 {
+			next.Add(candidate.MaxAmountIn, one)
+		}
+		if floor == nil || candidate.Rate.Cmp(floor) < 0 {
+			floor = candidate.Rate
+		}
+	}
+	if next.Cmp(upper) <= 0 {
+		return nil
+	}
+	return floor
 }
 
 func quoteBreakpoints(maximum, minimum *big.Int, targetCount int) []*big.Int {

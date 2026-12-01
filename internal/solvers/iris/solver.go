@@ -26,6 +26,7 @@ import (
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 	"github.com/symbioticfi/merkle-executor/sdk/transaction"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 	"gopkg.in/yaml.v3"
 
 	"github.com/symbioticfi/vault-solver/api/bindings/oev/morpho"
@@ -34,11 +35,8 @@ import (
 )
 
 const (
-	Name = "iris"
-	// maxConfirmations keeps the receipt within one slot of inclusion; deeper confirmation
-	// would date every deadline too early for the coordinator.
-	maxConfirmations = 1
-	shutdownTimeout  = 5 * time.Second
+	Name            = "iris"
+	shutdownTimeout = 5 * time.Second
 )
 
 var (
@@ -57,15 +55,13 @@ type chainReader interface {
 	recipes.Reader
 }
 
-// sender is the shared Merkle transaction manager's non-strict surface.
+// sender reports whether the transaction manager can accept work.
 type sender interface {
 	Available() bool
-	LaneReady() bool
-	SendAsync(ctx context.Context, req transaction.Request) (<-chan transaction.Result, bool)
 }
 
 // Solver serves the coordinator webhook. The market index is replaced whole by the refresh
-// loop and read lock-free; firm quotes are signed one at a time.
+// loop and read lock-free; the firm worker owns quote admission and batching.
 type Solver struct {
 	cfg       Config
 	chain     chainReader
@@ -81,8 +77,9 @@ type Solver struct {
 	// built holds the on-chain words the index was decoded from; only the refresh loop uses it.
 	built []common.Hash
 
-	// firm admits one firm quote at a time; reservations hold the bonds of signed quotes.
-	firm         sync.Mutex
+	// The SDK worker prepares firm quotes; Iris owns their bond reservations.
+	firmQueue    *transaction.BatchQueue[[]candidate, firmPlan]
+	firmAttempts singleflight.Group
 	reservedMu   sync.Mutex
 	reservations []reservation
 }
@@ -107,14 +104,12 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	if err != nil {
 		return nil, err
 	}
-	if manager.Confirmations() > maxConfirmations {
-		return nil, errors.Errorf("iris requires txManager.confirmations <= %d", maxConfirmations)
-	}
 	s := &Solver{
 		cfg: cfg, chain: deps.Chain, chainID: deps.Chain.ChainID(), signer: deps.Signer.Address(), maxGas: deps.MaxGas,
 		source: source, sender: manager,
 		metrics: newMetrics(deps.Metrics),
 	}
+	s.firmQueue = transaction.NewBatchQueue(manager, firmQueueSize, firmBatchSize, s.openFirm)
 	if s.authValue = os.Getenv(cfg.Server.AuthValueEnv); s.authValue == "" {
 		return nil, errors.Errorf("server.authValueEnv: %s is empty", cfg.Server.AuthValueEnv)
 	}
@@ -132,6 +127,7 @@ func (s *Solver) Run(ctx context.Context) error {
 		return errors.Errorf("listen %s: %w", server.Addr, err)
 	}
 	group, ctx := errgroup.WithContext(ctx)
+	group.Go(func() error { s.firmQueue.Run(ctx); return nil })
 	group.Go(func() error {
 		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			return errors.Errorf("serve iris quotes: %w", err)
@@ -451,7 +447,27 @@ func (s *Solver) serve(ctx context.Context, body quoteRequest, indicative bool) 
 	if err != nil {
 		return quoteResponse{}, &declined{venue: "solver", reason: "invalid_request", cause: err}
 	}
-	return s.quote(ctx, r, indicative)
+	if indicative {
+		return s.quote(ctx, r, true)
+	}
+	// Retries of the same payload share their original transaction and bond.
+	// One HTTP connection closing must not cancel the signing attempt.
+	key, err := json.Marshal(body)
+	if err != nil {
+		return quoteResponse{}, errors.Errorf("encode firm request key: %w", err)
+	}
+	results := s.firmAttempts.DoChan(string(key), func() (any, error) {
+		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.Timing.ResponseBudget)
+		defer cancel()
+		return s.quote(work, r, false)
+	})
+	select {
+	case result := <-results:
+		quoted, _ := result.Val.(quoteResponse)
+		return quoted, result.Err
+	case <-ctx.Done():
+		return quoteResponse{}, declineWith("deadline_missed", "waiting for signing: %v", context.Cause(ctx))
+	}
 }
 
 func writeJSON(ctx context.Context, w http.ResponseWriter, status int, body any) {

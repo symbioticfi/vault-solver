@@ -254,7 +254,7 @@ type replacingDiscountProvider struct {
 	resolvedIDs []string
 }
 
-func (p *replacingDiscountProvider) Resolve(_ context.Context, id string) (*liquiddiscounts.Resolved, error) {
+func (p *replacingDiscountProvider) Resolve(_ context.Context, id, _ string) (*liquiddiscounts.Resolved, error) {
 	p.resolvedIDs = append(p.resolvedIDs, id)
 	if id == p.failedID {
 		return nil, errors.New("selected discount disappeared")
