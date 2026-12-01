@@ -157,10 +157,10 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is Â
 - Admission. Iris picks the slot after the SDK grants the signing lane. The SDK
   simulates compatible multicalls and sends independent calls with consecutive
   nonces in one bundle. Iris prices each quote and reserves its bond through
-  confirmation or uncertainty. Identical retries share the signing attempt
-  even if the first HTTP connection closes. Recently confirmed replies can be
-  returned to the same payload while their deadlines satisfy the coordinator's
-  freshness window.
+  confirmation or uncertainty. Retries with the same request ID and loan terms
+  share the signing attempt even if the first HTTP connection closes. The response
+  echoes the quote ID of the current call. Confirmed replies can be reused while
+  their deadlines satisfy the coordinator's freshness window.
 - Exposure. The curator's standing Iris allowance is the on-chain cap on bonds Iris can
   pull: every taken quote's loss is at most its bond, and Iris pulls nothing else from the
   solver. The recipe tops cash up only to the current bond, so two open quotes could share
@@ -252,9 +252,9 @@ would bypass the allowance cap.
     floor with the payload read from Morpho, and the borrower takes it.
 12. Solver declines: a bitmap without any market's venue, and a cleared allowance.
 13. Batch signing: two concurrent firm quotes with enough aggregate bond funding
-    receive distinct valid signatures from one transaction. An identical retry
-    receives the original digest and nonce while signing is running or the
-    confirmed response is still fresh, including after an HTTP cancellation.
+    receive distinct valid signatures from one transaction. A retry with the
+    same request ID and loan terms receives the original digest and nonce while
+    signing is running or the confirmed response is still fresh.
     A separate fork regression mines only
     the first 12-second slot and checks that both replies arrive within the 5-second window.
 14. Recipe and keeper changes: unchanged refreshes skip discovery; `setRecipe` triggers it;

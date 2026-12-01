@@ -133,19 +133,20 @@ func TestFirmRetryReusesConfirmedQuoteAfterCallerCancels(t *testing.T) {
 		s := &Solver{cfg: Config{Timing: timing}}
 		started, confirmed := make(chan struct{}), make(chan struct{})
 		var attempts atomic.Int32
+		body := quoteRequest{RequestID: "same request", QuoteID: "first", Debt: "3460000"}
 		sign := func(ctx context.Context) (quoteResponse, error) {
 			if attempts.Add(1) == 1 {
 				close(started)
 				<-confirmed
 			}
-			return quoteResponse{Deadline: strconv.FormatInt(time.Now().Add(timing.QuoteTTL).Unix(), 10)}, ctx.Err()
+			return quoteResponse{QuoteID: body.QuoteID, Deadline: strconv.FormatInt(time.Now().Add(timing.QuoteTTL).Unix(), 10)}, ctx.Err()
 		}
 
 		caller, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		first := make(chan error, 1)
 		go func() {
-			_, err := s.awaitFirmQuote(caller, "same request", sign)
+			_, err := s.awaitFirmQuote(caller, body, sign)
 			first <- err
 		}()
 		<-started
@@ -154,13 +155,22 @@ func TestFirmRetryReusesConfirmedQuoteAfterCallerCancels(t *testing.T) {
 		close(confirmed)
 		synctest.Wait()
 
-		_, err := s.awaitFirmQuote(t.Context(), "same request", sign)
+		retry := body
+		retry.QuoteID = "second"
+		response, err := s.awaitFirmQuote(t.Context(), retry, sign)
 		must(t, err)
 		equal(t, int32(1), attempts.Load(), "retry must not sign again")
+		equal(t, retry.QuoteID, response.QuoteID, "reply must echo the current call's quote ID")
+
+		changed := retry
+		changed.Debt = "3470000"
+		_, err = s.awaitFirmQuote(t.Context(), changed, sign)
+		must(t, err)
+		equal(t, int32(2), attempts.Load(), "changed loan terms must get a new signature")
 
 		time.Sleep(timing.DeadlineWindow + time.Second)
-		_, err = s.awaitFirmQuote(t.Context(), "same request", sign)
+		_, err = s.awaitFirmQuote(t.Context(), retry, sign)
 		must(t, err)
-		equal(t, int32(2), attempts.Load(), "stale quote must not be returned")
+		equal(t, int32(3), attempts.Load(), "stale quote must not be returned")
 	})
 }

@@ -452,13 +452,7 @@ func (s *Solver) serve(ctx context.Context, body quoteRequest, indicative bool) 
 	if indicative {
 		return s.quote(ctx, r, true)
 	}
-	// Retries of the same payload share their original transaction and bond.
-	// One HTTP connection closing must not cancel the signing attempt.
-	key, err := json.Marshal(body)
-	if err != nil {
-		return quoteResponse{}, errors.Errorf("encode firm request key: %w", err)
-	}
-	return s.awaitFirmQuote(ctx, string(key), func(work context.Context) (quoteResponse, error) {
+	return s.awaitFirmQuote(ctx, body, func(work context.Context) (quoteResponse, error) {
 		return s.quote(work, r, false)
 	})
 }

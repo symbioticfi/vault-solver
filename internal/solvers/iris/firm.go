@@ -3,6 +3,7 @@ package iris
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"maps"
 	"math/big"
 	"strconv"
@@ -26,7 +27,15 @@ type firmPlan struct {
 	call recipes.RoutedExecution
 }
 
-func (s *Solver) awaitFirmQuote(ctx context.Context, key string, quote func(context.Context) (quoteResponse, error)) (quoteResponse, error) {
+func (s *Solver) awaitFirmQuote(ctx context.Context, body quoteRequest, quote func(context.Context) (quoteResponse, error)) (quoteResponse, error) {
+	// The coordinator assigns a quote ID per call and the signature covers the loan terms.
+	keyBody := body
+	keyBody.QuoteID = ""
+	encoded, err := json.Marshal(keyBody)
+	if err != nil {
+		return quoteResponse{}, errors.Errorf("encode firm request key: %w", err)
+	}
+	key := string(encoded)
 	results := s.firmAttempts.DoChan(key, func() (any, error) {
 		if response, ok := s.recentFirmQuote(key); ok {
 			return response, nil
@@ -42,6 +51,7 @@ func (s *Solver) awaitFirmQuote(ctx context.Context, key string, quote func(cont
 	select {
 	case result := <-results:
 		quoted, _ := result.Val.(quoteResponse)
+		quoted.QuoteID = body.QuoteID
 		return quoted, result.Err
 	case <-ctx.Done():
 		return quoteResponse{}, declineWith("deadline_missed", "waiting for signing: %v", context.Cause(ctx))
