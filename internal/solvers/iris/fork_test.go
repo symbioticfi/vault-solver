@@ -385,27 +385,41 @@ func TestForkIrisSignsBatchIn12SecondSlot(t *testing.T) {
 	f.relayBundles = make(chan testutil.Bundle, 2)
 	f.startSolverWithTiming(timing)
 
-	t.Run("multicall", func(t *testing.T) { f.signIn12SecondSlot(t, timing, false) })
-	t.Run("separate transactions", func(t *testing.T) { f.signIn12SecondSlot(t, timing, true) })
+	for _, tc := range []struct {
+		name      string
+		separate  bool
+		deferSlot bool
+	}{
+		{name: "multicall"},
+		{name: "separate transactions", separate: true},
+		{name: "requests just before a slot", deferSlot: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { f.signIn12SecondSlot(t, timing, tc.separate, tc.deferSlot) })
+	}
 }
 
-func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool) {
+func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate, deferSlot bool) {
 	t.Helper()
 	const parentTipWei = 1_000_000_000
 	f.rpcCall("evm_setAutomine", false)
+	mineParent := func(timestamp int64) {
+		// The parent's only transaction sets a known default tip above the old Iris cap.
+		f.rpcCall("eth_sendTransaction", map[string]any{
+			"from": forkAdmin, "to": forkAdmin, "gas": "0x5208",
+			"maxPriorityFeePerGas": hexutil.EncodeUint64(parentTipWei),
+			"maxFeePerGas":         hexutil.EncodeUint64(1000e9),
+		})
+		f.rpcCall("evm_setNextBlockTimestamp", timestamp)
+		f.rpcCall("evm_mine")
+	}
 	parentTime := max(time.Now().Unix()+1, int64(f.head().Time)+1)
-	// The parent's only transaction sets a known default tip above the old Iris cap.
-	f.rpcCall("eth_sendTransaction", map[string]any{
-		"from": forkAdmin, "to": forkAdmin, "gas": "0x5208",
-		"maxPriorityFeePerGas": hexutil.EncodeUint64(parentTipWei),
-		"maxFeePerGas":         hexutil.EncodeUint64(1000e9),
-	})
-	f.rpcCall("evm_setNextBlockTimestamp", parentTime)
-	f.rpcCall("evm_mine")
+	mineParent(parentTime)
 	parent := f.head()
 	slot := time.Unix(parentTime, 0).Add(timing.BlockTime)
-	deadline := slot.Add(timing.DeadlineWindow)
 	nonce := f.nonce(forkSigner)
+	if deferSlot {
+		time.Sleep(time.Until(slot.Add(-3 * timing.SubmitLead / 4)))
+	}
 
 	type reply struct {
 		request quoteRequest
@@ -429,6 +443,15 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 			replies <- reply{request: request, status: status, body: body, at: time.Now()}
 		})
 	}
+	if deferSlot {
+		// The first slot is already too close. Mine its block so it can become
+		// the parent for both requests before the actual signing slot.
+		time.Sleep(time.Until(slot))
+		mineParent(slot.Unix())
+		parent = f.head()
+		slot = slot.Add(timing.BlockTime)
+	}
+	deadline := slot.Add(timing.DeadlineWindow)
 	// Mine exactly at the target timestamp and do not mine a successor even if
 	// the solver waits. A descendant requirement must fail this regression.
 	time.Sleep(time.Until(slot))

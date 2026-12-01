@@ -545,9 +545,11 @@ is returned, and Iris pulls the bond from the account at `take`.
   (with the rate), `insufficient_bond_allowance` or `insufficient_bond_balance`.
 - The quote deadline must reach the coordinator about 120 s ahead, so the solver dates it
   from the slot the signature targets (`timing`), sends the signature at once, holds the
-  response if it lands early, and declines a quote mined in a later slot. `submitLead` must
-  cover the route and simulation RPCs as well as propagation; a signature that is not ready
-  before its slot starts is declined unsent (`slot_missed`).
+  response if it lands early, and declines a quote mined in a later slot. If the next
+  slot is too close, Iris waits for a new block before choosing the signing slot and
+  bundle target. `submitLead` must be shorter than `blockTime` and cover route and simulation
+  RPCs as well as propagation. Iris declines signatures that miss their submission slot
+  without sending them (`slot_missed`).
   Iris checks canonical inclusion in the signing block and rechecks the block hash and
   account signature before replying. Retries with the same request ID and loan terms
   reuse a confirmed quote while its deadline is still fresh. The coordinator timeout must

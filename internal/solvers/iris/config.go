@@ -240,6 +240,9 @@ func parseTiming(raw rawConfig) (Timing, error) {
 	if timing.BlockTime%time.Second != 0 {
 		return Timing{}, errors.New("timing.blockTime: must be whole seconds")
 	}
+	if timing.SubmitLead >= timing.BlockTime {
+		return Timing{}, errors.New("timing.submitLead: must be shorter than blockTime")
+	}
 	if timing.DeadlineWindow >= timing.QuoteTTL {
 		return Timing{}, errors.New("timing.deadlineWindow: must be shorter than quoteTtl")
 	}
