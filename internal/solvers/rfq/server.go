@@ -26,8 +26,8 @@ func (e *badRequestError) Unwrap() error { return e.err }
 
 // server is the filler's HTTP surface. It uses Huma so the OpenAPI 3.1 spec is generated from the
 // request/response types below and served at /openapi.json (+ /docs), with inbound validation done
-// against that schema. External solvers authenticate /quote with a shared secret.
-// Internal solvers rely on the private network policy. The filler is poll-only.
+// against that schema. /quote verifies the backend's shared secret when configured.
+// The filler is poll-only, so there is no push/notify endpoint.
 type server struct {
 	sharedSecret string
 	quotes       *quoteService
@@ -52,10 +52,6 @@ type quoteInput struct {
 	Body   quoteRequest `contentType:"application/json"`
 }
 
-type internalQuoteInput struct {
-	Body quoteRequest `contentType:"application/json"`
-}
-
 // quoteOutput uses a dynamic Status so the same operation can answer 200 (a quote) or 204 (no quote).
 type quoteOutput struct {
 	Status int
@@ -74,17 +70,10 @@ func (s *server) handler() http.Handler {
 		OperationID: "health", Method: http.MethodGet, Path: "/health", Summary: "Health check",
 	}, s.handleHealth)
 
-	quoteOperation := huma.Operation{
+	huma.Register(api, huma.Operation{
 		OperationID: "quote", Method: http.MethodPost, Path: "/quote", Summary: "Request a filler quote",
 		Description: "Returns a solver quote, or 204 when the filler cannot quote the request.",
-	}
-	if s.sharedSecret == "" {
-		huma.Register(api, quoteOperation, func(ctx context.Context, in *internalQuoteInput) (*quoteOutput, error) {
-			return s.handleQuote(ctx, &quoteInput{Body: in.Body})
-		})
-	} else {
-		huma.Register(api, quoteOperation, s.handleQuote)
-	}
+	}, s.handleQuote)
 
 	// Middleware chain (outer → inner): server span, body cap, access log + request-id, metrics,
 	// panic recovery. The span is outermost so every inner layer runs under the backend's trace.
@@ -113,7 +102,7 @@ func (s *server) handleQuote(ctx context.Context, in *quoteInput) (*quoteOutput,
 		observability.AttrQuoteID.String(in.Body.QuoteID),
 	)
 	observation, _ := ctx.Value(quoteMetricsKey).(*quoteHTTPObservation)
-	if s.sharedSecret != "" && !s.authorized(in.Secret) {
+	if !s.authorized(in.Secret) {
 		if observation != nil {
 			observation.reason = "unauthorized"
 		}
@@ -213,7 +202,7 @@ func (s *server) handleQuote(ctx context.Context, in *quoteInput) (*quoteOutput,
 	return &quoteOutput{Status: http.StatusOK, Body: decision.response}, nil
 }
 
-// authorized constant-time-compares the shared secret header.
+// authorized constant-time-compares the shared secret header when configured.
 func (s *server) authorized(got string) bool {
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.sharedSecret)) == 1
+	return s.sharedSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.sharedSecret)) == 1
 }

@@ -58,7 +58,7 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		return nil, err
 	}
 	var secret string
-	if cfg.SolverMode == solverModeExternal {
+	if cfg.BackendSharedSecretEnv != "internal" {
 		secret = os.Getenv(cfg.BackendSharedSecretEnv)
 		if secret == "" {
 			return nil, errors.Errorf("%s: backend shared secret env %q is empty", Name, cfg.BackendSharedSecretEnv)

@@ -105,11 +105,10 @@ is explicit for native adapters (`1000000`) and connectors (`100000000`).
 Account and recipe identities come from local configuration and verified chain metadata.
 
 It runs either in `external` mode (the open-source filler; quoting and filling scoped to the operator's
-own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts flow). External mode
-requires the `x-rfq-shared-secret` header on `POST /quote` and reads the secret from the environment
-variable named in `backendSharedSecretEnv`. Internal mode relies on the private network policy.
-The caller EOA must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted
-by the owner).
+own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts flow). The caller EOA
+must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted by the owner).
+`backendSharedSecretEnv` names the environment variable used to verify the `x-rfq-shared-secret`
+header on `POST /quote`. Set it to `"internal"` when the quote port is restricted by private network policy.
 Native mode uses the deployed Executor callback that executes its swap arrays;
 extra callback calls remain empty. Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at

@@ -109,10 +109,6 @@ func TestServer_InternalQuotesRequireNoSharedSecret(t *testing.T) {
 			t.Fatalf("internal quote = %d, want 200: %s", rr.Code, rr.Body.String())
 		}
 	}
-	spec := do(t, h, http.MethodGet, "/openapi.json", "", nil)
-	if strings.Contains(spec.Body.String(), sharedSecretHeader) {
-		t.Fatal("internal quote schema still advertises a shared secret")
-	}
 }
 
 func TestServer_QuoteOK(t *testing.T) {
