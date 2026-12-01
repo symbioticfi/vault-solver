@@ -5,6 +5,8 @@ import (
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/symbioticfi/merkle-executor/sdk/protocolio"
+	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/txmanager"
@@ -15,7 +17,7 @@ import (
 // when the burn set no destination caller, so the process signer sends it there and pays its gas,
 // through that chain's own transaction manager (the signer's nonces there are its own).
 //
-// send blocks until the transaction confirms, so each delivery runs in its own goroutine and
+// send blocks until the transaction confirms, so each batch runs in its own goroutine and
 // inFlight keeps a later pass from sending the same message again. inFlight is RAM only: after a
 // restart a delivery still in the mempool may be sent a second time, and that one fails its gas
 // estimate or reverts once the first lands.
@@ -34,50 +36,78 @@ func newRelayer(transmitter common.Address, send func(context.Context, txmanager
 	return &relayer{transmitter: transmitter, send: send, used: used, inFlight: make(map[common.Hash]bool)}
 }
 
-// relayRequest is the destination-chain transaction that delivers an attested burn.
-func relayRequest(transmitter common.Address, b *burn) txmanager.Request {
-	return txmanager.Request{Solver: Name, Label: "cctp_relay", To: transmitter, Data: transmitterBinding.PackReceiveMessage(b.message, b.attestation), RevertDecoder: reverts}
+func relayRequest(transmitter common.Address, burns []*burn) txmanager.Request {
+	request := txmanager.Request{Solver: Name, Label: "cctp_relay", To: transmitter, RevertDecoder: reverts}
+	if len(burns) == 1 {
+		request.Data = transmitterBinding.PackReceiveMessage(burns[0].message, burns[0].attestation)
+		return request
+	}
+	// Required calls make gas estimation prove every delivery succeeds. An atomic failure
+	// is split below so a bad or already consumed message cannot hold up the other burns.
+	calls := make([]multicall3.Multicall3Call3, len(burns))
+	for i, b := range burns {
+		calls[i] = multicall3.Multicall3Call3{Target: transmitter, CallData: transmitterBinding.PackReceiveMessage(b.message, b.attestation)}
+	}
+	request.To = common.HexToAddress(protocolio.StandardMulticall3)
+	request.Data = policyMulticall.PackAggregate3(calls)
+	return request
 }
 
-// relay starts a delivery for every deliverable burn that has none in flight and returns without
-// waiting for them. A delivery that fails is retried by a later pass while the burn stays
-// deliverable.
+// relay groups the ready burns that are not already being delivered.
 func (r *relayer) relay(ctx context.Context, deliverable []*burn) {
+	var batch []*burn
+	r.mu.Lock()
 	for _, b := range deliverable {
-		r.mu.Lock()
-		busy := r.inFlight[b.nonce]
-		r.inFlight[b.nonce] = true
-		r.mu.Unlock()
-		if busy {
-			continue
+		if !r.inFlight[b.nonce] {
+			r.inFlight[b.nonce] = true
+			batch = append(batch, b)
 		}
-		r.running.Go(func() {
-			defer func() {
-				r.mu.Lock()
-				delete(r.inFlight, b.nonce)
-				r.mu.Unlock()
-			}()
-			r.deliver(ctx, b)
-		})
 	}
+	r.mu.Unlock()
+	if len(batch) == 0 {
+		return
+	}
+	r.running.Go(func() {
+		defer func() {
+			r.mu.Lock()
+			for _, b := range batch {
+				delete(r.inFlight, b.nonce)
+			}
+			r.mu.Unlock()
+		}()
+		r.deliver(ctx, batch)
+	})
 }
 
 // wait returns once every started delivery has finished.
 func (r *relayer) wait() { r.running.Wait() }
 
-func (r *relayer) deliver(ctx context.Context, b *burn) {
-	log := observability.Log(ctx).WithValues("burn", b.TxHash.Hex(), "nonce", b.nonce.Hex(), "amount", b.Amount.String())
-	result := r.send(ctx, relayRequest(r.transmitter, b))
-	if result.Err == nil && result.Outcome.Included() && result.Outcome != txmanager.OutcomeReverted {
-		log.Info("3F bridge delivered", "tx", result.Hash.Hex())
+func (r *relayer) deliver(ctx context.Context, burns []*burn) {
+	if ctx.Err() != nil {
 		return
 	}
-	// Anyone may deliver a message: one that is used by now was delivered by someone else, which
-	// is the outcome wanted.
-	if delivered, err := r.used(ctx, b.nonce); err == nil && delivered {
-		log.V(1).Info("3F bridge was delivered by another relayer", "outcome", string(result.Outcome))
+	result := r.send(ctx, relayRequest(r.transmitter, burns))
+	succeeded := result.Err == nil && result.Outcome.Included()
+	rejected := result.Outcome == txmanager.OutcomeReverted ||
+		(result.Outcome == txmanager.OutcomeSubmissionError && !result.NotAdmitted && result.Hash == (common.Hash{}) && len(result.Attempts) == 0)
+	if len(burns) > 1 && rejected && ctx.Err() == nil {
+		middle := len(burns) / 2
+		r.deliver(ctx, burns[:middle])
+		r.deliver(ctx, burns[middle:])
 		return
 	}
-	observability.ErrorUnlessCanceled(ctx, reverts.Explain(result.Err), "3F bridge delivery failed; the USDC stays in transit until it is delivered",
-		"burn", b.TxHash.Hex(), "nonce", b.nonce.Hex(), "amount", b.Amount.String(), "outcome", string(result.Outcome), "tx", result.Hash.Hex())
+	for _, b := range burns {
+		log := observability.Log(ctx).WithValues("burn", b.TxHash.Hex(), "nonce", b.nonce.Hex(), "amount", b.Amount.String())
+		if succeeded {
+			log.Info("3F bridge delivered", "tx", result.Hash.Hex())
+			continue
+		}
+		// Another relayer can consume the message while our transaction is being prepared.
+		if delivered, err := r.used(ctx, b.nonce); err == nil && delivered {
+			log.V(1).Info("3F bridge was delivered by another relayer", "outcome", string(result.Outcome))
+			continue
+		}
+		observability.ErrorUnlessCanceled(ctx, reverts.Explain(result.Err), "3F bridge delivery failed; the USDC stays in transit until it is delivered",
+			"burn", b.TxHash.Hex(), "nonce", b.nonce.Hex(), "amount", b.Amount.String(), "outcome", string(result.Outcome), "tx", result.Hash.Hex())
+	}
 }

@@ -53,7 +53,9 @@ expect.
 - The account acts on that chain through `manager`, which it controls from Ethereum by
   its portal alias. A won request takes three transactions: the fund recipe burns USDC
   on Ethereum through CCTP, the signer delivers it on the chain (`receiveMessage`), and
-  the mint recipe sends one portal deposit that mints from the manager's balance.
+  the mint recipe sends a portal deposit that mints from the manager's balance.
+  Ready CCTP receives share a Base transaction, and ready mint deposits can share
+  one Ethereum transaction while executing individually on Base.
 - In `send` mode the signer needs native token on that chain for delivery.
   `maxFeeGwei` caps the relay fee and `confirmations` (default 1) sets confirmation depth.
   Startup logs an error when the balance is zero.

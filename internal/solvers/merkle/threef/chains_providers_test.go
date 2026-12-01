@@ -251,3 +251,52 @@ func TestFundProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestChainMintProviderBatchesCompatibleDeposits(t *testing.T) {
+	fixture, recipe, tree := loadBaseRecipe(t)
+	for _, tc := range []struct {
+		name     string
+		balance  int64
+		batchErr error
+		want     int
+	}{
+		{"both requests fit", 1000, nil, 2},
+		{"only one principal fits", 999, nil, 1},
+		{"combined policy simulation fails", 1000, errors.New("pair budget exceeded"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProviderChain(t, fixture.Account, fixture.Manager, fixture.Policy, baseRecipeUSDC, common.HexToAddress("0xa0b8"), runtimeMessenger)
+			f.balance = tc.balance
+			second := common.HexToAddress("0x2000000000000000000000000000000000000002")
+			row := f.client.offers[0]
+			row.RequestId = second.Hex()
+			f.client.offers = append(f.client.offers, row)
+			f.remote.on(second, requestABI.PackMintAuthorization(fixture.Manager), func(ethereum.CallMsg) ([]byte, error) {
+				return append(word(500), word(9)...), nil
+			})
+			f.remote.on(second, requestABI.PackAsset(), func(ethereum.CallMsg) ([]byte, error) {
+				return addressWord(baseRecipeUSDC), nil
+			})
+			multicall := accessManagerBinding.GetABI().Methods["multicall"]
+			f.remote.on(fixture.Manager, multicall.ID, func(msg ethereum.CallMsg) ([]byte, error) {
+				args, err := multicall.Inputs.Unpack(msg.Data[4:])
+				if err != nil || msg.From != l2Alias(fixture.Account) {
+					t.Fatalf("invalid Base preflight: %v", err)
+				}
+				if len(args[0].([][]byte)) == 2 {
+					return nil, tc.batchErr
+				}
+				return nil, nil
+			})
+			p := &chainMintProvider{chain: f.offers, scanWindow: 3 * time.Hour, now: func() time.Time { return providerNow }}
+			snapshot := provider.Snapshot{BlockNumber: big.NewInt(200), Account: fixture.Account, Executor: common.HexToAddress("0x10")}
+			outputs, err := p.PrepareRecipe(t.Context(), snapshot, recipe, tree, nil)
+			if err != nil || len(outputs) != tc.want || outputs[0].Inputs[0] != new(big.Int).SetBytes(f.request.Bytes()).String() {
+				t.Fatalf("outputs=%+v err=%v, want %d with earliest request first", outputs, err, tc.want)
+			}
+			if tc.want == 2 && outputs[1].Inputs[0] != new(big.Int).SetBytes(second.Bytes()).String() {
+				t.Fatalf("second deposit binds the wrong request: %+v", outputs[1])
+			}
+		})
+	}
+}

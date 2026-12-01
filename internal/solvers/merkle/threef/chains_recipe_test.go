@@ -448,3 +448,86 @@ func TestReadMintAndFundRecipes(t *testing.T) {
 		t.Fatal("the fund recipe was read as a mint recipe")
 	}
 }
+
+type baseMintBatch []provider.Output
+
+func (baseMintBatch) RecipeRequirements(provider.Snapshot, recipes.Recipe, *recipes.Tree) (keeper.RecipeRequirements, error) {
+	return keeper.RecipeRequirements{Inputs: []uint{0, 1, 2}}, nil
+}
+
+func (p baseMintBatch) PrepareRecipe(context.Context, provider.Snapshot, recipes.Recipe, *recipes.Tree, map[uint]*big.Int) ([]provider.Output, error) {
+	return p, nil
+}
+
+type baseBatchTestChain struct {
+	offerTestChain
+
+	executor common.Address
+}
+
+func (c baseBatchTestChain) CallContractWithCode(ctx context.Context, msg ethereum.CallMsg, at *big.Int, code []byte) ([]byte, error) {
+	args, err := recipes.Arguments("bytes", "bytes[]").Unpack(msg.Data[4:])
+	if err != nil || len(code) == 0 {
+		return nil, errors.New("malformed SDK batch probe")
+	}
+	var results [][]byte
+	for _, data := range args[1].([][]byte) {
+		msg.Data = data
+		result, err := c.CallContract(ctx, msg, at)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, result)
+	}
+	return recipes.Arguments("bytes[]").Pack(results)
+}
+
+func (c baseBatchTestChain) CodeAt(_ context.Context, address common.Address, _ *big.Int) ([]byte, error) {
+	if address != c.executor {
+		return nil, nil
+	}
+	return []byte{0x00}, nil
+}
+
+func TestBaseMintDepositsShareAnEthereumEnvelope(t *testing.T) {
+	fixture, recipe, tree := loadBaseRecipe(t)
+	executor, caller := common.HexToAddress("0x10"), common.HexToAddress("0x30")
+	var simulated []byte
+	chain := recipeTestChain(t, executor, caller, fixture.Account, fixture.RecipeHash, recipe, tree, &simulated)
+	methods := executorbinding.NewRecipeExecutor().GetABI().Methods
+	baseRead := chain.readFunc
+	chain.readFunc = func(ctx context.Context, msg ethereum.CallMsg, at *big.Int) ([]byte, error) {
+		if *msg.To != executor || !bytes.HasPrefix(msg.Data, methods["multicall"].ID) {
+			return baseRead(ctx, msg, at)
+		}
+		args, err := methods["multicall"].Inputs.Unpack(msg.Data[4:])
+		if err != nil {
+			return nil, err
+		}
+		for _, data := range args[0].([][]byte) {
+			msg.Data = data
+			if _, err := baseRead(ctx, msg, at); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	}
+	first, second := fixture.inputs(), fixture.inputs()
+	second[0] = "2"
+	planner := &keeper.Planner{Chain: baseBatchTestChain{offerTestChain: chain, executor: executor}, ChainID: big.NewInt(1), Caller: caller}
+	plan, err := planner.PrepareExecution(t.Context(), []keeper.Strategy{{
+		Config:    keeper.Config{Name: "base-mint", Executor: executor.Hex(), Account: fixture.Account.Hex(), Tree: baseRecipePath},
+		Providers: []keeper.Provider{baseMintBatch{{Inputs: first}, {Inputs: second}}},
+	}})
+	if err != nil {
+		t.Fatalf("SDK rejected the mint batch: %v (members: %+v)", err, plan.Failures)
+	}
+	target, data, err := plan.Transaction()
+	if err != nil || target != executor || !bytes.HasPrefix(data, methods["multicall"].ID) {
+		t.Fatalf("expected one executor multicall, got %s and %v", target.Hex(), err)
+	}
+	args, err := methods["multicall"].Inputs.Unpack(data[4:])
+	if err != nil || len(args[0].([][]byte)) != 2 {
+		t.Fatalf("want two mint deposits: %v", err)
+	}
+}

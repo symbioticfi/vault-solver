@@ -62,7 +62,8 @@ New offers use random positive 63-bit nonces to fit 3F's off-chain storage.
 Unconfirmed nonces wider than 64 bits are cleared when no matching API offer exists.
 Definite initial rejections release the intent; accepted or still-uncertain submissions remain tracked.
 When a recipe caps the mint principal, the solver applies that cap to the combined
-bids for each request. The optional Base integration sends CCTP relays only in `send` mode. See
+bids for each request. The optional Base integration batches ready deliveries and mint
+deposits in `send` mode. See
 [remote-chain requirements](docs/THREEF-MERKLE.md#other-chains).
 
 All solvers expose a pluggable

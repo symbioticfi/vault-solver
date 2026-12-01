@@ -171,8 +171,8 @@ func (p *fundProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 	return []provider.Output{{Inputs: map[uint]string{0: amount.String()}}}, nil
 }
 
-// chainMintProvider drives a chain's mint recipe: one portal deposit that mints a won request from
-// the manager's balance there. Keeper inputs are 0 request, 1 principal, 2 yield.
+// chainMintProvider supplies one mint recipe execution per admitted request. The keeper can
+// submit those portal deposits in one Ethereum transaction. Inputs are request, principal, yield.
 type chainMintProvider struct {
 	chain *chainOffers
 	// scanWindow is how far back a deposit that has not landed yet may have been sent.
@@ -223,6 +223,9 @@ func (p *chainMintProvider) PrepareRecipe(ctx context.Context, snapshot provider
 		return nil, err
 	}
 	var skips []string
+	var calls [][]byte
+	var outputs []provider.Output
+	remaining := new(big.Int).Set(cash.Manager)
 	alias := l2Alias(snapshot.Account)
 	for _, win := range won {
 		skip := func(format string, args ...any) {
@@ -235,25 +238,35 @@ func (p *chainMintProvider) PrepareRecipe(ctx context.Context, snapshot provider
 		case committed.Maximum != nil && win.Principal.Cmp(committed.Maximum) > 0:
 			skip("authorized principal %s exceeds the recipe's maximum %s", win.Principal, committed.Maximum)
 			continue
-		case cash.Manager.Cmp(win.Principal) < 0:
-			skip("the manager holds %s of the %s authorized, with %s on its way", cash.Manager, win.Principal, cash.Transit)
+		case remaining.Cmp(win.Principal) < 0:
+			skip("the manager holds %s of the %s authorized after planned mints, with %s on its way", remaining, win.Principal, cash.Transit)
 			continue
 		}
 		target, data, err := committed.l2Call(win.Request, win.Principal, win.Yield)
 		if err != nil {
 			return nil, err
 		}
-		// The deposit cannot be undone once sent, so run the call on the chain first, as the alias.
-		if _, err := c.remote.client.CallContract(ctx, ethereum.CallMsg{From: alias, To: &target, Data: data}, block); err != nil {
+		candidate := append(calls, data)
+		simulation := data
+		if len(calls) != 0 {
+			// Use one Base state for the prefix, so every mint sees the preceding charges.
+			simulation = accessManagerBinding.PackMulticall(candidate)
+		}
+		if _, err := c.remote.client.CallContract(ctx, ethereum.CallMsg{From: alias, To: &target, Data: simulation}, block); err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			skip("the mint fails on chain %d: %v", c.remote.id, reverts.Explain(err))
 			continue
 		}
-		return []provider.Output{{Inputs: map[uint]string{
+		calls = candidate
+		remaining.Sub(remaining, win.Principal)
+		outputs = append(outputs, provider.Output{Inputs: map[uint]string{
 			0: new(big.Int).SetBytes(win.Request.Bytes()).String(), 1: win.Principal.String(), 2: win.Yield.String(),
-		}}}, nil
+		}})
+	}
+	if len(outputs) > 0 {
+		return outputs, nil
 	}
 	if len(won) == 0 {
 		skips = append(skips, fmt.Sprintf("no won request with a live authorization for manager %s", c.remote.manager.Hex()))

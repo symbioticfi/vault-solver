@@ -396,12 +396,11 @@ solver builds for that chain (`internal/txmanager` over the chain's RPC, the pro
 signer, the chain's `maxFeeGwei` and `confirmations`), so the signer's Base nonces are
 independent of its Ethereum ones. The gas limit is estimated, not configured.
 
-The relayer (`relay.go`) starts one delivery per deliverable burn and does not block
-the tick. A burn with a delivery in flight is skipped by later passes; that record is
-in memory only, so after a restart a delivery still in the mempool may be sent a second
-time, and the second fails its gas estimate or reverts once the first lands. A failed
-delivery re-reads `usedNonces`: used means someone else delivered it, which is success;
-unused is an error log, and the next pass tries again.
+The relayer batches ready burns into one Multicall3 call and keeps every nonce in
+flight until the batch finishes. A lone burn goes straight to the transmitter. Every
+call in a batch is required. If the batch reverts or is rejected before broadcast,
+the relayer splits it so the other messages can still land. A failed delivery checks
+`usedNonces` before retrying on a later pass.
 
 The signer needs ETH on Base. Without it no bridge completes, so the balance is checked
 at startup and exported as a gauge.
@@ -422,9 +421,12 @@ The Base mint provider prepares an execution for a request when all of these hol
 - A simulation of the exact batch on Base, sent from the alias to the manager at the
   pinned block, succeeds. This is one `eth_call`; the manager checks the caller's role.
 
-Each request is minted by its own Ethereum transaction and its own Base transaction.
-Inputs: the request, the authorized principal as the maximum, the authorized yield as
-the minimum. The policy re-reads the authorization on Base and charges the live values.
+Each request is minted by its own Base transaction. The keeper can submit several
+of those portal deposits in one Ethereum transaction using the existing mint recipe.
+The solver simulates their calls in order against the same Base state and uses the
+remaining Base cash as it selects requests. Each deposit carries the request, the
+authorized principal as the maximum, and the authorized yield as the minimum. The
+policy re-reads the authorization on Base and charges the live values.
 
 The existing keeper sends it. The SDK's full simulation on Ethereum only proves the
 portal accepts the deposit, which is why the Base simulation above is required.
