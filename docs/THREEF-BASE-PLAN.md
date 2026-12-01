@@ -210,7 +210,7 @@ solvers:
           policy: "0x..."         # ThreeFPolicy on that chain
           fundExecutor: "0x..."   # Ethereum RecipeExecutor, fund recipe for that chain
           mintExecutor: "0x..."   # Ethereum RecipeExecutor, mint recipe for that chain
-          # apiKeyEnv, broker: default to the solver's; set only if 3F issues others
+          apiKeyEnv: THREEF_BASE_API_KEY   # 3F issues one key per network
           maxFeeGwei: 0.5         # fee cap for the relay the signer sends on that chain
           # optional: confirmations (1), bridgeCutoff (40m), burnScanWindow (168h),
           # depositScanWindow (3h)
@@ -609,6 +609,6 @@ Left:
   account's root.
 - curator-frontend PR #781 merged: the fund and mint recipes committed on their
   executors, with the solver's caller set on both.
-- 3F enrolls the manager as the maker on Base. The mainnet API key is expected to serve
-  Base too; a chain entry can name another key or facilitator if 3F issues one.
+- On Base, our facilitator generates the network's own API key (3F issues one per
+  network), enrolls the manager and selects it as the default offer address.
 - NAV covers Base positions and USDC in transit, which gates root acceptance.

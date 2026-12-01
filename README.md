@@ -1225,8 +1225,8 @@ the enabled policy pairs and supplies request/principal/yield inputs; inactive g
 and use account idle cash; simulation never submits or cancels API offers.
 `chains` (with `attestationUrl`) lets the same account bid on other OP Stack chains with Circle
 CCTP v2, Base first: each entry names the chain's RPC, the account's `manager` and `policy` there,
-the Ethereum `fundExecutor` and `mintExecutor` and a `maxFeeGwei`; the 3F API key and broker are
-the solver's own unless the entry sets others. A won
+the Ethereum `fundExecutor` and `mintExecutor`, that network's 3F API key variable and a
+`maxFeeGwei`. A won
 request is bridged by the fund recipe, delivered on that chain by the signer (which therefore
 needs native token there; it is the only transaction sent off Ethereum) and minted by the mint
 recipe through the OptimismPortal. Offers on all chains are sized from one ledger so the same

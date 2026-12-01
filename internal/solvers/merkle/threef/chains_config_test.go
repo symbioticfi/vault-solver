@@ -49,10 +49,9 @@ func TestChainsConfigDefaultsAndRoute(t *testing.T) {
 	if second.Confirmations != defaultChainConfirmations || second.bridgeCutoff != defaultBridgeCutoff {
 		t.Fatalf("second chain defaults = %+v", second)
 	}
-	// A chain without its own key or broker uses the solver's; one with them uses those.
-	second.APIKeyEnv, second.Broker = "", ""
-	if api := second.apiConfig(cfg); api.APIKeyEnv != cfg.APIKeyEnv || api.Broker != cfg.apiConfig().Broker || api.ChainID != 10 {
-		t.Fatalf("solver key and broker not inherited: %+v", api)
+	// A chain has its own key. Without its own broker it uses the solver's.
+	if api := second.apiConfig(cfg); api.APIKeyEnv != "THREEF_OP_API_KEY" || api.Broker != cfg.apiConfig().Broker || api.ChainID != 10 {
+		t.Fatalf("chain key or solver broker not used: %+v", api)
 	}
 	second.Broker = "0x00000000000000000000000000000000000000b1"
 	if api := second.apiConfig(cfg); api.Broker != common.HexToAddress(second.Broker) {
@@ -79,6 +78,7 @@ func TestChainsConfigValidation(t *testing.T) {
 		"attestation missing":    {"attestationUrl: https://iris-api.circle.com\n", "", "attestationUrl"},
 		"cutoff":                 {"    apiKeyEnv: THREEF_BASE_API_KEY\n", "    apiKeyEnv: THREEF_BASE_API_KEY\n    bridgeCutoff: soon\n", "chains[8453].bridgeCutoff"},
 		"unknown field":          {"    apiKeyEnv: THREEF_BASE_API_KEY\n", "    apiKeyEnv: THREEF_BASE_API_KEY\n    relayGasLimit: 1\n", "relayGasLimit"},
+		"no key":                 {"    apiKeyEnv: THREEF_BASE_API_KEY\n", "", "chains[8453].apiKeyEnv"},
 		"malformed broker":       {"    apiKeyEnv: THREEF_BASE_API_KEY\n", "    apiKeyEnv: THREEF_BASE_API_KEY\n    broker: nope\n", "chains[8453].broker"},
 		"no fee cap":             {"    maxFeeGwei: 0.5\n", "", "chains[8453].maxFeeGwei"},
 	} {
