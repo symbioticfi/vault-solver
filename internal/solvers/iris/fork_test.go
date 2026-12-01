@@ -88,6 +88,10 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	f.setup()
 	// Paused at startup: discovery must keep the other markets.
 	f.pause(f.morpho)
+	// Interval mining advances from the fork's last block timestamp. Synchronize
+	// it with the test clock before the solver schedules real-time deadlines.
+	f.rpcCall("evm_setNextBlockTimestamp", max(time.Now().Unix()+1, int64(f.head().Time)+1))
+	f.rpcCall("evm_mine")
 	f.rpcCall("evm_setIntervalMining", forkBlockTime)
 	f.startSolver()
 
