@@ -547,7 +547,8 @@ is returned, and Iris pulls the bond from the account at `take`.
   cover the route and simulation RPCs as well as propagation; a signature that is not ready
   before its slot starts is declined unsent (`slot_missed`).
   Iris checks canonical inclusion in the signing block and rechecks the block hash and
-  account signature before replying. The coordinator timeout must cover `timing.responseBudget`.
+  account signature before replying. Identical retries reuse a confirmed quote while its
+  deadline is still fresh. The coordinator timeout must cover `timing.responseBudget`.
 - `server.authHeader` and `server.authValueEnv` are required, because every firm request
   costs gas. Put the same header in the IRIS registry entry's `headers`.
 - Metrics: `iris_quote_requests_total{kind,outcome}` and `iris_quote_duration_seconds{kind}`.

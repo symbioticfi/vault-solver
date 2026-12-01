@@ -7,8 +7,12 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/symbioticfi/merkle-executor/sdk/transaction"
@@ -121,4 +125,42 @@ func TestReadyFollowsTheTransactionManager(t *testing.T) {
 		s.newServer(context.Background()).Handler.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ready", nil))
 		equal(t, code, rec.Code)
 	}
+}
+
+func TestFirmRetryReusesConfirmedQuoteAfterCallerCancels(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		timing := Timing{ResponseBudget: 25 * time.Second, QuoteTTL: 2 * time.Minute, DeadlineWindow: 5 * time.Second}
+		s := &Solver{cfg: Config{Timing: timing}}
+		started, confirmed := make(chan struct{}), make(chan struct{})
+		var attempts atomic.Int32
+		sign := func(ctx context.Context) (quoteResponse, error) {
+			if attempts.Add(1) == 1 {
+				close(started)
+				<-confirmed
+			}
+			return quoteResponse{Deadline: strconv.FormatInt(time.Now().Add(timing.QuoteTTL).Unix(), 10)}, ctx.Err()
+		}
+
+		caller, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first := make(chan error, 1)
+		go func() {
+			_, err := s.awaitFirmQuote(caller, "same request", sign)
+			first <- err
+		}()
+		<-started
+		cancel()
+		fails(t, <-first)
+		close(confirmed)
+		synctest.Wait()
+
+		_, err := s.awaitFirmQuote(t.Context(), "same request", sign)
+		must(t, err)
+		equal(t, int32(1), attempts.Load(), "retry must not sign again")
+
+		time.Sleep(timing.DeadlineWindow + time.Second)
+		_, err = s.awaitFirmQuote(t.Context(), "same request", sign)
+		must(t, err)
+		equal(t, int32(2), attempts.Load(), "stale quote must not be returned")
+	})
 }
