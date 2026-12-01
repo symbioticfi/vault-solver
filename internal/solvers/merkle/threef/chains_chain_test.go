@@ -127,9 +127,9 @@ func TestEligibleOnChain(t *testing.T) {
 	}
 	budget := policyABI.PackRemainingAssets(market.Asset, market.UnderlyingAsset)
 	wantCall := policyMulticall.PackAggregate3([]multicall3.Multicall3Call3{
-		{Target: market.Policy, CallData: budget},
+		{Target: market.Policy, AllowFailure: true, CallData: budget},
 		{Target: market.Policy, AllowFailure: true, CallData: policyABI.PackConsume(request, big.NewInt(1), big.NewInt(1))},
-		{Target: market.Policy, CallData: budget},
+		{Target: market.Policy, AllowFailure: true, CallData: budget},
 	})
 	for _, tc := range []struct {
 		name         string

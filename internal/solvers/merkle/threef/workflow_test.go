@@ -313,10 +313,32 @@ func (c offerTestChain) FilterLogs(context.Context, ethereum.FilterQuery) ([]typ
 }
 
 func TestOfferTickAuthenticatesWithoutPermissionServiceOrMint(t *testing.T) {
-	for _, change := range []string{"valid", "account", "caller", "recipe", "recipe block", "root", "role", "role before POST", "role before cancel", "role read failure", "manager allowed", "manager denied", "manager delayed", "manager inconsistent grant", "manager revoked before POST", "manager revoked before cancel", "manager read failure", "manager malformed response"} {
+	for _, change := range []string{"valid", "recipe cap", "recipe cap without tree", "account", "caller", "recipe", "recipe block", "root", "role", "role before POST", "role before cancel", "role read failure", "manager allowed", "manager denied", "manager delayed", "manager inconsistent grant", "manager revoked before POST", "manager revoked before cancel", "manager read failure", "manager malformed response"} {
 		t.Run(change, func(t *testing.T) {
 			w, client, data := offerPassFixture(t)
 			pin, recipe, market := data.pin, data.recipe, data.markets[0]
+			wantAmount := "45"
+			switch change {
+			case "recipe cap":
+				for _, step := range recipe.Steps {
+					if literalUpperBound(step) != nil && step[5] == recipes.Input &&
+						new(big.Int).SetBytes(step[6:33]).Cmp(market.Principal.Value) == 0 {
+						big.NewInt(30).FillBytes(step[38:65])
+					}
+				}
+				w.tree = data.tree
+				wantAmount = "30"
+			case "recipe cap without tree":
+				wantAmount = ""
+			default:
+				maximum := mintPrincipalCeiling()
+				for _, step := range recipe.Steps {
+					bound := literalUpperBound(step)
+					if bound != nil && (step[5] == recipes.Input || step[5] == recipes.Result) && bound.Cmp(maximum) < 0 {
+						maximum.FillBytes(step[38:65])
+					}
+				}
+			}
 			pin.Caller = common.HexToAddress("0xcafe")
 			sender := pin.Caller
 			forwarded := strings.HasPrefix(change, "manager ")
@@ -461,13 +483,19 @@ func TestOfferTickAuthenticatesWithoutPermissionServiceOrMint(t *testing.T) {
 				}
 				return base(ctx, msg, block)
 			}
-			// No PermissionSource or mint authorization exists before the first offer.
+			// Only the cap case has a cached permission tree. No case needs a mint authorization.
 			w.planner = &keeper.Planner{Chain: chain, ChainID: pin.ChainID, Caller: pin.Caller, Sender: sender}
 			w.strategy.Config.Executor, w.strategy.Config.Account = pin.Executor.Hex(), pin.Account.Hex()
 			w.policy, w.api = market.Policy, client
 			err = w.Tick(t.Context())
-			if change == "valid" || change == "manager allowed" {
-				if err != nil || len(client.created) != 1 || client.created[0].Amount != "45" {
+			if change == "recipe cap without tree" {
+				if err != nil || len(client.created) != 0 || len(client.cancelled) != 0 {
+					t.Fatalf("unknown recipe cap changed offers: creates=%v cancels=%v err=%v", client.created, client.cancelled, err)
+				}
+				return
+			}
+			if change == "valid" || change == "recipe cap" || change == "manager allowed" {
+				if err != nil || len(client.created) != 1 || client.created[0].Amount != wantAmount {
 					t.Fatalf("policy capacity was not offered: %+v, err=%v", client.created, err)
 				}
 				inspection, err := recipes.Inspect(recipe)
@@ -530,6 +558,39 @@ func TestOfferSizingCountsRecipeFundingSources(t *testing.T) {
 			}
 			if len(client.created) != 1 || client.created[0].Amount != tc.want {
 				t.Fatalf("offers = %+v, want one of %s", client.created, tc.want)
+			}
+		})
+	}
+}
+
+func TestMatchMintMarketsUsesExecutableGroupCaps(t *testing.T) {
+	asset, underlying := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
+	market := mintMarket{Asset: asset, UnderlyingAsset: underlying}
+	exact := mintMarket{Asset: asset, UnderlyingAsset: underlying, MaxPrincipal: big.NewInt(40)}
+	dynamic := mintMarket{Asset: asset, MaxPrincipal: big.NewInt(30)}
+	uncapped := mintMarket{Asset: asset}
+	other := mintMarket{Asset: asset, UnderlyingAsset: common.HexToAddress("0xcc"), MaxPrincipal: big.NewInt(80)}
+	for _, tc := range []struct {
+		name   string
+		groups []mintMarket
+		want   string
+	}{
+		{"different pair", []mintMarket{other}, "unsupported"},
+		{"dynamic pair", []mintMarket{dynamic, other}, "30"},
+		{"largest usable cap", []mintMarket{dynamic, exact, other}, "40"},
+		{"uncapped usable group", []mintMarket{exact, uncapped}, "uncapped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			matched := matchMintMarkets([]mintMarket{market}, tc.groups)
+			got := "unsupported"
+			if len(matched) == 1 {
+				got = "uncapped"
+				if matched[0].MaxPrincipal != nil {
+					got = matched[0].MaxPrincipal.String()
+				}
+			}
+			if got != tc.want {
+				t.Fatalf("market cap = %s, want %s", got, tc.want)
 			}
 		})
 	}

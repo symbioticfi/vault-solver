@@ -95,38 +95,39 @@ func usedNonce(ctx context.Context, chain provider.Reader, block *big.Int, trans
 
 var policyMulticall = multicall3.NewMulticall3()
 
-// Simulate the manager's policy charge and both reads in one eth_call, so a request
-// passed by the policy can only be bid against the budget it actually debits.
+// eligibleOnChain runs the same probe as the remote manager using an eth_call code override.
 func eligibleOnChain(ctx context.Context, chain provider.CodeOverrideReader, code []byte, pin provider.Snapshot, market mintMarket, request common.Address, minimum *big.Int) error {
-	principal := big.NewInt(1)
-	budget := policyABI.PackRemainingAssets(market.Asset, market.UnderlyingAsset)
+	budget, consume := policyProbeCalls(market, request, minimum)
 	data := policyMulticall.PackAggregate3([]multicall3.Multicall3Call3{
-		{Target: market.Policy, CallData: budget},
-		{Target: market.Policy, AllowFailure: true, CallData: policyABI.PackConsume(request, principal, minimumReturn(principal, minimum))},
-		{Target: market.Policy, CallData: budget},
+		{Target: market.Policy, AllowFailure: true, CallData: budget},
+		{Target: market.Policy, AllowFailure: true, CallData: consume},
+		{Target: market.Policy, AllowFailure: true, CallData: budget},
 	})
 	manager := pin.Account
 	raw, err := chain.CallContractWithCode(ctx, ethereum.CallMsg{From: manager, To: &manager, Data: data}, pin.BlockNumber, code)
 	if err != nil {
 		return readFailure("eligibility read for request "+request.Hex(), err)
 	}
-	result, err := policyMulticall.UnpackAggregate3(raw)
-	if err != nil || len(result) != 3 || !result[0].Success || !result[2].Success {
-		return errors.New("3f invalid policy eligibility simulation result")
+	results, err := policyMulticall.UnpackAggregate3(raw)
+	switch {
+	case err != nil:
+		return errors.Errorf("3f eligibility simulation for request %s: decode: %w", request.Hex(), err)
+	case len(results) != 3:
+		return errors.Errorf("3f eligibility simulation for request %s returned %d results, want 3", request.Hex(), len(results))
+	case !results[0].Success:
+		return errors.Errorf("3f eligibility budget before consume for request %s reverted: %s", request.Hex(), reverts.Describe(results[0].ReturnData))
+	case !results[1].Success:
+		return errors.Errorf("%w: policy consume for request %s reverted: %s", errIneligible, request.Hex(), reverts.Describe(results[1].ReturnData))
+	case !results[2].Success:
+		return errors.Errorf("3f eligibility budget after consume for request %s reverted: %s", request.Hex(), reverts.Describe(results[2].ReturnData))
 	}
-	if !result[1].Success {
-		return errors.Errorf("%w: policy consume for request %s reverted: %s", errIneligible, request.Hex(), reverts.Describe(result[1].ReturnData))
-	}
-	before, err := policyABI.UnpackRemainingAssets(result[0].ReturnData)
+	before, err := policyABI.UnpackRemainingAssets(results[0].ReturnData)
 	if err != nil {
 		return errors.Errorf("3f eligibility budget before consume: %w", err)
 	}
-	after, err := policyABI.UnpackRemainingAssets(result[2].ReturnData)
+	after, err := policyABI.UnpackRemainingAssets(results[2].ReturnData)
 	if err != nil {
 		return errors.Errorf("3f eligibility budget after consume: %w", err)
 	}
-	if new(big.Int).Sub(before, after).Cmp(principal) != 0 {
-		return errors.Errorf("%w: request %s did not charge the selected budget", errIneligible, request.Hex())
-	}
-	return nil
+	return verifyPolicyDebit(request, before, after)
 }

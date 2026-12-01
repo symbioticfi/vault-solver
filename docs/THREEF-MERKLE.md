@@ -147,8 +147,13 @@ manager address is never substituted for collateral underlying. This simulation
 is a read, not a live transaction or proof of signer access.
 
 Offer discovery does not call Curator. Sizing asks it for the permission tree once per
-root, to replay the funding steps, and carries on without it.
-They use the configured policy, auction metadata, on-chain asset resolution and
+root. With a verified tree, Ethereum bids use the same mint-group bindings as execution
+and the same per-request reservation check as Base. Outstanding bids for that request
+reduce the principal available under the committed cap. Without the tree, Ethereum
+leaves offers as they are when a recipe has a possible principal cap. Recipes without
+such a bound can still use estimated funding limits. The mint simulation enforces the
+full recipe when preparing execution.
+Offers use the configured policy, auction metadata, on-chain asset resolution and
 native policy eligibility simulation. Before each API mutation, shared SDK
 discovery authenticates fresh account, caller, recipe and root metadata. The host
 rechecks every committed leaf role. The shared SDK also checks the sender's immediate

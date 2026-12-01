@@ -46,21 +46,21 @@ type mint struct {
 }
 
 // The configured offer policy must also be the policy charged by every mint group.
-func (p *mintProvider) markets(snapshot provider.Snapshot, recipe recipes.Recipe, tree *recipes.Tree) ([]mintMarket, error) {
+func mintMarkets(snapshot provider.Snapshot, recipe recipes.Recipe, tree *recipes.Tree, policy common.Address) ([]mintMarket, error) {
 	markets, err := inspect(snapshot, recipe, tree)
 	if err != nil {
 		return nil, err
 	}
 	for _, market := range markets {
-		if market.Policy != p.Policy {
-			return nil, errors.Errorf("3f recipe policy %s differs from configured policy %s", market.Policy.Hex(), p.Policy.Hex())
+		if market.Policy != policy {
+			return nil, errors.Errorf("3f recipe policy %s differs from configured policy %s", market.Policy.Hex(), policy.Hex())
 		}
 	}
 	return markets, nil
 }
 
 func (p *mintProvider) RecipeRequirements(snapshot provider.Snapshot, recipe recipes.Recipe, tree *recipes.Tree) (keeper.RecipeRequirements, error) {
-	markets, err := p.markets(snapshot, recipe, tree)
+	markets, err := mintMarkets(snapshot, recipe, tree, p.Policy)
 	if err != nil {
 		return keeper.RecipeRequirements{}, err
 	}
@@ -76,7 +76,7 @@ func (p *mintProvider) RecipeRequirements(snapshot provider.Snapshot, recipe rec
 }
 
 func (p *mintProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snapshot, recipe recipes.Recipe, tree *recipes.Tree, _ map[uint]*big.Int) ([]provider.Output, error) {
-	markets, err := p.markets(snapshot, recipe, tree)
+	markets, err := mintMarkets(snapshot, recipe, tree, p.Policy)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func (p *mintProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 	}
 	observations := make([]observation, 0, len(markets))
 	for _, market := range markets {
-		observed, e := observe(ctx, p.Chain, snapshot, recipe, market)
+		observed, e := observePolicy(ctx, p.Chain, snapshot, market)
 		if e != nil {
 			return nil, e
 		}

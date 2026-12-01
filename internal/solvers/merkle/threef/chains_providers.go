@@ -124,7 +124,7 @@ func (p *fundProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 	if err != nil {
 		return nil, errors.Errorf("discover mint recipe before funding chain %d: %w", c.remote.id, err)
 	}
-	maximum := inputCap(prepared[0].Recipe, 1)
+	maximum := valueCap(prepared[0].Recipe, recipes.Input, 1)
 	need, now := new(big.Int), p.now()
 	for _, win := range won {
 		if maximum != nil && win.Principal.Cmp(maximum) > 0 {

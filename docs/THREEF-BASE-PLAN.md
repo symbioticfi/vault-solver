@@ -315,8 +315,10 @@ committed mint cap and skips authorizations above it.
 
 Each chain uses one policy, which may have several collateral budgets for the same
 funding token. The solver simulates a charge from the manager and confirms the selected
-pair's budget falls by one unit. The remote RPC must support an `eth_call` code override
-to run that check as the manager, using the chain's Multicall3 code.
+pair's budget falls by one unit. Ethereum and Base build the same policy calls and
+verify the debit with the same check. Ethereum calls through its Merkle recipe
+capability. The remote RPC uses an `eth_call` code override to run the Base check as
+the manager with the chain's Multicall3 code.
 
 **When a Base-side input cannot be read.** The Ethereum cash formula now depends on the
 Base RPC, the Base 3F API and the Circle attestation API. If any of them fails in a

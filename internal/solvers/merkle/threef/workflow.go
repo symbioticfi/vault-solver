@@ -156,7 +156,47 @@ func (w *offerWorkflow) prepare(ctx context.Context) (*offerPass, error) {
 		return nil, err
 	}
 	w.load(ctx, p, prepared[0])
+	if w.tree != nil {
+		committed, err := mintMarkets(pin, prepared[0].Recipe, w.tree, w.policy)
+		if err != nil {
+			return nil, err
+		}
+		markets = matchMintMarkets(markets, committed)
+	} else if len(markets) > 0 && mayCapMintPrincipal(prepared[0].Recipe) {
+		reason := fmt.Sprintf("cannot resolve principal bounds in recipe %s without permission tree for root %s", pin.RecipeHash.Hex(), pin.Root.Hex())
+		observability.Log(ctx).V(1).Info("3F Ethereum offers left unchanged", "account", pin.Account.Hex(), "reason", reason)
+		observability.Decline(ctx, "mint_cap_unavailable", reason)
+		markets = nil
+	}
 	return &offerPass{prepared: prepared[0], pin: pin, auctions: auctions, offers: offers, markets: markets, leaves: leaves}, nil
+}
+
+// matchMintMarkets admits only pairs the committed recipe serves. If more than one
+// group can mint a pair, a single mint can use the largest available group cap.
+func matchMintMarkets(markets, committed []mintMarket) []mintMarket {
+	matched := markets[:0]
+	for _, market := range markets {
+		servesPair := false
+		var maximum *big.Int
+		for _, group := range committed {
+			if group.Asset != market.Asset || (group.UnderlyingAsset != (common.Address{}) && group.UnderlyingAsset != market.UnderlyingAsset) {
+				continue
+			}
+			servesPair = true
+			if group.MaxPrincipal == nil {
+				maximum = nil
+				break
+			}
+			if maximum == nil || group.MaxPrincipal.Cmp(maximum) > 0 {
+				maximum = group.MaxPrincipal
+			}
+		}
+		if servesPair {
+			market.MaxPrincipal = maximum
+			matched = append(matched, market)
+		}
+	}
+	return matched
 }
 
 // inventory reads the open auctions, oldest first, and the maker's offers.
@@ -191,7 +231,7 @@ func recipeLeaves(recipe recipes.Recipe) ([]common.Hash, error) {
 }
 
 // permissionTree returns the account's permission tree for the snapshot's root, asking Curator once
-// per root. Offers do not depend on it: nil means funding is estimated rather than replayed.
+// per root. Without it, uncapped recipes can still use the funding estimate.
 func (f *recipeFunding) permissionTree(ctx context.Context, p *keeper.Planner, snapshot recipes.Snapshot) *recipes.Tree {
 	if f.tree != nil && f.tree.Root == snapshot.Root {
 		return f.tree

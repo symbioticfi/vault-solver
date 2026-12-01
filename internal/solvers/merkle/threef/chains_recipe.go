@@ -38,25 +38,6 @@ func bindAction(action recipes.ManagedAction, inputs []*big.Int) ([]byte, error)
 	return data, nil
 }
 
-// inputCap is the smallest literal the recipe bounds a keeper input by ("input <= literal"), nil
-// when it sets none.
-func inputCap(recipe recipes.Recipe, input uint64) *big.Int {
-	var smallest *big.Int
-	for _, step := range recipe.Steps {
-		// One opcode byte, then two 32-byte operands: a source byte at offset 4 and a 27-byte value.
-		if len(step) != 65 || step[0] != recipes.LessOrEqual || step[5] != recipes.Input || step[37] != recipes.Literal {
-			continue
-		}
-		if index := new(big.Int).SetBytes(step[6:33]); !index.IsUint64() || index.Uint64() != input {
-			continue
-		}
-		if value := new(big.Int).SetBytes(step[38:65]); smallest == nil || value.Cmp(smallest) < 0 {
-			smallest = value
-		}
-	}
-	return smallest
-}
-
 // theAction is the recipe's single managed action calling selector; a recipe with none or several
 // is not one the solver knows how to drive.
 func theAction(recipe recipes.Recipe, tree *recipes.Tree, selector []byte, what string) (recipes.ManagedAction, error) {
@@ -117,7 +98,7 @@ func readFundRecipe(recipe recipes.Recipe, tree *recipes.Tree, manager common.Ad
 	case maxFee.Sign() != 0:
 		return fundRecipe{}, errors.Errorf("fund recipe allows a fee of %s; in-transit amounts would be overstated", maxFee)
 	}
-	return fundRecipe{TokenMessenger: action.Leaf.Target, Token: token, Domain: domain, Maximum: inputCap(recipe, 0)}, nil
+	return fundRecipe{TokenMessenger: action.Leaf.Target, Token: token, Domain: domain, Maximum: valueCap(recipe, recipes.Input, 0)}, nil
 }
 
 // mintRecipe is what the solver reads out of a committed mint recipe for another chain: one portal
@@ -142,7 +123,7 @@ func readMintRecipe(recipe recipes.Recipe, tree *recipes.Tree, manager, policy c
 	if err != nil {
 		return mintRecipe{}, err
 	}
-	read := mintRecipe{Portal: action.Leaf.Target, Maximum: inputCap(recipe, 1), action: action}
+	read := mintRecipe{Portal: action.Leaf.Target, Maximum: valueCap(recipe, recipes.Input, 1), action: action}
 	target, data, err := read.l2Call(common.BigToAddress(probes[0]), probes[1], probes[2])
 	if err != nil {
 		return mintRecipe{}, err

@@ -40,20 +40,6 @@ type observation struct {
 	Budget, MinimumYield, AvailableCash, MaxPrincipal *big.Int
 }
 
-func observe(ctx context.Context, chain provider.Reader, snapshot provider.Snapshot, recipe recipes.Recipe, market mintMarket) (observation, error) {
-	observed, err := observePolicy(ctx, chain, snapshot, market)
-	if err != nil {
-		return observation{}, err
-	}
-	// Execution additionally obeys the committed recipe's principal bounds.
-	if market.Principal.Source == recipes.Input && market.Principal.Value.IsUint64() {
-		if maximum := inputCap(recipe, market.Principal.Value.Uint64()); maximum != nil {
-			observed.MaxPrincipal = minInt(observed.MaxPrincipal, maximum)
-		}
-	}
-	return observed, nil
-}
-
 func observePolicy(ctx context.Context, chain provider.Reader, snapshot provider.Snapshot, market mintMarket) (observation, error) {
 	call := func(what string, to common.Address, data []byte) ([]byte, error) {
 		raw, err := chain.CallContract(ctx, ethereum.CallMsg{To: &to, Data: data}, snapshot.BlockNumber)
@@ -89,32 +75,48 @@ func observePolicy(ctx context.Context, chain provider.Reader, snapshot provider
 	if err != nil {
 		return observation{}, err
 	}
-	ceiling := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+	ceiling := mintPrincipalCeiling()
 	if market.MaxPrincipal != nil {
 		ceiling = minInt(ceiling, market.MaxPrincipal)
 	}
 	return observation{Market: market, Budget: budget, MinimumYield: minimum, AvailableCash: cash, MaxPrincipal: ceiling}, nil
 }
 
+func mintPrincipalCeiling() *big.Int {
+	return new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+}
+
 var errIneligible = errors.New("3f request is not eligible for the pinned funding pair")
 
-// eligible performs a read-only policy charge and verifies the exact pinned pair's
-// budget delta. The policy resolves factory membership, Facility binding and
-// collateral underlying itself. No simulated authorization or balance is invented.
+const policyProbePrincipal int64 = 1
+
+func policyProbeCalls(market mintMarket, request common.Address, minimum *big.Int) (budget, consume []byte) {
+	principal := big.NewInt(policyProbePrincipal)
+	return policyABI.PackRemainingAssets(market.Asset, market.UnderlyingAsset),
+		policyABI.PackConsume(request, principal, minimumReturn(principal, minimum))
+}
+
+func verifyPolicyDebit(request common.Address, before, after *big.Int) error {
+	delta := new(big.Int).Sub(before, after)
+	if delta.Cmp(big.NewInt(policyProbePrincipal)) != 0 {
+		return errors.Errorf("%w: request %s budget delta %s, want %d", errIneligible, request.Hex(), delta, policyProbePrincipal)
+	}
+	return nil
+}
+
+// eligible runs the policy probe as the Ethereum Merkle account.
 func eligible(ctx context.Context, chain provider.Reader, snapshot provider.Snapshot, market mintMarket, request common.Address, minimum *big.Int) error {
-	principal := big.NewInt(1)
-	yield := minimumReturn(principal, minimum)
-	query, err := queryArgs.Pack(market.Policy, policyABI.PackRemainingAssets(market.Asset, market.UnderlyingAsset), []*big.Int{}, new(big.Int))
+	budget, consume := policyProbeCalls(market, request, minimum)
+	query, err := queryArgs.Pack(market.Policy, budget, []*big.Int{}, new(big.Int))
 	if err != nil {
 		return err
 	}
-	consume, err := callArgs.Pack(market.Policy, policyABI.PackConsume(request, principal, yield), []*big.Int{})
+	call, err := callArgs.Pack(market.Policy, consume, []*big.Int{})
 	if err != nil {
 		return err
 	}
-	unary := abiRead(0)
-	steps := [][]byte{unary, append([]byte{recipes.Call}, consume...), unary, abiBinary(recipes.Sub, encodedValue(recipes.Result, 0), encodedValue(recipes.Result, 2)), abiBinary(recipes.Equal, encodedValue(recipes.Result, 3), principal)}
-	data, err := capability.TryPackExecute([][]byte{query}, steps, []*big.Int{})
+	read := abiRead(0)
+	data, err := capability.TryPackExecute([][]byte{query}, [][]byte{read, append([]byte{recipes.Call}, call...), read}, []*big.Int{})
 	if err != nil {
 		return err
 	}
@@ -132,16 +134,13 @@ func eligible(ctx context.Context, chain provider.Reader, snapshot provider.Snap
 		return readFailure("eligibility read for request "+request.Hex(), err)
 	}
 	values, err := capability.UnpackExecute(raw)
-	switch {
-	case err != nil:
+	if err != nil {
 		return errors.Errorf("3f eligibility simulation for request %s: decode: %w", request.Hex(), err)
-	case len(values) != 5:
-		return errors.Errorf("3f eligibility simulation for request %s returned %d results, want 5", request.Hex(), len(values))
-	case values[3].Cmp(principal) != 0 || values[4].Sign() != 0:
-		return errors.Errorf("3f eligibility simulation for request %s: budget delta %s, want %s; equality check %s, want 0",
-			request.Hex(), values[3], principal, values[4])
 	}
-	return nil
+	if len(values) != 3 {
+		return errors.Errorf("3f eligibility simulation for request %s returned %d results, want 3", request.Hex(), len(values))
+	}
+	return verifyPolicyDebit(request, values[0], values[2])
 }
 
 func encodedValue(source uint8, value uint64) *big.Int {
@@ -150,7 +149,4 @@ func encodedValue(source uint8, value uint64) *big.Int {
 }
 func abiRead(query uint64) []byte {
 	return append([]byte{recipes.Read}, common.LeftPadBytes(new(big.Int).SetUint64(query).Bytes(), 32)...)
-}
-func abiBinary(op uint8, left, right *big.Int) []byte {
-	return append(append([]byte{op}, common.LeftPadBytes(left.Bytes(), 32)...), common.LeftPadBytes(right.Bytes(), 32)...)
 }

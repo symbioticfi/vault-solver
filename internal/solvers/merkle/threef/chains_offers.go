@@ -107,7 +107,7 @@ func (c *chainOffers) read(ctx context.Context) (*chainRead, error) {
 		}
 	}
 	pin.RecipeHash = prepared[1].Snapshot.RecipeHash
-	maximum := inputCap(prepared[1].Recipe, 1)
+	maximum := valueCap(prepared[1].Recipe, recipes.Input, 1)
 	markets = slices.DeleteFunc(markets, func(market mintMarket) bool { return market.Asset != c.remote.asset })
 	for i := range markets {
 		markets[i].MaxPrincipal = maximum
