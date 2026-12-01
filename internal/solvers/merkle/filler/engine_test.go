@@ -268,6 +268,22 @@ func TestAwaitEndsWhenLaneStopped(t *testing.T) {
 	}
 }
 
+func TestAwaitReleasesProvenExpiredFill(t *testing.T) {
+	sender := &fillertest.Sender{PollErr: transaction.ErrBundleExpired}
+	spend := testSpend()
+	e := pendingEngine(sender, &Intent{OrderID: "award", Spend: spend})
+	if err := e.Spends.Reserve("award", spend); err != nil {
+		t.Fatal(err)
+	}
+	result := e.AwaitNative(t.Context())
+	if result.Outcome != txmanager.OutcomeSubmissionError || !errors.Is(result.Err, transaction.ErrBundleExpired) {
+		t.Fatalf("expired bundle outcome: %+v", result)
+	}
+	if e.Pending() != nil || e.Stalled() || len(e.Reservations(nil)) != 0 {
+		t.Fatal("expired bundle kept the lane or its spend reservation")
+	}
+}
+
 // A sender that dropped the transaction without a receipt leaves the lane stalled: the wait
 // ends, the reservation stays, and no new fill enters until restart.
 func TestAwaitReportsStalledLane(t *testing.T) {

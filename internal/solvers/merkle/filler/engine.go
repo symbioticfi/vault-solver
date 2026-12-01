@@ -282,6 +282,12 @@ func (e *Engine) await(ctx context.Context, pending func() *Intent, receipt fill
 		if outcome != nil {
 			return outcome, nil
 		}
+		if errors.Is(err, transaction.ErrBundleExpired) {
+			e.Spends.Release(intent.OrderID)
+			e.intent.CompareAndSwap(intent, nil)
+			log.Info("fill bundle expired without inclusion")
+			return nil, err
+		}
 		if !receipt.Busy() {
 			e.stalled.Store(true)
 			if err == nil {
