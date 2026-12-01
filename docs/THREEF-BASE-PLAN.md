@@ -310,7 +310,13 @@ A Base offer is then capped the way an Ethereum offer is: by that cash, by the B
 policy budget minus Base reservations for the pair, by the auction's requested amount,
 and by the mint recipe's per-mint cap minus the principal already open on the same
 request. 3F can merge several accepted offers on one request into one authorization, and
-one recipe call must be able to mint the total.
+one recipe call must be able to mint the total. Before funding, the solver reloads the
+committed mint cap and skips authorizations above it.
+
+Each chain uses one policy, which may have several collateral budgets for the same
+funding token. The solver simulates a charge from the manager and confirms the selected
+pair's budget falls by one unit. The remote RPC must support an `eth_call` code override
+to run that check as the manager, using the chain's Multicall3 code.
 
 **When a Base-side input cannot be read.** The Ethereum cash formula now depends on the
 Base RPC, the Base 3F API and the Circle attestation API. If any of them fails in a

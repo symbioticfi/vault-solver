@@ -48,7 +48,18 @@ func (c *chainOffers) wins(ctx context.Context, block *big.Int) ([]chainWin, err
 		if err != nil {
 			return nil, errors.Errorf("3f invalid mintAuthorization on request %s: %w", request.Hex(), err)
 		}
-		if authorized.PtAmount.Sign() > 0 {
+		if authorized.PtAmount.Sign() == 0 {
+			continue
+		}
+		raw, err = c.remote.client.CallContract(ctx, ethereum.CallMsg{To: &request, Data: requestABI.PackAsset()}, block)
+		if err != nil {
+			return nil, readFailure("funding asset read on request "+request.Hex(), err)
+		}
+		asset, err := requestABI.UnpackAsset(raw)
+		if err != nil {
+			return nil, errors.Errorf("3f invalid funding asset on request %s: %w", request.Hex(), err)
+		}
+		if asset == c.remote.asset {
 			won = append(won, chainWin{Request: request, Deadline: deadline, Principal: authorized.PtAmount, Yield: authorized.YtAmount})
 		}
 	}
@@ -105,8 +116,20 @@ func (p *fundProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 	if err != nil {
 		return nil, err
 	}
+	if len(won) == 0 {
+		return nil, chainNotReady(ctx, "bridge", "no won request with a live authorization for the funding asset")
+	}
+	prepared, err := recipes.DiscoverBatch(ctx, c.remote.ethereum, []common.Address{c.mintExecutor}, []common.Address{snapshot.Account}, snapshot.Caller,
+		recipes.PreparationOptions{ChainID: snapshot.ChainID, Cache: c.workflow.planner.RecipeCache})
+	if err != nil {
+		return nil, errors.Errorf("discover mint recipe before funding chain %d: %w", c.remote.id, err)
+	}
+	maximum := inputCap(prepared[0].Recipe, 1)
 	need, now := new(big.Int), p.now()
 	for _, win := range won {
+		if maximum != nil && win.Principal.Cmp(maximum) > 0 {
+			continue
+		}
 		if win.Deadline.Sub(now) < p.cutoff {
 			// A bridge started now cannot be delivered and minted before the deadline.
 			if !p.missed[win.Request] {

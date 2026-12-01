@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/keeper"
+	"github.com/symbioticfi/merkle-executor/sdk/protocolio"
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/solver"
@@ -45,7 +46,9 @@ func (s *Solver) Run(ctx context.Context) error {
 	// A relay accepted before shutdown is drained by its manager; wait for both.
 	defer func() {
 		for _, c := range s.chains {
-			c.remote.relayer.wait()
+			if c.remote.relayer != nil {
+				c.remote.relayer.wait()
+			}
 		}
 		sending.Wait()
 	}()
@@ -170,7 +173,10 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		if err != nil {
 			return nil, errors.Errorf("chain %d: %w", chainCfg.ChainID, reverts.Explain(err))
 		}
-		s.chains, s.senders = append(s.chains, remote), append(s.senders, sender)
+		s.chains = append(s.chains, remote)
+		if sender != nil {
+			s.senders = append(s.senders, sender)
+		}
 		account, clock := target.Account.Hex(), time.Now
 		k.Strategies = append(k.Strategies, keeper.Strategy{
 			Config:    keeper.Config{Name: remote.mintExecutor.Hex(), Executor: remote.mintExecutor.Hex(), Account: account, Interval: pollInterval},
@@ -230,19 +236,25 @@ func openChain(ctx context.Context, cfg config, chainCfg chainConfig, deps solve
 	if err := api.Identity(ctx, manager); err != nil {
 		return nil, nil, errors.Errorf("3F maker check: %w", err)
 	}
-	remote, sender, err := openRemoteChain(ctx, chainCfg, target.Account, fund, mint, deps.Chain, deps.Signer, attested, deps.Log.WithName(Name))
+	remote, sender, err := openRemoteChain(ctx, chainCfg, target.Account, fund, mint, deps.Chain, deps.Signer, attested, cfg.Mode == "send", deps.Log.WithName(Name))
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := verifyPolicyAccount(ctx, remote.client, policy, manager, nil); err != nil {
 		return nil, nil, err
 	}
+	code, err := remote.client.CodeAt(ctx, common.HexToAddress(protocolio.StandardMulticall3), nil)
+	if err != nil {
+		return nil, nil, readFailure("remote Multicall3 code read", err)
+	}
+	if len(code) == 0 {
+		return nil, nil, errors.New("remote chain has no Multicall3 code for policy simulation")
+	}
 	workflow := &offerWorkflow{
 		planner: planner, policy: policy, api: api,
 		bot: &offerBot{Client: api, Send: cfg.Mode == "send", ExpiryBuffer: cfg.offerExpiryBuffer},
-		// The maker there is an AccessManager, not a MerkleAccount: ask the policy directly.
-		eligible: func(ctx context.Context, chain provider.Reader, pin provider.Snapshot, market mintMarket, request common.Address, minimum *big.Int) error {
-			return eligibleOnChain(ctx, chain, pin.BlockNumber, pin.Account, market, request, minimum)
+		eligible: func(ctx context.Context, _ provider.Reader, pin provider.Snapshot, market mintMarket, request common.Address, minimum *big.Int) error {
+			return eligibleOnChain(ctx, remote.client, code, pin, market, request, minimum)
 		},
 	}
 	return &chainOffers{remote: remote, workflow: workflow, token: fund.Token, fundExecutor: fundExecutor, mintExecutor: mintExecutor}, sender, nil

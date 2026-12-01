@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -33,7 +34,7 @@ func (b *offerBot) committed(maker, asset common.Address, auctions []threef.Auct
 			return nil, nil, err
 		}
 	}
-	reserved, _ = reserveOffers(offerMarket{Asset: asset}, live, pending)
+	reserved, _ = reserveOffers(offerMarket{Asset: asset}, live, pending, nil)
 	accepted = new(big.Int)
 	for _, offer := range live {
 		if offer.asset == asset && (offer.dto.Status == "ACCEPTED" || offer.dto.Status == "AWAITING_MINT") {
@@ -106,6 +107,11 @@ func (c *chainOffers) read(ctx context.Context) (*chainRead, error) {
 		}
 	}
 	pin.RecipeHash = prepared[1].Snapshot.RecipeHash
+	maximum := inputCap(prepared[1].Recipe, 1)
+	markets = slices.DeleteFunc(markets, func(market mintMarket) bool { return market.Asset != c.remote.asset })
+	for i := range markets {
+		markets[i].MaxPrincipal = maximum
+	}
 	c.funding.load(ctx, p, prepared[0])
 	fund := prepared[0].Snapshot
 	at := new(big.Int).SetUint64(fund.BlockNumber)

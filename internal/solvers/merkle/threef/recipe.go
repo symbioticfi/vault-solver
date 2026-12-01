@@ -34,6 +34,7 @@ type mintMarket struct {
 	Asset, UnderlyingAsset, Policy common.Address
 	Principal, Yield               recipes.Value
 	RequestInput                   uint
+	MaxPrincipal                   *big.Int
 }
 
 func (m mintMarket) inputs() []uint {

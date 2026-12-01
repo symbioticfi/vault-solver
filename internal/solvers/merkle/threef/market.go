@@ -46,13 +46,9 @@ func observe(ctx context.Context, chain provider.Reader, snapshot provider.Snaps
 		return observation{}, err
 	}
 	// Execution additionally obeys the committed recipe's principal bounds.
-	for _, step := range recipe.Steps {
-		if len(step) != 65 || step[0] != recipes.LessOrEqual || market.Principal.Source != recipes.Input || step[5] != recipes.Input || new(big.Int).SetBytes(step[6:33]).Cmp(market.Principal.Value) != 0 || step[37] != recipes.Literal {
-			continue
-		}
-		value := new(big.Int).SetBytes(step[38:65])
-		if value.Cmp(observed.MaxPrincipal) < 0 {
-			observed.MaxPrincipal = value
+	if market.Principal.Source == recipes.Input && market.Principal.Value.IsUint64() {
+		if maximum := inputCap(recipe, market.Principal.Value.Uint64()); maximum != nil {
+			observed.MaxPrincipal = minInt(observed.MaxPrincipal, maximum)
 		}
 	}
 	return observed, nil
@@ -94,6 +90,9 @@ func observePolicy(ctx context.Context, chain provider.Reader, snapshot provider
 		return observation{}, err
 	}
 	ceiling := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+	if market.MaxPrincipal != nil {
+		ceiling = minInt(ceiling, market.MaxPrincipal)
+	}
 	return observation{Market: market, Budget: budget, MinimumYield: minimum, AvailableCash: cash, MaxPrincipal: ceiling}, nil
 }
 

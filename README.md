@@ -61,6 +61,8 @@ The Merkle 3F solver retries uncertain offer submissions with the original nonce
 New offers use random positive 63-bit nonces to fit 3F's off-chain storage.
 Unconfirmed nonces wider than 64 bits are cleared when no matching API offer exists.
 Definite initial rejections release the intent; accepted or still-uncertain submissions remain tracked.
+The optional Base integration sends CCTP relays only in `send` mode. See
+[remote-chain requirements](docs/THREEF-MERKLE.md#other-chains).
 
 All solvers expose a pluggable
 **strategy** — the built-in `default` or an external `webhook` you run; see

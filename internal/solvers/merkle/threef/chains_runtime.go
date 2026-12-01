@@ -14,6 +14,7 @@ import (
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
 
 	vschain "github.com/symbioticfi/vault-solver/internal/chain"
+	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/signer"
 	"github.com/symbioticfi/vault-solver/internal/txmanager"
 )
@@ -82,19 +83,22 @@ func newRemoteChain(ctx context.Context, cfg chainConfig, account common.Address
 	if domain != fund.Domain {
 		return nil, errors.Errorf("chain %d is CCTP domain %d, but the fund recipe burns towards domain %d", cfg.ChainID, domain, fund.Domain)
 	}
-	used := func(ctx context.Context, nonce common.Hash) (bool, error) {
-		return usedNonce(ctx, client, nil, transmitter, nonce)
+	var relay *relayer
+	if send != nil {
+		relay = newRelayer(transmitter, send, func(ctx context.Context, nonce common.Hash) (bool, error) {
+			return usedNonce(ctx, client, nil, transmitter, nonce)
+		})
 	}
 	return &remoteChain{
 		id: cfg.ChainID, account: account, manager: manager, asset: mint.FundingAsset, tokenMessenger: fund.TokenMessenger, transmitter: transmitter,
 		ethereum: ethereumReads, client: client, attestations: api,
-		transit: newTransit(manager, sourceDomain, fund.Domain), relayer: newRelayer(transmitter, send, used), scanWindow: cfg.burnScanWindow,
+		transit: newTransit(manager, sourceDomain, fund.Domain), relayer: relay, scanWindow: cfg.burnScanWindow,
 	}, nil
 }
 
 // openRemoteChain dials the chain and builds the transaction manager its relays go through: the
 // process signer sends there under its own nonce sequence. The caller starts the manager.
-func openRemoteChain(ctx context.Context, cfg chainConfig, account common.Address, fund fundRecipe, mint mintRecipe, ethereumReads ethereumChain, key signer.Signer, api attestations, log logr.Logger) (*remoteChain, *txmanager.Manager, error) {
+func openRemoteChain(ctx context.Context, cfg chainConfig, account common.Address, fund fundRecipe, mint mintRecipe, ethereumReads ethereumChain, key signer.Signer, api attestations, send bool, log logr.Logger) (*remoteChain, *txmanager.Manager, error) {
 	client, err := vschain.Dial(ctx, []string{cfg.RPCURL}, "", protocolio.StandardMulticall3, 0)
 	if err != nil {
 		// The URL may carry a provider key, so the dial error is not wrapped.
@@ -103,19 +107,24 @@ func openRemoteChain(ctx context.Context, cfg chainConfig, account common.Addres
 	if id := client.ChainID(); !id.IsUint64() || id.Uint64() != cfg.ChainID {
 		return nil, nil, errors.Errorf("chains[%d].rpcUrl serves chain %s", cfg.ChainID, id)
 	}
-	log = log.WithValues("chainId", cfg.ChainID)
-	sender := txmanager.New(client, key, client.ChainID(), txmanager.Config{Confirmations: cfg.Confirmations, MaxFeeGwei: cfg.MaxFeeGwei}, log)
-	if err := sender.Initialize(ctx); err != nil {
-		return nil, nil, errors.Errorf("chain %d transaction manager: %w", cfg.ChainID, err)
+	var sender *txmanager.Manager
+	var submit func(context.Context, txmanager.Request) txmanager.Result
+	if send {
+		log = log.WithValues("chainId", cfg.ChainID)
+		sender = txmanager.New(client, key, client.ChainID(), txmanager.Config{Confirmations: cfg.Confirmations, MaxFeeGwei: cfg.MaxFeeGwei}, log)
+		if err := sender.Initialize(ctx); err != nil {
+			return nil, nil, errors.Errorf("chain %d transaction manager: %w", cfg.ChainID, err)
+		}
+		balance, err := client.BalanceAt(ctx, key.Address(), nil)
+		if err != nil {
+			return nil, nil, errors.Errorf("chain %d signer balance read: %w", cfg.ChainID, err)
+		}
+		if balance.Sign() == 0 {
+			log.Error(errors.Errorf("signer %s holds no native token on chain %d", key.Address().Hex(), cfg.ChainID), "3F relays cannot be paid for; bridged funds will not be delivered until the signer is funded")
+		}
+		submit = sender.Send
 	}
-	balance, err := client.BalanceAt(ctx, key.Address(), nil)
-	if err != nil {
-		return nil, nil, errors.Errorf("chain %d signer balance read: %w", cfg.ChainID, err)
-	}
-	if balance.Sign() == 0 {
-		log.Error(errors.Errorf("signer %s holds no native token on chain %d", key.Address().Hex(), cfg.ChainID), "3F relays cannot be paid for; bridged funds will not be delivered until the signer is funded")
-	}
-	remote, err := newRemoteChain(ctx, cfg, account, fund, mint, ethereumReads, client, api, sender.Send)
+	remote, err := newRemoteChain(ctx, cfg, account, fund, mint, ethereumReads, client, api, submit)
 	if err != nil {
 		return nil, nil, errors.Errorf("chain %d: %w", cfg.ChainID, err)
 	}
@@ -164,6 +173,10 @@ func (c *remoteChain) observe(ctx context.Context) (remoteCash, *big.Int, error)
 	if err != nil {
 		return remoteCash{}, nil, err
 	}
-	c.relayer.relay(ctx, deliverable)
+	if c.relayer != nil {
+		c.relayer.relay(ctx, deliverable)
+	} else if len(deliverable) > 0 {
+		observability.Log(ctx).V(1).Info("3F relays ready in simulate mode", "chainId", c.id, "count", len(deliverable))
+	}
 	return remoteCash{Manager: balance, Transit: inTransit, Committed: new(big.Int)}, block, nil
 }

@@ -10,6 +10,8 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/symbioticfi/merkle-executor/sdk/provider"
+	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 )
 
 // fakeChain answers reads by target and calldata prefix, at one expected block.
@@ -40,6 +42,13 @@ func (f *fakeChain) CallContract(_ context.Context, msg ethereum.CallMsg, block 
 		return answer(msg)
 	}
 	return nil, errors.New("unexpected read")
+}
+
+func (f *fakeChain) CallContractWithCode(ctx context.Context, msg ethereum.CallMsg, block *big.Int, code []byte) ([]byte, error) {
+	if len(code) == 0 {
+		f.t.Fatal("missing code override")
+	}
+	return f.CallContract(ctx, msg, block)
 }
 
 func (f *fakeChain) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
@@ -110,34 +119,48 @@ func TestTransmitterDomainAndUsedNonce(t *testing.T) {
 	}
 }
 
-type revertError struct{ data string }
-
-func (revertError) Error() string    { return "execution reverted" }
-func (revertError) ErrorCode() int   { return 3 }
-func (r revertError) ErrorData() any { return r.data }
-
 func TestEligibleOnChain(t *testing.T) {
 	manager, request := common.HexToAddress("0x3a3a"), common.HexToAddress("0x5555")
-	market := mintMarket{Policy: common.HexToAddress("0x4444")}
+	market := mintMarket{
+		Policy: common.HexToAddress("0x4444"), Asset: common.HexToAddress("0x1111"),
+		UnderlyingAsset: common.HexToAddress("0x2222"),
+	}
+	budget := policyABI.PackRemainingAssets(market.Asset, market.UnderlyingAsset)
+	wantCall := policyMulticall.PackAggregate3([]multicall3.Multicall3Call3{
+		{Target: market.Policy, CallData: budget},
+		{Target: market.Policy, AllowFailure: true, CallData: policyABI.PackConsume(request, big.NewInt(1), big.NewInt(1))},
+		{Target: market.Policy, CallData: budget},
+	})
 	for _, tc := range []struct {
 		name         string
+		charged      uint64
+		reverted     bool
 		err          error
 		wantEligible bool
 		wantVerdict  bool
 	}{
-		{"policy accepts", nil, true, false},
-		{"policy reverts", revertError{"0x08c379a0"}, false, true},
-		{"rpc failure is not a verdict", errors.New("rpc down"), false, false},
+		{"policy charges the selected pair", 1, false, nil, true, false},
+		{"policy charges a different pair", 0, false, nil, false, true},
+		{"policy reverts", 0, true, nil, false, true},
+		{"rpc failure is not a verdict", 0, false, errors.New("rpc down"), false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			chain := &fakeChain{t: t, block: big.NewInt(9)}
-			chain.on(market.Policy, policyABI.PackConsume(request, big.NewInt(1), big.NewInt(1)), func(msg ethereum.CallMsg) ([]byte, error) {
-				if msg.From != manager {
-					t.Errorf("consume simulated from %s, want the manager", msg.From.Hex())
+			chain.on(manager, wantCall, func(msg ethereum.CallMsg) ([]byte, error) {
+				if msg.From != manager || !bytes.Equal(msg.Data, wantCall) {
+					t.Fatalf("wrong policy eligibility call: %+v", msg)
 				}
-				return nil, tc.err
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return policyMulticall.GetABI().Methods["aggregate3"].Outputs.Pack([]multicall3.Multicall3Result{
+					{Success: true, ReturnData: word(100)},
+					{Success: !tc.reverted},
+					{Success: true, ReturnData: word(100 - tc.charged)},
+				})
 			})
-			err := eligibleOnChain(t.Context(), chain, chain.block, manager, market, request, big.NewInt(19000))
+			pin := provider.Snapshot{Account: manager, BlockNumber: chain.block}
+			err := eligibleOnChain(t.Context(), chain, []byte{1}, pin, market, request, big.NewInt(19000))
 			if (err == nil) != tc.wantEligible || errors.Is(err, errIneligible) != tc.wantVerdict {
 				t.Fatalf("err = %v", err)
 			}

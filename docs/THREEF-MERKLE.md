@@ -54,9 +54,12 @@ expect.
   its portal alias. A won request takes three transactions: the fund recipe burns USDC
   on Ethereum through CCTP, the signer delivers it on the chain (`receiveMessage`), and
   the mint recipe sends one portal deposit that mints from the manager's balance.
-- **The signer needs native token on that chain** for the delivery. It is the only
-  transaction sent there; `maxFeeGwei` caps its fee and `confirmations` (default 1) is
-  how deep it must be. Startup logs an error when the balance is zero.
+- In `send` mode the signer needs native token on that chain for delivery.
+  `maxFeeGwei` caps the relay fee and `confirmations` (default 1) sets confirmation depth.
+  Startup logs an error when the balance is zero.
+- The remote RPC must support `eth_call` code overrides for the read-only policy
+  eligibility check. The solver checks each bid against the request's collateral budget
+  and the committed mint recipe's cap.
 - Offers on every chain are sized from one ledger of the shared funding token, so the
   same USDC is not promised twice. If a chain's RPC, its 3F route or Circle cannot be
   read, offers in that token are left as they are on every chain until it can; offers in
@@ -88,7 +91,7 @@ inner input layout. For on-chain amounts it supplies only the request and record
 the expected authorization amounts as result witnesses checked by the SDK's full
 transaction simulation. Dynamic collateral pairs come from pending auction metadata
 and are attested by the policy before use.
-Mode defaults to `simulate`; switch to `send` to authorize offers and mint execution.
+Mode defaults to `simulate`. Switch to `send` to authorize offers, mint execution and CCTP relays.
 One configuration selects one executor and BF/default account. The configured policy and 3F auction catalog supply the offer funding pairs;
 position-manager and collateral-token reads resolve their underlying assets.
 The recipe supplies execution bindings for request/principal/yield Inputs. Inactive groups

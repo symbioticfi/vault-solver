@@ -157,6 +157,23 @@ func TestRemoteChainObserve(t *testing.T) {
 	}
 }
 
+func TestRemoteChainObserveInSimulateMode(t *testing.T) {
+	f := newRuntimeFixture(t)
+	remote, err := newRemoteChain(t.Context(), f.cfg, runtimeAccount, f.fund, f.mint, f.ethereum, f.remote, f.api, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ethereum.block, f.remote.block = big.NewInt(200), big.NewInt(9000)
+	burned := burnLog(t, 150, runtimeAccount, realManager, 6, 749291445)
+	burned.TxHash = realBurnTx
+	f.ethereum.logs = []types.Log{burned}
+	f.api.messages[realBurnTx] = []attestedMessage{{Message: common.FromHex(realMessage), Attestation: []byte{1}, Complete: true}}
+	cash, _, err := remote.observe(t.Context())
+	if err != nil || cash.Transit.Int64() != 749291445 || remote.relayer != nil {
+		t.Fatalf("simulate mode: cash %+v relayer %v err %v", cash, remote.relayer, err)
+	}
+}
+
 // A burn whose block is reorganised out before it is final must stop counting as in transit.
 func TestRemoteChainObserveDropsReorganisedBurn(t *testing.T) {
 	f := newRuntimeFixture(t)

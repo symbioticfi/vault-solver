@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/symbioticfi/merkle-executor/sdk/keeper"
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 
@@ -48,6 +49,7 @@ func newProviderChain(t *testing.T, account, manager, policy, asset, token, mess
 	}
 	deadline := providerNow.Add(2 * time.Hour).Format(time.RFC3339)
 	f.client.offers = []threef.OfferDto{{Maker: manager.Hex(), Status: "AWAITING_MINT", ExecutionMode: "PUSH", RequestId: f.request.Hex(), MintDeadline: *threef.NewNullableString(&deadline)}}
+	f.remote.on(f.request, requestABI.PackAsset(), func(ethereum.CallMsg) ([]byte, error) { return addressWord(asset), nil })
 	f.remote.on(asset, tokenABI.PackBalanceOf(manager), func(ethereum.CallMsg) ([]byte, error) { return word(uint64(f.balance)), nil })
 	f.remote.on(f.request, requestABI.PackMintAuthorization(manager), func(ethereum.CallMsg) ([]byte, error) {
 		return append(word(uint64(f.principal)), word(uint64(f.yield))...), nil
@@ -158,11 +160,34 @@ func mustDeposits(t *testing.T, f *providerChain, fixture baseRecipeFixture) []p
 	return deposits
 }
 
+type fundingRecipeChain struct {
+	offerTestChain
+
+	runtime fakeEthereum
+	account common.Address
+}
+
+func (c fundingRecipeChain) CallContract(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+	if *msg.To == c.account || *msg.To == c.logs[0].Address {
+		return c.offerTestChain.CallContract(ctx, msg, block)
+	}
+	return c.runtime.CallContract(ctx, msg, block)
+}
+
+func (c fundingRecipeChain) FilterLogs(ctx context.Context, query ethereum.FilterQuery) ([]types.Log, error) {
+	if slices.Contains(query.Addresses, c.logs[0].Address) {
+		return c.offerTestChain.FilterLogs(ctx, query)
+	}
+	return c.runtime.FilterLogs(ctx, query)
+}
+
 func TestFundProvider(t *testing.T) {
 	fixture, recipe, tree := loadFundRecipe(t)
 	usdc, messenger := common.HexToAddress("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"), common.HexToAddress("0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d")
-	executor := common.HexToAddress("0x10")
-	snapshot := provider.Snapshot{BlockNumber: big.NewInt(200), Account: fixture.Account, Executor: executor}
+	executor, mintExecutor, caller := common.HexToAddress("0x10"), common.HexToAddress("0x11"), common.HexToAddress("0x12")
+	mint, mintRecipe, mintTree := loadBaseRecipe(t)
+	published := recipeTestChain(t, mintExecutor, caller, fixture.Account, mint.RecipeHash, mintRecipe, mintTree, nil)
+	snapshot := provider.Snapshot{BlockNumber: published.header.Number, Account: fixture.Account, Executor: executor, Caller: caller}
 	market := testMarket()
 	market.Account, market.Asset = fixture.Account, usdc
 	ethereumRequest := common.HexToAddress("0x2000000000000000000000000000000000000002")
@@ -178,6 +203,12 @@ func TestFundProvider(t *testing.T) {
 		// The request needs 500; 100 is there. Ethereum holds 1000.
 		{"bridges what the won request lacks", func(f *providerChain, _ *fakeClient) { f.balance = 100 }, 400, "", false, false},
 		{"what is there already covers it", func(*providerChain, *fakeClient) {}, 0, "needs 500 for its won requests and has 700 there", false, false},
+		{"an oversized authorization is not fundable", func(f *providerChain, _ *fakeClient) {
+			f.balance, f.principal = 0, 20_000_001
+		}, 0, "needs 0 for its won requests", false, false},
+		{"the exact mint cap can be funded", func(f *providerChain, _ *fakeClient) {
+			f.balance, f.principal = 19_999_900, 20_000_000
+		}, 100, "", false, false},
 		{"never takes cash an accepted Ethereum mint needs", func(f *providerChain, eth *fakeClient) {
 			f.balance = 100
 			won := testOffer(market, 1, "AWAITING_MINT", "900")
@@ -195,6 +226,10 @@ func TestFundProvider(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProviderChain(t, fixture.Account, fixture.Manager, fixture.Policy, baseRecipeUSDC, usdc, messenger)
+			f.ethereum.block = snapshot.BlockNumber
+			f.offers.remote.ethereum = fundingRecipeChain{offerTestChain: published, runtime: f.ethereum, account: fixture.Account}
+			f.offers.mintExecutor = mintExecutor
+			f.offers.workflow.planner = &keeper.Planner{}
 			f.ethereum.on(usdc, tokenABI.PackBalanceOf(fixture.Account), func(ethereum.CallMsg) ([]byte, error) { return word(1000), nil })
 			// The recipe's one funding source is not answered here, so Ethereum funds its idle 1000.
 			eth := &fakeClient{}

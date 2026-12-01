@@ -535,6 +535,49 @@ func TestOfferSizingCountsRecipeFundingSources(t *testing.T) {
 	}
 }
 
+func TestOfferSizingHonorsCommittedMintCap(t *testing.T) {
+	for _, tc := range []struct {
+		reserved string
+		want     string
+	}{
+		{"", "40000"},
+		{"15000", "25000"},
+		{"40000", ""},
+	} {
+		t.Run("reserved="+tc.reserved, func(t *testing.T) {
+			w, client, data := offerPassFixture(t)
+			data.markets[0].MaxPrincipal = big.NewInt(40000)
+			request := common.HexToAddress("0x1000000000000000000000000000000000000001")
+			auctions := []threef.AuctionDto{testAuction(data.market, 1, request)}
+			auctions[0].AdditionalProperties[exactMaxRateKey] = "1000"
+			if tc.reserved != "" {
+				auctions = append(auctions, testAuction(data.market, 2, request))
+				client.offers = []threef.OfferDto{testOffer(data.market, 2, "AWAITING_MINT", tc.reserved)}
+			}
+			base := eligibilityReads(t, data.pin, data.recipe, data.tree, func(ethereum.CallMsg) error { return nil })
+			chain := readFunc(func(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+				switch {
+				case *msg.To == data.market.Asset:
+					return word(100000), nil
+				case *msg.To == data.market.Policy && bytes.HasPrefix(msg.Data, policySchema.Methods["remainingAssets"].ID):
+					return word(100000), nil
+				}
+				return base(ctx, msg, block)
+			})
+			if err := w.evaluate(t.Context(), chain, data.pin, data.markets, auctions, client.offers, nil); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(client.created) != 0 {
+					t.Fatalf("unexpected offer after the cap was reached: %+v", client.created)
+				}
+			} else if len(client.created) != 1 || client.created[0].Amount != tc.want {
+				t.Fatalf("offers = %+v, want one for %s", client.created, tc.want)
+			}
+		})
+	}
+}
+
 // lensChain is a pinned reader whose RPC also runs the SDK's prefix lens.
 type lensChain struct {
 	readFunc

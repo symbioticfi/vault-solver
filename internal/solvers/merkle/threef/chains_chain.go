@@ -2,21 +2,20 @@ package threef
 
 import (
 	"context"
-	"fmt"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
-	vschain "github.com/symbioticfi/vault-solver/internal/chain"
+	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 )
 
 // chainReads is what the solver reads from another chain.
 type chainReads interface {
 	provider.Reader
+	provider.CodeOverrideReader
 	receiptReader
 	HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error)
 	CodeAt(ctx context.Context, account common.Address, block *big.Int) ([]byte, error)
@@ -94,24 +93,40 @@ func usedNonce(ctx context.Context, chain provider.Reader, block *big.Int, trans
 	return used.Sign() != 0, nil
 }
 
-// eligibleOnChain asks the policy on the other chain whether the manager may mint this request: a
-// read-only consume of one unit from the manager. Success means the policy knows the request and
-// its pair has budget. The Ethereum check through the account capability does not apply there: the
-// manager is not a MerkleAccount.
-func eligibleOnChain(ctx context.Context, chain provider.Reader, block *big.Int, manager common.Address, market mintMarket, request common.Address, minimum *big.Int) error {
+var policyMulticall = multicall3.NewMulticall3()
+
+// Simulate the manager's policy charge and both reads in one eth_call, so a request
+// passed by the policy can only be bid against the budget it actually debits.
+func eligibleOnChain(ctx context.Context, chain provider.CodeOverrideReader, code []byte, pin provider.Snapshot, market mintMarket, request common.Address, minimum *big.Int) error {
 	principal := big.NewInt(1)
-	_, err := chain.CallContract(ctx, ethereum.CallMsg{From: manager, To: &market.Policy, Data: policyABI.PackConsume(request, principal, minimumReturn(principal, minimum))}, block)
-	if err == nil {
-		return nil
+	budget := policyABI.PackRemainingAssets(market.Asset, market.UnderlyingAsset)
+	data := policyMulticall.PackAggregate3([]multicall3.Multicall3Call3{
+		{Target: market.Policy, CallData: budget},
+		{Target: market.Policy, AllowFailure: true, CallData: policyABI.PackConsume(request, principal, minimumReturn(principal, minimum))},
+		{Target: market.Policy, CallData: budget},
+	})
+	manager := pin.Account
+	raw, err := chain.CallContractWithCode(ctx, ethereum.CallMsg{From: manager, To: &manager, Data: data}, pin.BlockNumber, code)
+	if err != nil {
+		return readFailure("eligibility read for request "+request.Hex(), err)
 	}
-	// Only a revert carrying data is the policy's verdict; anything else fails the pass.
-	var reverted rpc.DataError
-	if errors.As(err, &reverted) && reverted.ErrorData() != nil {
-		detail := fmt.Sprintf("undecodable revert data %v", reverted.ErrorData())
-		if payload, _ := vschain.RevertData(err); payload != nil {
-			detail = reverts.Describe(payload)
-		}
-		return errors.Errorf("%w: policy consume for request %s reverted: %s", errIneligible, request.Hex(), detail)
+	result, err := policyMulticall.UnpackAggregate3(raw)
+	if err != nil || len(result) != 3 || !result[0].Success || !result[2].Success {
+		return errors.New("3f invalid policy eligibility simulation result")
 	}
-	return readFailure("eligibility read for request "+request.Hex(), err)
+	if !result[1].Success {
+		return errors.Errorf("%w: policy consume for request %s reverted: %s", errIneligible, request.Hex(), reverts.Describe(result[1].ReturnData))
+	}
+	before, err := policyABI.UnpackRemainingAssets(result[0].ReturnData)
+	if err != nil {
+		return errors.Errorf("3f eligibility budget before consume: %w", err)
+	}
+	after, err := policyABI.UnpackRemainingAssets(result[2].ReturnData)
+	if err != nil {
+		return errors.Errorf("3f eligibility budget after consume: %w", err)
+	}
+	if new(big.Int).Sub(before, after).Cmp(principal) != 0 {
+		return errors.Errorf("%w: request %s did not charge the selected budget", errIneligible, request.Hex())
+	}
+	return nil
 }
