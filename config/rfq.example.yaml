@@ -52,7 +52,7 @@ solvers:
       # Set true to serve quotes without polling/submitting awarded orders.
       quoteOnly: false
       backendUrl: ${RFQ_BACKEND_URL}   # RFQ backend base URL (host root; the client adds the /api/v1 prefix)
-      backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET  # env var NAME of the POST /quote shared secret
+      backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET  # env var NAME, or "internal" for private ingress
       listenAddr: ":42073"             # bind address for the quote HTTP server (POST /quote, /health, /docs)
       pollIntervalMs: 3000             # open-order polling interval and minimum nonce retry delay
       quoteTimeoutMs: 900              # per-quote bound; keep below the backend's RFQ_SOLVER_TIMEOUT_MS (1000)

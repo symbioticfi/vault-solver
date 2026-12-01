@@ -26,8 +26,8 @@ func (e *badRequestError) Unwrap() error { return e.err }
 
 // server is the filler's HTTP surface. It uses Huma so the OpenAPI 3.1 spec is generated from the
 // request/response types below and served at /openapi.json (+ /docs), with inbound validation done
-// against that schema. /quote is gated by the x-rfq-shared-secret header (the backend peer); the
-// filler is poll-only, so there is no push/notify endpoint.
+// against that schema. /quote verifies the backend's shared secret when configured.
+// The filler is poll-only, so there is no push/notify endpoint.
 type server struct {
 	sharedSecret string
 	quotes       *quoteService
@@ -202,7 +202,7 @@ func (s *server) handleQuote(ctx context.Context, in *quoteInput) (*quoteOutput,
 	return &quoteOutput{Status: http.StatusOK, Body: decision.response}, nil
 }
 
-// authorized constant-time-compares the shared secret header.
+// authorized constant-time-compares the shared secret header when configured.
 func (s *server) authorized(got string) bool {
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.sharedSecret)) == 1
+	return s.sharedSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.sharedSecret)) == 1
 }

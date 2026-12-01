@@ -18,6 +18,9 @@ A recipe whose caller is the RFQ Executor uses the direct path.
 Use [the example config](../config/rfq-merkle.example.yaml). Configure the RFQ
 `executor` and a `recipeExecutors: [...]` list. The first is the RFQ filler;
 the list contains the funding recipes.
+The example uses `backendSharedSecretEnv: "internal"` for an RFQ-backend-only
+listener. Use a secret environment variable name when the listener is exposed
+outside that network.
 The EOA must be an authorized caller of the RFQ Executor. The solver derives each
 payment connector from the original recipe's output-token approval using input 1,
 checks its account and output asset, and authenticates the recipe's on-chain caller.

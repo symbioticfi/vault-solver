@@ -100,6 +100,17 @@ func TestServer_QuoteAuth(t *testing.T) {
 	}
 }
 
+func TestServer_InternalQuotesRequireNoSharedSecret(t *testing.T) {
+	srv := testServer()
+	srv.sharedSecret = ""
+	h := srv.handler()
+	for _, secret := range []string{"", "old-secret"} {
+		if rr := do(t, h, http.MethodPost, "/quote", secret, validQuoteBody()); rr.Code != http.StatusOK {
+			t.Fatalf("internal quote = %d, want 200: %s", rr.Code, rr.Body.String())
+		}
+	}
+}
+
 func TestServer_QuoteOK(t *testing.T) {
 	rr := do(t, testServer().handler(), http.MethodPost, "/quote", testSecret, validQuoteBody())
 	if rr.Code != http.StatusOK {

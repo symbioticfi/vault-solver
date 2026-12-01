@@ -57,9 +57,12 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	if err != nil {
 		return nil, err
 	}
-	secret := os.Getenv(cfg.BackendSharedSecretEnv)
-	if secret == "" {
-		return nil, errors.Errorf("%s: backend shared secret env %q is empty", Name, cfg.BackendSharedSecretEnv)
+	var secret string
+	if cfg.BackendSharedSecretEnv != "internal" {
+		secret = os.Getenv(cfg.BackendSharedSecretEnv)
+		if secret == "" {
+			return nil, errors.Errorf("%s: backend shared secret env %q is empty", Name, cfg.BackendSharedSecretEnv)
+		}
 	}
 
 	chainID := deps.Chain.ChainID().Int64()

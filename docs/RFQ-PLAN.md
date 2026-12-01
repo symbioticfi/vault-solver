@@ -15,8 +15,9 @@ push path; orders are found exclusively by polling the backend.
 - **HTTP server** — `POST /quote` (backend fans out a swap request carrying the candidate per-adapter
   inventory snapshot in `adapters[]`; the filler prices it, applies a discount, selects the best
   adapter legs, and returns an `amountOut`), `GET /health`, and
-  the code-first OpenAPI surface (`/openapi.json`, `/openapi.yaml`, `/docs`). `/quote` is gated by an
-  `x-rfq-shared-secret` header (the backend peer). There is **no `/notify` endpoint**.
+  the code-first OpenAPI surface (`/openapi.json`, `/openapi.yaml`, `/docs`). `/quote` validates
+  `x-rfq-shared-secret` unless `backendSharedSecretEnv` is set to `"internal"` for a private listener.
+  There is **no `/notify` endpoint**.
 - **Poller** — every `pollInterval`, `GET /orders?filler=<executor>&orderStatus=open` from the
   backend, then drives each order through `queued → submitting → submitted → {filled|expired|failed}`.
 - **Execution** — builds `Executor.fill(Order, protocolSig, Swap[], DiscountSwapInput[], bytes)` and
@@ -391,7 +392,7 @@ solvers:
         name: default                                   #   "default" (in-process) | "webhook" (external decider)
         config: {}
       backendUrl: https://rfq-backend.example
-      backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET # env var NAME (secret never in config)
+      backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET # env var name, or "internal" for private ingress
       listenAddr: ":42073"                              # quote HTTP server (poll-only; no /notify)
       executor:             "0x…"                       # Executor (bot EOA is an authorized caller — setCallers allowlist)
       reactor:              "0x…"

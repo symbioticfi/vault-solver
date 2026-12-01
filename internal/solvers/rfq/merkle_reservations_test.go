@@ -226,7 +226,9 @@ func TestFactoryQuotesAuthenticateMerkleRouteWhileTransactionPending(t *testing.
 		http.Error(w, "unexpected backend lookup", http.StatusServiceUnavailable)
 	}))
 	defer backend.Close()
-	quoteText := strings.Replace(text, curator.URL, backend.URL, 1) + "quoteOnly: true\n"
+	t.Setenv("internal", "")
+	quoteText := strings.Replace(text, curator.URL, backend.URL, 1)
+	quoteText = strings.Replace(quoteText, "backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET", "backendSharedSecretEnv: internal", 1) + "quoteOnly: true\n"
 	if err := yaml.Unmarshal([]byte(quoteText), &node); err != nil {
 		t.Fatal(err)
 	}
@@ -241,11 +243,11 @@ func TestFactoryQuotesAuthenticateMerkleRouteWhileTransactionPending(t *testing.
 	if err := quoteOnly.merkle.Initialize(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if response := do(t, quoteOnly.server.handler(), http.MethodPost, "/quote", "test-secret", body); response.Code != http.StatusOK {
+	if response := do(t, quoteOnly.server.handler(), http.MethodPost, "/quote", "", body); response.Code != http.StatusOK {
 		t.Fatalf("quote-only recipe route = %d: %s", response.Code, response.Body.String())
 	}
 	body.TokenIn = common.HexToAddress("0xbad").Hex()
-	if response := do(t, quoteOnly.server.handler(), http.MethodPost, "/quote", "test-secret", body); response.Code != http.StatusNoContent {
+	if response := do(t, quoteOnly.server.handler(), http.MethodPost, "/quote", "", body); response.Code != http.StatusNoContent {
 		t.Fatalf("quote-only accepted unpermitted RWA = %d: %s", response.Code, response.Body.String())
 	}
 }
@@ -457,7 +459,7 @@ func TestNativeFactoryDoesNotConfigureMerkleTransactions(t *testing.T) {
 	manager := txmanager.New(client, signing, big.NewInt(1), txmanager.Config{Confirmations: 1025}, logr.Discard())
 	t.Setenv("RFQ_BACKEND_SHARED_SECRET", "test-secret")
 	var node yaml.Node
-	if err := yaml.Unmarshal([]byte(minimalConfig+oneAdapter), &node); err != nil {
+	if err := yaml.Unmarshal([]byte(minimalConfig+oneAdapter+"solverMode: internal\n"), &node); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
@@ -473,5 +475,8 @@ func TestNativeFactoryDoesNotConfigureMerkleTransactions(t *testing.T) {
 	}
 	if calls != 0 || !solver.RequiresTxManager(built) || solver.RequiresMerkleTxManager(built) {
 		t.Fatal("native RFQ configured the Merkle transaction manager")
+	}
+	if rr := do(t, built.(*Solver).server.handler(), http.MethodPost, "/quote", "", validQuoteBody()); rr.Code != http.StatusForbidden {
+		t.Fatalf("internal solver mode with a configured secret returned %d, want 403", rr.Code)
 	}
 }
