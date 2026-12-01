@@ -49,9 +49,13 @@ func TestChainsConfigDefaultsAndRoute(t *testing.T) {
 	if second.Confirmations != defaultChainConfirmations || second.bridgeCutoff != defaultBridgeCutoff {
 		t.Fatalf("second chain defaults = %+v", second)
 	}
-	// A chain without its own broker uses the solver's; one with it uses that.
+	// A chain without its own key or broker uses the solver's; one with them uses those.
+	second.APIKeyEnv, second.Broker = "", ""
+	if api := second.apiConfig(cfg); api.APIKeyEnv != cfg.APIKeyEnv || api.Broker != cfg.apiConfig().Broker || api.ChainID != 10 {
+		t.Fatalf("solver key and broker not inherited: %+v", api)
+	}
 	second.Broker = "0x00000000000000000000000000000000000000b1"
-	if api := second.apiConfig(cfg); api.Broker != common.HexToAddress(second.Broker) || api.ChainID != 10 {
+	if api := second.apiConfig(cfg); api.Broker != common.HexToAddress(second.Broker) {
 		t.Fatalf("chain broker not used: %+v", api)
 	}
 	if api := first.apiConfig(cfg); api.ChainID != 8453 || api.APIKeyEnv != "THREEF_BASE_API_KEY" || api.URL != cfg.URL || api.Broker != cfg.apiConfig().Broker {

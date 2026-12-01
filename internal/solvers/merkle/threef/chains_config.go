@@ -37,9 +37,10 @@ type chainConfig struct {
 	// FundExecutor and MintExecutor are RecipeExecutors on Ethereum.
 	FundExecutor string `yaml:"fundExecutor"`
 	MintExecutor string `yaml:"mintExecutor"`
-	APIKeyEnv    string `yaml:"apiKeyEnv"`
-	// Broker is the facilitator 3F registered for that chain's API key. Unset uses the solver's
-	// broker; 3F may instead register another address there, such as the manager itself.
+	// APIKeyEnv and Broker are the 3F API key for that chain and the facilitator it belongs to.
+	// Unset uses the solver's own: 3F serves every chain from one key unless it issues another,
+	// or registers another facilitator there, such as the manager itself.
+	APIKeyEnv         string `yaml:"apiKeyEnv"`
 	Broker            string `yaml:"broker"`
 	BridgeCutoff      string `yaml:"bridgeCutoff"`
 	BurnScanWindow    string `yaml:"burnScanWindow"`
@@ -52,11 +53,14 @@ type chainConfig struct {
 }
 
 func (c *chainConfig) apiConfig(parent config) apiConfig {
-	broker := parent.Broker
+	key, broker := parent.APIKeyEnv, parent.Broker
+	if c.APIKeyEnv != "" {
+		key = c.APIKeyEnv
+	}
 	if c.Broker != "" {
 		broker = c.Broker
 	}
-	return apiConfig{URL: parent.URL, APIKeyEnv: c.APIKeyEnv, Broker: common.HexToAddress(broker), ChainID: c.ChainID}
+	return apiConfig{URL: parent.URL, APIKeyEnv: key, Broker: common.HexToAddress(broker), ChainID: c.ChainID}
 }
 
 // validateChains normalizes cfg.Chains in place. Every recipe needs its own executor across the
@@ -113,7 +117,7 @@ func validateChains(cfg *config) error {
 			}
 			c.Broker = broker.Hex()
 		}
-		if !envName.MatchString(c.APIKeyEnv) {
+		if c.APIKeyEnv != "" && !envName.MatchString(c.APIKeyEnv) {
 			return errors.Errorf("%s is not an environment variable name", name("apiKeyEnv"))
 		}
 		for _, field := range []struct {

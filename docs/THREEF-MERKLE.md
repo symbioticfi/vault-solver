@@ -39,16 +39,16 @@ expect.
           policy: "0x..."         # ThreeFPolicy on that chain
           fundExecutor: "0x..."   # Ethereum RecipeExecutor, fund recipe
           mintExecutor: "0x..."   # Ethereum RecipeExecutor, mint recipe
-          apiKeyEnv: THREEF_BASE_API_KEY
           maxFeeGwei: 0.5
-          # broker: "0x..."       # only if 3F registered another facilitator for this key
+          # apiKeyEnv / broker: only if 3F issued another key or facilitator for this chain
 ```
 
 - 3F knows two addresses per API key: the facilitator the key belongs to (`broker`) and
-  the maker that mints. On that chain the maker is always `manager`. The facilitator is
-  the solver's `broker` unless the chain entry sets its own, for example when 3F
-  registers the manager itself as the facilitator there. Startup checks both against
-  what 3F reports for the key.
+  the maker that mints. On that chain the maker is always `manager`. The key and the
+  facilitator are the solver's own (`apiKeyEnv`, `broker`) unless the chain entry sets
+  others, for example when 3F registers the manager itself as the facilitator there.
+  Startup checks the facilitator and the maker against what 3F reports for the key on
+  that chain's route.
 - The account acts on that chain through `manager`, which it controls from Ethereum by
   its portal alias. A won request takes three transactions: the fund recipe burns USDC
   on Ethereum through CCTP, the signer delivers it on the chain (`receiveMessage`), and

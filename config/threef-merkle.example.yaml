@@ -31,7 +31,7 @@ solvers:
       #     policy: "0x00000000000000000000000000000000000000a2"       # ThreeFPolicy there
       #     fundExecutor: "0x00000000000000000000000000000000000000a3" # Ethereum executor, "Fund 3F on Base" recipe
       #     mintExecutor: "0x00000000000000000000000000000000000000a4" # Ethereum executor, "Mint 3F on Base" recipe
-      #     apiKeyEnv: THREEF_BASE_API_KEY
-      #     # broker: "0x..." # facilitator 3F registered for this key; defaults to the broker above
+      #     # apiKeyEnv and broker default to the ones above; set them only if 3F issued
+      #     # another key or registered another facilitator for this chain
       #     maxFeeGwei: 0.5 # fee cap for the bridge delivery the signer sends on that chain
       #     # confirmations: 1, bridgeCutoff: 40m, burnScanWindow: 168h, depositScanWindow: 3h
