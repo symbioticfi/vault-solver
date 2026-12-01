@@ -416,7 +416,8 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 	replies := make(chan reply, 2)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	requests := []quoteRequest{f.request("first-in-slot"), f.request("second-in-slot")}
+	// Each delivery path represents a separate round of borrower requests.
+	requests := []quoteRequest{f.request(t.Name() + "/first"), f.request(t.Name() + "/second")}
 	txCount := uint64(1)
 	if separate {
 		requests[1].VenueBitmap, requests[1].Debt, requests[1].Duration = "2", "4000000000", strconv.Itoa(7*86400)
@@ -448,6 +449,7 @@ func (f *forkEVM) signIn12SecondSlot(t *testing.T, timing Timing, separate bool)
 			}
 			var response quoteResponse
 			mustJSON(t, answer.body, &response)
+			equal(t, answer.request.QuoteID, response.QuoteID, "quote ID from this call")
 			q := f.quote(t, answer.request, response)
 			equal(t, slot.Add(timing.QuoteTTL).Unix(), q.Deadline.Int64(), "deadline from the signing slot")
 			digest := f.digest(t, q)

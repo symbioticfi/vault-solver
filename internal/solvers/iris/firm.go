@@ -3,7 +3,10 @@ package iris
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"maps"
 	"math/big"
+	"strconv"
 	"time"
 
 	"github.com/ethereum/go-ethereum/core/types"
@@ -22,6 +25,70 @@ type firmPlan struct {
 	candidate
 
 	call recipes.RoutedExecution
+}
+
+func (s *Solver) awaitFirmQuote(ctx context.Context, body quoteRequest, quote func(context.Context) (quoteResponse, error)) (quoteResponse, error) {
+	// The coordinator assigns a quote ID per call and the signature covers the loan terms.
+	keyBody := body
+	keyBody.QuoteID = ""
+	encoded, err := json.Marshal(keyBody)
+	if err != nil {
+		return quoteResponse{}, errors.Errorf("encode firm request key: %w", err)
+	}
+	key := string(encoded)
+	results := s.firmAttempts.DoChan(key, func() (any, error) {
+		if response, ok := s.recentFirmQuote(key); ok {
+			return response, nil
+		}
+		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.Timing.ResponseBudget)
+		defer cancel()
+		response, err := quote(work)
+		if err == nil {
+			s.rememberFirmQuote(key, response)
+		}
+		return response, err
+	})
+	select {
+	case result := <-results:
+		quoted, _ := result.Val.(quoteResponse)
+		quoted.QuoteID = body.QuoteID
+		return quoted, result.Err
+	case <-ctx.Done():
+		return quoteResponse{}, declineWith("deadline_missed", "waiting for signing: %v", context.Cause(ctx))
+	}
+}
+
+type confirmedFirmReply struct {
+	response quoteResponse
+	deadline uint64
+}
+
+func (s *Solver) recentFirmQuote(key string) (quoteResponse, bool) {
+	s.firmMu.Lock()
+	defer s.firmMu.Unlock()
+	reply, ok := s.firmReplies[key]
+	return reply.response, ok && s.cfg.Timing.fresh(time.Now(), reply.deadline)
+}
+
+func (s *Solver) rememberFirmQuote(key string, response quoteResponse) {
+	deadline, err := strconv.ParseUint(response.Deadline, 10, 64)
+	if err != nil {
+		return
+	}
+
+	s.firmMu.Lock()
+	defer s.firmMu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(s.firmReplies, func(_ string, reply confirmedFirmReply) bool {
+		return !s.cfg.Timing.fresh(now, reply.deadline)
+	})
+	if !s.cfg.Timing.fresh(now, deadline) || len(s.firmReplies) >= firmQueueSize {
+		return
+	}
+	if s.firmReplies == nil {
+		s.firmReplies = make(map[string]confirmedFirmReply)
+	}
+	s.firmReplies[key] = confirmedFirmReply{response: response, deadline: deadline}
 }
 
 func (s *Solver) firmQuote(ctx context.Context, r request, eligible []candidate) (quoteResponse, error) {
