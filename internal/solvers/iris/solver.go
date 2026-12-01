@@ -80,6 +80,8 @@ type Solver struct {
 	// The SDK worker prepares firm quotes; Iris owns their bond reservations.
 	firmQueue    *transaction.BatchQueue[[]candidate, firmPlan]
 	firmAttempts singleflight.Group
+	firmMu       sync.Mutex // Protects confirmed replies across HTTP handlers.
+	firmReplies  map[string]confirmedFirmReply
 	reservedMu   sync.Mutex
 	reservations []reservation
 }
@@ -450,24 +452,9 @@ func (s *Solver) serve(ctx context.Context, body quoteRequest, indicative bool) 
 	if indicative {
 		return s.quote(ctx, r, true)
 	}
-	// Retries of the same payload share their original transaction and bond.
-	// One HTTP connection closing must not cancel the signing attempt.
-	key, err := json.Marshal(body)
-	if err != nil {
-		return quoteResponse{}, errors.Errorf("encode firm request key: %w", err)
-	}
-	results := s.firmAttempts.DoChan(string(key), func() (any, error) {
-		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.Timing.ResponseBudget)
-		defer cancel()
+	return s.awaitFirmQuote(ctx, body, func(work context.Context) (quoteResponse, error) {
 		return s.quote(work, r, false)
 	})
-	select {
-	case result := <-results:
-		quoted, _ := result.Val.(quoteResponse)
-		return quoted, result.Err
-	case <-ctx.Done():
-		return quoteResponse{}, declineWith("deadline_missed", "waiting for signing: %v", context.Cause(ctx))
-	}
 }
 
 func writeJSON(ctx context.Context, w http.ResponseWriter, status int, body any) {

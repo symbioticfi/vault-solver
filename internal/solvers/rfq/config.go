@@ -55,8 +55,7 @@ type Config struct {
 	QuoteOnly bool
 	// BackendURL is the RFQ backend base URL (orders + discounts).
 	BackendURL string
-	// BackendSharedSecretEnv is the env var NAME holding the shared secret that authenticates the
-	// backend peer on /quote (the secret itself is read at startup, never stored here).
+	// BackendSharedSecretEnv names the /quote secret variable, or "internal" for network-only access.
 	BackendSharedSecretEnv string
 	// ListenAddr is the bind address for the quote HTTP server.
 	ListenAddr string

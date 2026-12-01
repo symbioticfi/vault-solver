@@ -107,6 +107,8 @@ Account and recipe identities come from local configuration and verified chain m
 It runs either in `external` mode (the open-source filler; quoting and filling scoped to the operator's
 own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts flow). The caller EOA
 must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted by the owner).
+`backendSharedSecretEnv` names the environment variable used to verify the `x-rfq-shared-secret`
+header on `POST /quote`. Set it to `"internal"` when the quote port is restricted by private network policy.
 Native mode uses the deployed Executor callback that executes its swap arrays;
 extra callback calls remain empty. Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
@@ -547,7 +549,9 @@ is returned, and Iris pulls the bond from the account at `take`.
   cover the route and simulation RPCs as well as propagation; a signature that is not ready
   before its slot starts is declined unsent (`slot_missed`).
   Iris checks canonical inclusion in the signing block and rechecks the block hash and
-  account signature before replying. The coordinator timeout must cover `timing.responseBudget`.
+  account signature before replying. Retries with the same request ID and loan terms
+  reuse a confirmed quote while its deadline is still fresh. The coordinator timeout must
+  cover `timing.responseBudget`.
 - `server.authHeader` and `server.authValueEnv` are required, because every firm request
   costs gas. Put the same header in the IRIS registry entry's `headers`.
 - Metrics: `iris_quote_requests_total{kind,outcome}` and `iris_quote_duration_seconds{kind}`.

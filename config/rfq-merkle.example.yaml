@@ -13,7 +13,7 @@ solvers:
   - name: rfq-filler
     config:
       backendUrl: ${RFQ_BACKEND_URL}
-      backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET
+      backendSharedSecretEnv: "internal" # Restrict the quote listener to RFQ backend ingress.
       listenAddr: ":42073"
       executor: "0x0000000000000000000000000000000000000010" # RFQ Executor with RecipeFill
       curator:
