@@ -247,6 +247,16 @@ executor: "not-an-address"
 	}
 }
 
+func TestParseConfig_InternalModeNeedsNoSharedSecret(t *testing.T) {
+	body := strings.ReplaceAll(minimalConfig, "backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET\n", "")
+	if _, err := parseCfg(t, body+"solverMode: internal\n"); err != nil {
+		t.Fatalf("internal RFQ config: %v", err)
+	}
+	if _, err := parseCfg(t, body+oneAdapter); err == nil || !strings.Contains(err.Error(), "backendSharedSecretEnv is required") {
+		t.Fatalf("external RFQ accepted missing secret configuration: %v", err)
+	}
+}
+
 func TestQuoteOnlyDoesNotStartExecution(t *testing.T) {
 	cfg, err := parseCfg(t, minimalConfig+"solverMode: internal\nquoteOnly: true\n")
 	if err != nil || !cfg.QuoteOnly {

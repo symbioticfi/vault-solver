@@ -226,7 +226,8 @@ func TestFactoryQuotesAuthenticateMerkleRouteWhileTransactionPending(t *testing.
 		http.Error(w, "unexpected backend lookup", http.StatusServiceUnavailable)
 	}))
 	defer backend.Close()
-	quoteText := strings.Replace(text, curator.URL, backend.URL, 1) + "quoteOnly: true\n"
+	t.Setenv("RFQ_BACKEND_SHARED_SECRET", "")
+	quoteText := strings.Replace(text, curator.URL, backend.URL, 1) + "quoteOnly: true\nsolverMode: internal\n"
 	if err := yaml.Unmarshal([]byte(quoteText), &node); err != nil {
 		t.Fatal(err)
 	}
@@ -241,11 +242,11 @@ func TestFactoryQuotesAuthenticateMerkleRouteWhileTransactionPending(t *testing.
 	if err := quoteOnly.merkle.Initialize(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if response := do(t, quoteOnly.server.handler(), http.MethodPost, "/quote", "test-secret", body); response.Code != http.StatusOK {
+	if response := do(t, quoteOnly.server.handler(), http.MethodPost, "/quote", "", body); response.Code != http.StatusOK {
 		t.Fatalf("quote-only recipe route = %d: %s", response.Code, response.Body.String())
 	}
 	body.TokenIn = common.HexToAddress("0xbad").Hex()
-	if response := do(t, quoteOnly.server.handler(), http.MethodPost, "/quote", "test-secret", body); response.Code != http.StatusNoContent {
+	if response := do(t, quoteOnly.server.handler(), http.MethodPost, "/quote", "", body); response.Code != http.StatusNoContent {
 		t.Fatalf("quote-only accepted unpermitted RWA = %d: %s", response.Code, response.Body.String())
 	}
 }

@@ -55,8 +55,7 @@ type Config struct {
 	QuoteOnly bool
 	// BackendURL is the RFQ backend base URL (orders + discounts).
 	BackendURL string
-	// BackendSharedSecretEnv is the env var NAME holding the shared secret that authenticates the
-	// backend peer on /quote (the secret itself is read at startup, never stored here).
+	// BackendSharedSecretEnv names the /quote shared secret for external solvers.
 	BackendSharedSecretEnv string
 	// ListenAddr is the bind address for the quote HTTP server.
 	ListenAddr string
@@ -87,6 +86,7 @@ type Config struct {
 	//   - external: never calls the internal-only discounts API; adapters are REQUIRED and scope quoting AND filling.
 	//   - internal: uses public discounts; adapters (optional) scope both quotes and fills.
 	//     Without a list, native adapters are discovered from the backend's discounts.
+	//     The quote listener relies on the private network policy for access control.
 	SolverMode string
 	// TokenPolicy scopes quoted input tokens and enforces single-route fills in permissioned mode.
 	TokenPolicy tokenpolicy.Policy
@@ -138,9 +138,6 @@ func parseConfig(node yaml.Node) (*Config, error) {
 	if raw.BackendURL == "" {
 		return nil, errors.New("backendUrl is required")
 	}
-	if raw.BackendSharedSecretEnv == "" {
-		return nil, errors.New("backendSharedSecretEnv is required")
-	}
 	executor, err := parse.Address(raw.Executor, "executor")
 	if err != nil {
 		return nil, err
@@ -148,6 +145,9 @@ func parseConfig(node yaml.Node) (*Config, error) {
 	mode := parse.OrDefault(raw.SolverMode, defaultSolverMode)
 	if mode != solverModeExternal && mode != solverModeInternal {
 		return nil, errors.Errorf("solverMode: must be %q or %q, got %q", solverModeExternal, solverModeInternal, mode)
+	}
+	if mode == solverModeExternal && raw.BackendSharedSecretEnv == "" {
+		return nil, errors.New("backendSharedSecretEnv is required")
 	}
 	tokenPolicy, err := tokenpolicy.Parse(raw.TokensToQuote, raw.PermissionedTokens)
 	if err != nil {

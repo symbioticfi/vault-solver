@@ -7,7 +7,7 @@
 # Provide secrets by env-var NAME (read at point of use, never in the parsed config):
 #   SOLVER_PRIVATE_KEY          — the caller EOA; must be an authorized caller of the Executor
 #                                 (the Executor `setCallers` allowlist), granted out-of-band by its owner
-#   RFQ_BACKEND_SHARED_SECRET   — shared secret authenticating the backend peer on POST /quote
+#   RFQ_BACKEND_SHARED_SECRET   — shared secret for POST /quote in external solver mode
 # ${VAR} fields are expanded from the environment at load time. Never commit a real key or endpoint.
 
 chain:
@@ -52,7 +52,7 @@ solvers:
       # Set true to serve quotes without polling/submitting awarded orders.
       quoteOnly: false
       backendUrl: ${RFQ_BACKEND_URL}   # RFQ backend base URL (host root; the client adds the /api/v1 prefix)
-      backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET  # env var NAME of the POST /quote shared secret
+      backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET  # env var NAME, required in external mode
       listenAddr: ":42073"             # bind address for the quote HTTP server (POST /quote, /health, /docs)
       pollIntervalMs: 3000             # open-order polling interval and minimum nonce retry delay
       quoteTimeoutMs: 900              # per-quote bound; keep below the backend's RFQ_SOLVER_TIMEOUT_MS (1000)
