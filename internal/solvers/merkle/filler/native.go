@@ -5,6 +5,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
+	"github.com/symbioticfi/merkle-executor/sdk/transaction"
 
 	"github.com/symbioticfi/vault-solver/internal/txmanager"
 )
@@ -19,6 +20,8 @@ func (e *Engine) AwaitNative(ctx context.Context) txmanager.Result {
 	switch {
 	case errors.Is(err, ErrLaneStopped):
 		return txmanager.Result{Outcome: txmanager.OutcomeTrackingStopped, Err: err}
+	case errors.Is(err, transaction.ErrBundleExpired):
+		return txmanager.Result{Outcome: txmanager.OutcomeSubmissionError, Err: err}
 	case err != nil:
 		return txmanager.Result{Outcome: txmanager.OutcomeAbandoned, Err: err}
 	case outcome == nil:
