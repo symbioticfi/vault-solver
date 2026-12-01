@@ -320,6 +320,7 @@ func TestFirmDeclineIsLogged(t *testing.T) {
 
 type delayedSigningHead struct {
 	*fakeChain
+
 	arrives time.Time
 	next    *types.Header
 }
