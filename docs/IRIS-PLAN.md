@@ -136,10 +136,11 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is Â
 
 - Deadline. The signature must be mined before the response, and the deadline must be
   about 120 s ahead when the coordinator reads the response. The solver targets the next
-  slot that the transaction can make: `inclusion = head timestamp + k * blockTime`, the
-  first slot at least `submitLead` from now, and signs `deadline = inclusion + 120 +
-  responseSlack`. The lead is rounded up to whole seconds and must cover the route and
-  simulation RPCs as well as propagation. The transaction is sent as soon as it is
+  block after the observed head when its slot leaves at least `submitLead` to prepare.
+  If the slot is too close or has passed, it waits for a new head before choosing the
+  deadline and bundle block together. The solver signs `deadline = inclusion + 120 +
+  responseSlack`. The lead is rounded up to whole seconds. It must be shorter than
+  `blockTime` and cover the route and simulation RPCs as well as propagation. The transaction is sent as soon as it is
   simulated; if the target slot has already started by then it is not sent at all
   (`slot_missed`), since it could only land late. A signature that lands a slot early is
   fine: the response is held until `deadline - 120 - responseSlack`, so the coordinator,
@@ -255,8 +256,9 @@ would bypass the allowance cap.
     receive distinct valid signatures from one transaction. A retry with the
     same request ID and loan terms receives the original digest and nonce while
     signing is running or the confirmed response is still fresh.
-    A separate fork regression mines only
-    the first 12-second slot and checks that both replies arrive within the 5-second window.
+    The fork regression checks both delivery paths in a 12-second slot and repeats
+    the multicall case with requests arriving just before the previous slot. It
+    checks that both replies arrive within the 5-second window.
 14. Recipe and keeper changes: unchanged refreshes skip discovery; `setRecipe` triggers it;
     a caller change keeps the old index and quotes decline until it is restored; a revoked
     AccessManager role declines quotes until it is granted again.

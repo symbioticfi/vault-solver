@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -315,4 +316,64 @@ func TestFirmDeclineIsLogged(t *testing.T) {
 	fails(t, err)
 	joined := strings.Join(logs, "\n")
 	ok(t, strings.Contains(joined, `"msg"="iris quote declined"`) && strings.Contains(joined, "invalid_request: requestId required"), joined)
+}
+
+type delayedSigningHead struct {
+	*fakeChain
+
+	arrives time.Time
+	next    *types.Header
+}
+
+func (c delayedSigningHead) HeaderByNumber(ctx context.Context, block *big.Int) (*types.Header, error) {
+	if c.next != nil && !time.Now().Before(c.arrives) {
+		return c.next, nil
+	}
+	return c.fakeChain.HeaderByNumber(ctx, block)
+}
+
+func TestFirmWindowTargetsTheBlockAfterItsSigningParent(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		headAge      time.Duration
+		nextSlot     time.Duration
+		wantSubmitBy time.Duration
+		wantBlock    uint64
+	}{
+		{"reachable next slot", 3 * time.Second, 9 * time.Second, 9 * time.Second, 101},
+		{"next slot too close", 11 * time.Second, time.Second, 13 * time.Second, 102},
+		{"next slot skipped", 11 * time.Second, 13 * time.Second, 25 * time.Second, 102},
+		{"head never advances", 11 * time.Second, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				chain := delayedSigningHead{
+					fakeChain: &fakeChain{head: &types.Header{Number: big.NewInt(100), Time: uint64(start.Add(-tc.headAge).Unix())}},
+					arrives:   start.Add(tc.nextSlot + 350*time.Millisecond),
+				}
+				if tc.nextSlot != 0 {
+					chain.next = &types.Header{Number: big.NewInt(101), Time: uint64(start.Add(tc.nextSlot).Unix())}
+				}
+				s := &Solver{chain: chain, cfg: Config{Timing: Timing{
+					BlockTime: 12 * time.Second, SubmitLead: 2 * time.Second,
+					QuoteTTL: 2 * time.Minute, DeadlineWindow: 5 * time.Second,
+				}}}
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				defer cancel()
+				window, err := s.openFirm(ctx)
+				if tc.wantBlock == 0 {
+					ok(t, errors.Is(err, context.DeadlineExceeded), "stale head wait must end with the quote context", err)
+					return
+				}
+				must(t, err)
+				equal(t, start.Add(tc.wantSubmitBy).Unix(), window.SubmitBy.Unix())
+				req, err := window.Build(ctx, []firmPlan{{call: recipes.RoutedExecution{
+					Call: recipes.ExecutorCall{Executor: common.Address{1}},
+				}}})
+				must(t, err)
+				equal(t, tc.wantBlock, req.Bundle.BlockNumber, "bundle target must match the planned slot")
+			})
+		})
+	}
 }

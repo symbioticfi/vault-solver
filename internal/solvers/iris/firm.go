@@ -137,19 +137,39 @@ func (s *Solver) firmQuote(ctx context.Context, r request, eligible []candidate)
 
 // openFirm chooses the quote deadline once the SDK grants the signing lane.
 func (s *Solver) openFirm(ctx context.Context) (transaction.BatchWindow[[]candidate, firmPlan], error) {
-	head, err := s.chain.HeaderByNumber(ctx, nil)
-	if err != nil {
-		return transaction.BatchWindow[[]candidate, firmPlan]{}, errors.Errorf("read head: %w", err)
+	timing := s.cfg.Timing
+	var head *types.Header
+	var slot time.Time
+	var deadline uint64
+	for {
+		parent, err := s.chain.HeaderByNumber(ctx, nil)
+		if err != nil {
+			return transaction.BatchWindow[[]candidate, firmPlan]{}, errors.Errorf("read head: %w", err)
+		}
+		if parent == nil || parent.Number == nil || !parent.Number.IsUint64() {
+			return transaction.BatchWindow[[]candidate, firmPlan]{}, errors.New("invalid signing head")
+		}
+		now := time.Now()
+		nextSlot := time.Unix(int64(parent.Time), 0).Add(timing.BlockTime)
+		inclusion, expiry := timing.schedule(now, parent.Time)
+		if inclusion == uint64(nextSlot.Unix()) {
+			head, slot, deadline = parent, nextSlot, expiry
+			break
+		}
+
+		// A later slot needs a fresh parent. Empty slots do not advance block numbers.
+		timer := time.NewTimer(max(nextSlot.Sub(now), timing.SubmitLead/10, time.Millisecond))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return transaction.BatchWindow[[]candidate, firmPlan]{}, ctx.Err()
+		}
 	}
-	if head == nil || head.Number == nil || !head.Number.IsUint64() {
-		return transaction.BatchWindow[[]candidate, firmPlan]{}, errors.New("invalid signing head")
-	}
-	inclusion, deadline := s.cfg.Timing.schedule(time.Now(), head.Time)
-	slot := time.Unix(int64(inclusion), 0)
-	windowEnds := slot.Add(s.cfg.Timing.DeadlineWindow)
+	windowEnds := slot.Add(timing.DeadlineWindow)
 	return transaction.BatchWindow[[]candidate, firmPlan]{
 		SubmitBy: slot,
-		BatchBy:  slot.Add(-s.cfg.Timing.SubmitLead / 2),
+		BatchBy:  slot.Add(-timing.SubmitLead / 2),
 		Prepare: func(ctx context.Context, eligible []candidate) (firmPlan, error) {
 			return s.planFirm(ctx, eligible, head, deadline)
 		},

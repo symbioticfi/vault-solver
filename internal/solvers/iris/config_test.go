@@ -73,6 +73,7 @@ func TestParseTimingRejects(t *testing.T) {
 	for _, timing := range []string{
 		"timing: {blockTime: 1500ms}",
 		"timing: {deadlineWindow: 3m}",
+		"timing: {blockTime: 12s, submitLead: 12s}",
 		"timing: {responseSlack: -1s}",
 	} {
 		_, err := decodeConfig(t, validConfig+timing+"\n")
