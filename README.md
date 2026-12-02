@@ -560,7 +560,9 @@ is returned, and Iris pulls the bond from the account at `take`.
   cover `timing.responseBudget`.
 - `server.authHeader` and `server.authValueEnv` are required, because every firm request
   costs gas. Put the same header in the IRIS registry entry's `headers`.
-- Metrics: `iris_quote_requests_total{kind,outcome}` and `iris_quote_duration_seconds{kind}`.
+- Metrics: `iris_quote_requests_total{kind,outcome}`, `iris_quote_duration_seconds{kind}`, and
+  `iris_quotes_taken_total`: Iris `Take` events naming the account as solver, read each refresh
+  from the process start on.
   `GET /ready` on the quote server is `503` while the transaction manager cannot accept the
   signature (not yet started, its nonce held by a strict send, or its queue full); `GET /healthz`
   is liveness only.
@@ -974,7 +976,7 @@ Bounded workflow dimensions:
 | LI.FI | `matched_order/admitted`, `order_processing/<result>`, `queue_drop/<stage>`, `fill/success` | Fill quantities and standing pair bounds are structured log fields; aggregate counts/freshness remain metrics |
 | UniswapX | `quote/<decision>`, `{exclusive,public}_order_poll/{ok,failed}`, `exclusive_obligation/{won,settled_in_time,missed}`, `fill/{success,failure,not_admitted,obsolete,declined}` | Quote/fill quantities are structured log fields. |
 | OEV | `auction/<decision>`, `bid/{enqueued,won,settled_success,settled_failed,would_bid,unresolved}`, `breaker/failure`, `state_refresh/success` | Native bid amounts use `asset="native"`; `kind` is the bid stage, including dry-run `would_bid` |
-| 3F | `offer/{success,error}`, `redeem/success`; state views are `targets`, `offers`, `active_requests`, `redeemable` | Observed offer principal/expected-return strings in logs; no token-address amount counter |
+| 3F | `offer/{success,error}`, `fill/success` (an offer 3F newly lists as `SUCCEEDED`), `redeem/success`; state views are `targets`, `offers`, `active_requests`, `redeemable` | Observed offer principal/expected-return strings in logs; no token-address amount counter |
 
 OEV `bid/unresolved` records a local settlement timeout, not a mutually exclusive terminal state. A later
 result also advances `settled_success` or `settled_failed`, so lifecycle dashboards must not reconcile
