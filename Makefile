@@ -342,7 +342,7 @@ test-merkle-funding-anvil: ## Replay shared-liquidity funding steps through the 
 .PHONY: test-iris-fork
 test-iris-fork: ## Run the IRIS solver end to end against a mainnet fork (needs ETH_RPC_URL_MAINNET)
 	@command -v anvil >/dev/null
-	go test -tags integration -run '^TestForkIris(EndToEnd|SignsBatchIn12SecondSlot)$$' -failfast -v -timeout 18m ./internal/solvers/iris
+	go test -tags integration -run '^TestForkIris(EndToEnd|SignsBatchIn12SecondSlot|SigningPayloads)$$' -failfast -v -timeout 18m ./internal/solvers/iris
 
 .PHONY: refresh-iris-fixture
 refresh-iris-fixture: ## Recompile the IRIS recipes with the curator UI (a curator-frontend checkout with pnpm install done)
