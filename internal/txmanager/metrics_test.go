@@ -478,3 +478,44 @@ func assertHistogramDuration(t *testing.T, observer prometheus.Observer, want ti
 	t.Helper()
 	metricstest.RequireHistogram(t, observer, 1, want.Seconds())
 }
+
+// Two senders on different chains share one registry, told apart by chain_id, so a revert alert
+// can name the chain.
+func TestMetricsPerChain(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	byChain := map[string]*Metrics{}
+	for _, chain := range []string{"1", "8453"} {
+		metrics, err := NewMetrics(prometheus.WrapRegistererWith(prometheus.Labels{"chain_id": chain}, reg))
+		if err != nil {
+			t.Fatalf("chain %s: %v", chain, err)
+		}
+		metrics.bindAccount(common.HexToAddress("0x5160"))
+		byChain[chain] = metrics
+	}
+	byChain["8453"].requests.WithLabelValues("cctp_relay", string(OutcomeReverted)).Inc()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reverted := 0
+	for _, family := range families {
+		for _, metric := range family.GetMetric() {
+			labels := map[string]string{}
+			for _, pair := range metric.GetLabel() {
+				labels[pair.GetName()] = pair.GetValue()
+			}
+			if labels["chain_id"] == "" {
+				t.Fatalf("%s has no chain_id: %v", family.GetName(), labels)
+			}
+			if family.GetName() == "solver_bot_txmanager_requests_total" && labels["outcome"] == "reverted" {
+				reverted++
+				if labels["chain_id"] != "8453" || metric.GetCounter().GetValue() != 1 {
+					t.Fatalf("revert recorded as %v", labels)
+				}
+			}
+		}
+	}
+	if reverted != 1 {
+		t.Fatalf("found %d reverted series, want 1", reverted)
+	}
+}

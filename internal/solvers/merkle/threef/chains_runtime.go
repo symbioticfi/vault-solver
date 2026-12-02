@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/go-errors/errors"
 	"github.com/go-logr/logr"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/symbioticfi/merkle-executor/sdk/protocolio"
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
 
@@ -98,7 +99,7 @@ func newRemoteChain(ctx context.Context, cfg chainConfig, account common.Address
 
 // openRemoteChain dials the chain and builds the transaction manager its relays go through: the
 // process signer sends there under its own nonce sequence. The caller starts the manager.
-func openRemoteChain(ctx context.Context, cfg chainConfig, account common.Address, fund fundRecipe, mint mintRecipe, ethereumReads ethereumChain, key signer.Signer, api attestations, send bool, log logr.Logger) (*remoteChain, *txmanager.Manager, error) {
+func openRemoteChain(ctx context.Context, cfg chainConfig, account common.Address, fund fundRecipe, mint mintRecipe, ethereumReads ethereumChain, key signer.Signer, api attestations, send bool, reg prometheus.Registerer, log logr.Logger) (*remoteChain, *txmanager.Manager, error) {
 	client, err := vschain.Dial(ctx, []string{cfg.RPCURL}, "", protocolio.StandardMulticall3, 0)
 	if err != nil {
 		// The URL may carry a provider key, so the dial error is not wrapped.
@@ -111,7 +112,15 @@ func openRemoteChain(ctx context.Context, cfg chainConfig, account common.Addres
 	var submit func(context.Context, txmanager.Request) txmanager.Result
 	if send {
 		log = log.WithValues("chainId", cfg.ChainID)
-		sender = txmanager.New(client, key, client.ChainID(), txmanager.Config{Confirmations: cfg.Confirmations, MaxFeeGwei: cfg.MaxFeeGwei}, log)
+		var metrics *txmanager.Metrics
+		if reg != nil {
+			// The same series as the Ethereum sender's, told apart by chain_id; they include the
+			// signer's balance on that chain.
+			if metrics, err = txmanager.NewMetrics(prometheus.WrapRegistererWith(prometheus.Labels{"chain_id": client.ChainID().String()}, reg)); err != nil {
+				return nil, nil, errors.Errorf("chain %d transaction metrics: %w", cfg.ChainID, err)
+			}
+		}
+		sender = txmanager.NewWithMetrics(client, key, client.ChainID(), txmanager.Config{Confirmations: cfg.Confirmations, MaxFeeGwei: cfg.MaxFeeGwei}, metrics, log)
 		if err := sender.Initialize(ctx); err != nil {
 			return nil, nil, errors.Errorf("chain %d transaction manager: %w", cfg.ChainID, err)
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 
 	"github.com/go-errors/errors"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/symbioticfi/merkle-executor/sdk/keeper"
 	"github.com/symbioticfi/merkle-executor/sdk/protocolio"
 	"github.com/symbioticfi/merkle-executor/sdk/provider"
@@ -236,7 +237,11 @@ func openChain(ctx context.Context, cfg config, chainCfg chainConfig, deps solve
 	if err := api.Identity(ctx, manager); err != nil {
 		return nil, nil, errors.Errorf("3F maker check: %w", err)
 	}
-	remote, sender, err := openRemoteChain(ctx, chainCfg, target.Account, fund, mint, deps.Chain, deps.Signer, attested, cfg.Mode == "send", deps.Log.WithName(Name))
+	var reg prometheus.Registerer
+	if deps.Metrics != nil {
+		reg = deps.Metrics.Registerer()
+	}
+	remote, sender, err := openRemoteChain(ctx, chainCfg, target.Account, fund, mint, deps.Chain, deps.Signer, attested, cfg.Mode == "send", reg, deps.Log.WithName(Name))
 	if err != nil {
 		return nil, nil, err
 	}

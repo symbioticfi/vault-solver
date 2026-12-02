@@ -139,8 +139,10 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 	}
 	log.Info("signer ready", "address", sgnr.Address().Hex())
 
+	// Transaction metrics carry the chain they are sent on, so alerts can tell chains apart.
+	chainMetrics := prometheus.WrapRegistererWith(prometheus.Labels{"chain_id": chainClient.ChainID().String()}, metrics.Registerer())
 	// Shared, nonce-serialized transaction sender.
-	txMetrics, err := txmanager.NewMetrics(metrics.Registerer())
+	txMetrics, err := txmanager.NewMetrics(chainMetrics)
 	if err != nil {
 		return err
 	}
@@ -223,7 +225,7 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 		if err := cfg.ValidateTxManager(); err != nil {
 			return errors.Errorf("invalid config %q: %w", configPath, err)
 		}
-		merkleMetrics, err := merkletransaction.NewMetrics(prometheus.WrapRegistererWithPrefix("solver_bot_merkle_", metrics.Registerer()))
+		merkleMetrics, err := merkletransaction.NewMetrics(prometheus.WrapRegistererWithPrefix("solver_bot_merkle_", chainMetrics))
 		if err != nil {
 			return errors.Errorf("register Merkle transaction metrics: %w", err)
 		}

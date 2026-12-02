@@ -607,8 +607,9 @@ Left:
 
 - [ ] Run it end to end: nothing here has met a deployed manager, policy or recipe.
 - [ ] Pick up the SDK retry after a revert (merkle-executor #81, vault-solver #352).
-- [ ] Gauges: USDC in transit, age of the oldest undelivered burn, the signer's native
-      balance on each chain. Traces and logs are in.
+- [x] The relay sender's transaction metrics, labelled `chain_id`, including the signer's
+      balance on that chain (`solver_bot_txmanager_account_balance_wei`).
+- [ ] Gauges: USDC in transit, age of the oldest undelivered burn. Traces and logs are in.
 - [ ] Deploy chart: chain RPC, chain API key, egress to the chain RPC and Circle.
 - [ ] Verify the remaining items against mainnet in simulate mode once deployed.
 
