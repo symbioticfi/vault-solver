@@ -64,6 +64,17 @@ func dynamicMintFixture(t *testing.T, computed bool) (provider.Snapshot, recipes
 	return provider.Snapshot{ChainID: big.NewInt(11155111), Account: doc.Target, BlockNumber: big.NewInt(10), Timestamp: 1000}, r, &recipes.Tree{Root: leaf.Hash, Leaves: []recipes.Leaf{leaf}}
 }
 
+func TestDynamicMintReadsResultPrincipalCap(t *testing.T) {
+	pin, recipe, tree := dynamicMintFixture(t, true)
+	step := append([]byte{recipes.LessOrEqual}, encodedValue(recipes.Result, 0).FillBytes(make([]byte, 32))...)
+	step = append(step, encodedValue(recipes.Literal, 30).FillBytes(make([]byte, 32))...)
+	recipe.Steps = append(recipe.Steps, step)
+	markets, err := inspect(pin, recipe, tree)
+	if err != nil || len(markets) != 1 || markets[0].MaxPrincipal == nil || markets[0].MaxPrincipal.Int64() != 30 {
+		t.Fatalf("result principal cap: markets=%+v err=%v", markets, err)
+	}
+}
+
 func TestDynamicMintReadsCommittedInputBindings(t *testing.T) {
 	pin, recipe, tree := dynamicMintFixture(t, false)
 	markets, err := inspect(pin, recipe, tree)
@@ -116,7 +127,7 @@ func TestDynamicMintResolvesAndAttestsPendingAuctionPair(t *testing.T) {
 					return requestABI.GetABI().Methods["mintAuthorization"].Outputs.Pack(big.NewInt(12), big.NewInt(5))
 				case pin.Account:
 					attested = true
-					return capabilitySchema.Methods["execute"].Outputs.Pack([]*big.Int{big.NewInt(50), new(big.Int), big.NewInt(49), big.NewInt(1), new(big.Int)})
+					return capabilitySchema.Methods["execute"].Outputs.Pack([]*big.Int{big.NewInt(50), new(big.Int), big.NewInt(49)})
 				default:
 					t.Fatal("unexpected call", msg.To)
 					return nil, nil

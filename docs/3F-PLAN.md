@@ -445,8 +445,10 @@ Tracked TODOs and known gaps — each a scoped follow-up; none block release.
 
 **Testing and observability:**
 - **Integration coverage.** `bridgefacilitator` unit coverage is ~16% — pure logic (EIP-712 golden+parity, default-strategy capacity/caps, config) is covered; the HTTP/on-chain paths (apiclient, chainreader, redeemer, Run loop) need an httptest-backed API mock + a simulated/forked chain backend.
-- **Metrics.** The shared bounded workflow families report `offer/{success,error}` and
-  `redeem/success` events. Token-address amount counters and their asset budget are removed;
+- **Metrics.** The shared bounded workflow families report `offer/{success,error}`,
+  `fill/success` and `redeem/success` events. A fill is an auction whose offer the 3F listing
+  newly shows `SUCCEEDED`; the first listing after start only records the funded offers, so a
+  restart counts nothing old. Token-address amount counters and their asset budget are removed;
   `offer submitted` logs retain exact atomic principal/expectedReturn, adapter and request identity.
   They do not establish deposit-token/decimal identity or exhaustive volume. The unchanged stage
   dashboard still consumes retired amount metrics and needs a separate migration.

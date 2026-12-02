@@ -19,6 +19,7 @@ const (
 	threeFStateTargets            = "targets"
 	threeFEventOffer              = "offer"
 	threeFEventRedeem             = "redeem"
+	threeFEventFill               = "fill"
 	targetRefreshOperation        = "target_refresh"
 	offerRefreshOperation         = "offer_refresh"
 	activeRequestRefreshOperation = "active_request_refresh"
@@ -50,6 +51,7 @@ func newThreeFMetrics(reg prometheus.Registerer, strategyName string) (*threeFMe
 		Events: []observability.WorkflowEventSpec{
 			{Event: threeFEventOffer, Outcomes: []string{"success", "error"}},
 			{Event: threeFEventRedeem, Outcomes: []string{"success"}},
+			{Event: threeFEventFill, Outcomes: []string{"success"}},
 		},
 		States: []string{
 			threeFStateOffers, threeFStateActiveRequests, threeFStateRedeemable, threeFStateTargets,
@@ -98,6 +100,13 @@ func (m *threeFMetrics) observeRedeemedRequests(count int) {
 		m.workflow.ObserveEventAt(
 			threeFEventRedeem, "success", float64(count), m.now(),
 		)
+	}
+}
+
+// observeFills counts offers 3F newly reports funded.
+func (m *threeFMetrics) observeFills(count int) {
+	if m != nil && count > 0 {
+		m.workflow.ObserveEventAt(threeFEventFill, "success", float64(count), m.now())
 	}
 }
 

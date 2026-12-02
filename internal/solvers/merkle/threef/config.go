@@ -16,8 +16,9 @@ const pollInterval = 15 * time.Second
 const operationTimeout = 30 * time.Second
 
 // defaultOfferExpiryBuffer is added to an auction's solve start when offerExpiryBuffer is unset: two
-// hours of solve-window slack, as the non-Merkle 3F solver uses, plus the two-hour mint lease.
-const defaultOfferExpiryBuffer = 4 * time.Hour
+// hours of solve-window slack, as the non-Merkle 3F solver uses. An offer only has to outlast its
+// acceptance; the mint window is separate and starts then.
+const defaultOfferExpiryBuffer = 2 * time.Hour
 
 type config struct {
 	Mode      string             `yaml:"mode"`
@@ -29,6 +30,11 @@ type config struct {
 	Broker    string             `yaml:"broker"`
 	// OfferExpiryBuffer is added to an auction's solve start to set an offer's expiration.
 	OfferExpiryBuffer string `yaml:"offerExpiryBuffer"`
+	// Chains adds 3F auctions on other chains, one entry per chain ID; empty leaves the solver on
+	// Ethereum only.
+	Chains []chainConfig `yaml:"chains"`
+	// AttestationURL is the Circle attestation API origin; required with Chains.
+	AttestationURL string `yaml:"attestationUrl"`
 
 	offerExpiryBuffer time.Duration
 }
@@ -67,6 +73,9 @@ func parseConfig(node yaml.Node) (config, error) {
 		return config{}, err
 	}
 	if err := validateAPIConfig(cfg.apiConfig()); err != nil {
+		return config{}, err
+	}
+	if err := validateChains(&cfg); err != nil {
 		return config{}, err
 	}
 	return cfg, nil

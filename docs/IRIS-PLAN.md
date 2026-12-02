@@ -298,6 +298,9 @@ the zero signature and the registry headers).
 - [x] Discovery and market index refresh.
 - [x] Quote flow: funding, simulation, send, confirmation.
 - [x] HTTP server, indicative endpoint, metrics.
+- [x] Count takes: each refresh reads Iris `Take` logs since the last one and counts those
+      naming the account (`iris_quotes_taken_total`). The coordinator never tells a solver it
+      won, so the chain is the only fill signal. Reservations still end at the deadline.
 - [x] Fork test with the real Iris (§8.1), on the curator UI's recipes.
 - [ ] Measure on-time confirmation through production builder routes after activation.
 - [x] Curator UI offer recipes: decoding, per-market limits, Morpho payloads, reservations.

@@ -65,8 +65,9 @@ type Solver struct {
 	signerAddr common.Address // the solver's own signer address (diagnostics only), set in factory
 	probe      signerProbe    // one-time (hash, sig) used to validate offer-signer authorization, set in factory
 	nonceSeq   atomic.Uint64
-	offers     *offerTracker // live (adapter, auction) offers and their principal (Run goroutine only)
-	targets    []Target      // current resolved snapshot; owned exclusively by the Run goroutine
+	offers     *offerTracker                     // live (adapter, auction) offers and their principal (Run goroutine only)
+	funded     map[common.Address]map[int64]bool // auctions each adapter's last listing showed funded (Run goroutine only)
+	targets    []Target                          // current resolved snapshot; owned exclusively by the Run goroutine
 	// targetsAuthoritative records whether targets covers the complete configured/discovered source.
 	// A partial refresh still installs its safe subset, but derived metric freshness must stay retained.
 	targetsAuthoritative bool
@@ -221,9 +222,13 @@ func (s *Solver) reconcileOffers(ctx context.Context, targets []Target) bool {
 			continue
 		}
 		live := make(map[int64]offerState)
+		funded := make(map[int64]bool)
 		for _, o := range offers {
 			offerLog := s.listedOfferLogger(observability.Log(ctx), t.Adapter, int64(o.AuctionId))
 			status := strings.ToUpper(strings.TrimSpace(o.Status))
+			if status == offerStatusSucceeded && o.AuctionId > 0 {
+				funded[int64(o.AuctionId)] = true
+			}
 			if offerStatusIgnored[status] {
 				observability.Decline(ctx, "offer_not_live", "offer status "+status)
 				continue // failed/not-accepted/cancelled offers aren't live coverage
@@ -291,8 +296,30 @@ func (s *Solver) reconcileOffers(ctx context.Context, targets []Target) bool {
 			}
 		}
 		s.offers.reconcileAdapter(t.Adapter, live)
+		s.observeFills(ctx, t.Adapter, funded)
 	}
 	return complete
+}
+
+// observeFills counts the auctions 3F newly lists as funded on adapter. The first listing after
+// start only records them, so a restart never counts an earlier fill.
+func (s *Solver) observeFills(ctx context.Context, adapter common.Address, funded map[int64]bool) {
+	if s.funded == nil {
+		s.funded = make(map[common.Address]map[int64]bool)
+	}
+	prev, listed := s.funded[adapter]
+	s.funded[adapter] = funded
+	if !listed {
+		return
+	}
+	count := 0
+	for auction := range funded {
+		if !prev[auction] {
+			count++
+			observability.Log(ctx).Info("3f offer funded", "adapter", adapter.Hex(), "auctionId", auction)
+		}
+	}
+	s.metrics.observeFills(count)
 }
 
 // adapterOffering tracks one adapter's liquidity/exposure snapshot for one offer pass.

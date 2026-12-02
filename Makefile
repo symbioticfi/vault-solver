@@ -43,6 +43,8 @@ RFQ_INTERNAL_OPENAPI_URL ?= https://swap.symbiotic.fi/api/v1/openapi-internal.js
 # extracts it via hack/scalar-openapi-extract.py (see that target).
 LIFI_OPENAPI_URL ?= https://order-dev.li.fi/docs
 UNISWAPX_OPENAPI_URL ?= https://raw.githubusercontent.com/Uniswap/uniswapx-service/main/swagger.json
+# Circle publishes one OpenAPI document (YAML) for the whole CCTP attestation API, v1 and v2.
+CIRCLE_ATTESTATION_OPENAPI_URL ?= https://developers.circle.com/openapi/cctp.yaml
 MORPHO_GRAPHQL_URL ?= https://api.morpho.org/graphql
 # RedStone's public Atom OEV integration guide — the only public contract-of-record for the OEV
 # WebSocket (the zod schema they shared directly is not published anywhere). The raw-markdown repo is
@@ -76,6 +78,10 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
             IThreeFPositionManager:3f/positionmanager IThreeFUnderlyingAsset:3f/underlyingasset \
             IRecipeCapability:merkle/recipecapability IThreeFPolicy:merkle/threefpolicy \
             AaveV4Liquidity:merkle/aavev4liquidity \
+            ThreeFPolicyPushMint:merkle/threefpolicypushmint \
+            OptimismPortal:opstack/portal \
+            TokenMessengerV2:cctp/tokenmessenger MessageTransmitterV2:cctp/messagetransmitter \
+            AccessManager:openzeppelin/accessmanager \
             LiquidLaneAdapter:liquidlane/adapter LiquidLaneConnector:liquidlane/connector \
             Executor:rfq/executor Reactor:rfq/reactor \
             LiquidLaneLifiExecutor:lifi/executor LiquidLaneUniswapXExecutor:uniswapx/executor \
@@ -85,7 +91,7 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
             AdaptiveCurveIrm:oev/irm MorphoOracle:oev/oracle \
             AggregatorV3:chainlink/aggregator \
             FrontendLiquidityLens:lens \
-            IrisBlm:iris/blm \
+            IrisBlm:iris/blm Iris:iris/core \
             ERC20:erc20 Multicall3:multicall3
 # The OEV contracts (Morpho + its AdaptiveCurve IRM + market oracle, RedStone
 # Executor, SymbioticOevSolver), the LI.FI input settler ABI, plus a minimal ERC20
@@ -95,6 +101,8 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
 # uses erc20.
 # api/abi/IrisBlm.json is hand-vendored to IBlm.bondRequirement(Quote) from iris-core
 # src/interfaces/IBlm.sol: IRIS ships no ABI artifact and the solver only reads the requirement.
+# api/abi/Iris.json is hand-vendored to the Take event of the deployed Iris contract (verified source on
+# Sourcify, mainnet 0x77310475712D7a127D694B3e9D186d9f4a423bd9): the solver only counts quotes taken.
 # api/abi/AaveV4Liquidity.json is hand-vendored from adapters
 # src/contracts/merkle-adapter/automations/liquidity/AaveV4Liquidity.sol to the three entries the funding
 # capacity reader uses: the source's own liquidity(spoke, reserveId, account) and the two Aave V4 reads it
@@ -104,6 +112,20 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
 # so it's in BINDINGS_V2 but not ABIS. The chain.Multicall transport packs/unpacks aggregate3 and does its
 # own eth_call. getCurrentBlockTimestamp is sourced from
 # https://github.com/mds1/multicall3/blob/main/src/Multicall3.sol for time-sensitive latest reads.
+# The 3F Base route's external contracts are deployed by third parties, so no local Foundry build has
+# them. Each ABI is hand-vendored to only the entries the solver uses, copied from the verified source:
+#   OptimismPortal        {depositTransaction, TransactionDeposited}: Sourcify, chain 1, OptimismPortal2
+#                         0x03863Ab7F64B733cFF85C8fF44a86601C568Ca70 (implementation of Base's portal).
+#   TokenMessengerV2      {depositForBurn (7 args), localMessageTransmitter, remoteTokenMessengers, DepositForBurn}: Sourcify,
+#                         chain 1, 0x555E272506C06e7E559d57418563742AFE363ec8 (same ABI on Base).
+#   MessageTransmitterV2  {receiveMessage, usedNonces, localDomain}: Sourcify, chain 1,
+#                         0xa30C41865729C248067704d4DB9F38385Cbe1186 (same ABI on Base's 0x7Db629f6...).
+#   AccessManager         {hasRole, ADMIN_ROLE, multicall, execute}: @openzeppelin/contracts 5.7.0
+#                         build/contracts/AccessManager.json (the adapters build does not compile it).
+#   ThreeFPolicyPushMint  {beginPushMint}: transcribed from ThreeFPolicy.sol at adapters
+#                         PR #56 (d556c6c), which no merged build has yet. Superseded once that PR merges:
+#                         add it to the IThreeFPolicy projection in hack/merkle-abi.jq, run
+#                         `make refresh-merkle-abi`, and delete this ABI and its binding.
 
 BIN     := bin/vault-solver
 PKG     := github.com/symbioticfi/vault-solver
@@ -178,6 +200,17 @@ refresh-lifi-openapi: ## Re-pull the LI.FI order-server OpenAPI spec (LIFI_OPENA
 .PHONY: refresh-uniswapx-openapi
 refresh-uniswapx-openapi: ## Re-pull the UniswapX order-pool OpenAPI spec
 	$(call refresh_openapi,$(UNISWAPX_OPENAPI_URL),openapi/uniswapx-service.openapi.json,cat)
+
+.PHONY: refresh-circle-attestation-openapi
+# Vendored verbatim as YAML (the drift check diffs it as text), so it skips refresh_openapi's jq gate.
+refresh-circle-attestation-openapi: ## Re-pull Circle's CCTP attestation API OpenAPI spec (CIRCLE_ATTESTATION_OPENAPI_URL=...)
+	@mkdir -p openapi
+	@set -euo pipefail; tmp="$$(mktemp openapi/.refresh.XXXXXX)"; \
+		trap 'rm -f "$$tmp"' EXIT; \
+		curl -fsSL --max-time 90 "$(CIRCLE_ATTESTATION_OPENAPI_URL)" > "$$tmp"; \
+		grep -q '^openapi:' "$$tmp"; \
+		grep -q '^paths:' "$$tmp"; \
+		mv "$$tmp" openapi/circle-attestation.openapi.yaml
 
 .PHONY: refresh-redstone-guide
 refresh-redstone-guide: ## Re-pull RedStone's public Atom OEV integration guide (REDSTONE_GUIDE_URL=...)
@@ -279,6 +312,11 @@ refresh-uniswapx-client: ## Generate the UniswapX order-pool client from the ven
 	$(call gen_openapi_client,$(UNISWAPX_NORMALIZED_SPEC),api/uniswapxservice,uniswapxservice,--additional-properties=useOneOfDiscriminatorLookup=true)
 	@rm -f $(UNISWAPX_NORMALIZED_SPEC)
 
+.PHONY: refresh-circle-attestation-client
+refresh-circle-attestation-client: ## Generate the Circle CCTP attestation API client from the vendored spec
+	@rm -f api/circleattestation/*.go
+	$(call gen_openapi_client,openapi/circle-attestation.openapi.yaml,api/circleattestation,circleattestation)
+
 .PHONY: refresh-morpho-graphql-client
 refresh-morpho-graphql-client: ## Generate the Morpho GraphQL client (genqlient) from the vendored schema + operations
 	@mkdir -p api/morphographql
@@ -291,7 +329,7 @@ refresh-morpho-graphql-client: ## Generate the Morpho GraphQL client (genqlient)
 	@gofmt -w api/morphographql/generated.go
 
 .PHONY: openapi-client
-openapi-client: refresh-3f-client refresh-rfq-client refresh-rfq-internal-client refresh-lifi-client refresh-uniswapx-client ## Generate all OpenAPI clients
+openapi-client: refresh-3f-client refresh-rfq-client refresh-rfq-internal-client refresh-lifi-client refresh-uniswapx-client refresh-circle-attestation-client ## Generate all OpenAPI clients
 
 .PHONY: graphql-client
 graphql-client: refresh-morpho-graphql-client ## Generate GraphQL clients
