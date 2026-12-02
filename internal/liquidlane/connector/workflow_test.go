@@ -1,12 +1,16 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"math/big"
 	"strings"
 	"testing"
 
+	ethereum "github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector/connectortest"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
@@ -84,6 +88,83 @@ func TestPrepareTakesConnectorPayment(t *testing.T) {
 			}
 			if inputs := recipeInputs(t, legs[0].Call.Data); legs[0].AmountOut.Int64() != tc.want || inputs[1].Int64() != tc.want {
 				t.Fatalf("payment = %s, recipe input = %s, want %d", legs[0].AmountOut, inputs[1], tc.want)
+			}
+		})
+	}
+}
+
+type settlementCashReader struct {
+	*connectortest.Chain
+
+	cash int64
+}
+
+func (r settlementCashReader) CallContract(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+	if msg.To != nil && *msg.To == tOut && bytes.Equal(msg.Data, tokenBinding.PackBalanceOf(r.ConnectorAccount)) {
+		return tokenBinding.GetABI().Methods["balanceOf"].Outputs.Pack(big.NewInt(r.cash))
+	}
+	return r.Chain.CallContract(ctx, msg, block)
+}
+
+func TestSettlementCompactsWhenCashCoversPayment(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cash      int64
+		reject    bool
+		wantSlots []bool // optional payload empty on each outer simulation
+	}{
+		{name: "cash equals payout", cash: 490, wantSlots: []bool{true}},
+		{name: "cash short by one", cash: 489, wantSlots: []bool{false}},
+		{name: "outer rejection retries full", cash: 490, reject: true, wantSlots: []bool{true, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, f := testWorkflow(t)
+			f.Chain.AmountOut = big.NewInt(500)
+			w.Chain = settlementCashReader{Chain: f.Chain, cash: tc.cash}
+			typ := func(name string) abi.Type { return connectortest.DeltaType(t, name) }
+			manage := abi.Arguments{{Type: typ("uint256")}, {Type: typ("bytes32[]")}, {Type: typ("uint256[][]")}}
+			binding := new(big.Int).Or(new(big.Int).Lsh(big.NewInt(36), 224), connectortest.DeltaOperand(recipes.Input, 1))
+			args, err := manage.Pack(connectortest.DeltaOperand(recipes.Result, 4), []common.Hash{f.Chain.ApprovalHash}, [][]*big.Int{{binding}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Keep the original approval, reads and signed swap. Add a disabled Manage
+			// before the swap so the assembled proof and payload can be omitted.
+			read := connectortest.DeltaOperand(recipes.Result, 1)
+			steps := append([][]byte(nil), f.Recipe.Steps[:4]...)
+			f.Chain.Recipe.Steps = append(steps, connectortest.DeltaBinary(t, recipes.Sub, read, read), append([]byte{recipes.Manage}, args...), f.Recipe.Steps[4])
+			f.Chain.RecipeHash, err = recipes.HashRecipe(f.Chain.Recipe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolved := 0
+			legs, err := w.PrepareLegs(t.Context(), []Request{testRequest()}, func(ctx context.Context, id, executor string) (*discounts.Resolved, error) {
+				resolved++
+				return resolveFixture(ctx, id, executor)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := 0
+			data, err := BuildSettlement(t.Context(), legs, func(legs []Prepared) ([]byte, error) {
+				values, err := recipeBinding.GetABI().Methods["execute"].Inputs.Unpack(legs[0].Call.Data[4:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				slots := values[3].([][]byte)
+				if index >= len(tc.wantSlots) || len(slots) != 3 || len(slots[0]) == 0 || (len(slots[1]) == 0) != tc.wantSlots[index] || len(slots[2]) == 0 {
+					t.Fatalf("unexpected approval, funding or swap payload on simulation %d, %d slots", index, len(slots))
+				}
+				f.Chain.OuterErr = nil
+				if index == 0 && tc.reject {
+					f.Chain.OuterErr = connectortest.Revert("CheckFailed()")
+				}
+				index++
+				outer := append(outerSelector[:], legs[0].Call.Data...)
+				return outer, w.Validate(t.Context(), outer, legs...)
+			})
+			if err != nil || resolved != 1 || f.Chain.OuterCalls != len(tc.wantSlots) || !bytes.Equal(data, f.Chain.OuterData) {
+				t.Fatalf("admission diverged from outer simulation: err=%v fetches=%d simulations=%d", err, resolved, f.Chain.OuterCalls)
 			}
 		})
 	}

@@ -168,7 +168,11 @@ func (p *fundProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 		return nil, chainNotReady(ctx, "bridge", fmt.Sprintf("chain %d needs %s for its won requests and has %s there and %s on its way; Ethereum can fund %s, of which %s is owed to accepted Ethereum mints",
 			c.remote.id, need, cash.Manager, cash.Transit, fundable, accepted))
 	}
-	return []provider.Output{{Inputs: map[uint]string{0: amount.String()}}}, nil
+	out := provider.Output{Inputs: map[uint]string{0: amount.String()}}
+	if idle.Cmp(amount) >= 0 {
+		out.CompactBefore = fund.BurnStep
+	}
+	return []provider.Output{out}, nil
 }
 
 // chainMintProvider supplies one mint recipe execution per admitted request. The keeper can

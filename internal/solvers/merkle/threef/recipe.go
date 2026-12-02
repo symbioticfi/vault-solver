@@ -34,6 +34,7 @@ type mintMarket struct {
 	Asset, UnderlyingAsset, Policy common.Address
 	Principal, Yield               recipes.Value
 	RequestInput                   uint
+	MintStep                       uint
 	MaxPrincipal                   *big.Int
 	// Requests are the requests of the auctions discovery found for this pair.
 	Requests map[common.Address]bool
@@ -149,6 +150,7 @@ func inspect(snapshot provider.Snapshot, recipe recipes.Recipe, tree *recipes.Tr
 				return nil, errors.New("3f mint requires a request input")
 			}
 			market.RequestInput = uint(request.Value.Uint64())
+			market.MintStep = slot.StepIndex
 			if market.Principal.Value.IsUint64() {
 				market.MaxPrincipal = valueCap(recipe, market.Principal.Source, market.Principal.Value.Uint64())
 			}

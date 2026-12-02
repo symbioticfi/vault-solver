@@ -296,7 +296,10 @@ from one offer row. Across every guarded group it uses the earliest eligible cur
 after full simulation. The completed plan is submitted without another simulation. Earlier requests for another funding pair
 or outside the current policy budget, yield floor or recipe cap are skipped so
 they cannot block a later eligible request.
-The SDK's full recipe simulation and owned submission checks remain mandatory. The account
+When idle cash covers the authorized Ethereum mint or CCTP burn, the keeper
+tries an execution with empty result-gated funding payloads before that action.
+If the compact execution reverts during admission, the keeper simulates the
+full payload. The account
 charges policy, approves, mints, receives PT/YT, verifies exact cash/PT/YT/budget
 deltas and clears allowance atomically. Confirmed reconciliation requires the
 canonical receipt and exactly one matching policy debit. Signed retries retain

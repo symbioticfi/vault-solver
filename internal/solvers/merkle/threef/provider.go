@@ -179,7 +179,11 @@ func (p *mintProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 					results[index] = amount
 				}
 			}
-			return []provider.Output{{Inputs: inputs, Results: results, Task: &record}}, nil
+			out := provider.Output{Inputs: inputs, Results: results, Task: &record}
+			if observed.AvailableCash.Cmp(auth.PtAmount) >= 0 {
+				out.CompactBefore = market.MintStep
+			}
+			return []provider.Output{out}, nil
 		}
 	}
 	if len(observations) == 0 {
