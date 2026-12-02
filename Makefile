@@ -85,7 +85,7 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
             AdaptiveCurveIrm:oev/irm MorphoOracle:oev/oracle \
             AggregatorV3:chainlink/aggregator \
             FrontendLiquidityLens:lens \
-            IrisBlm:iris/blm \
+            IrisBlm:iris/blm Iris:iris/core \
             ERC20:erc20 Multicall3:multicall3
 # The OEV contracts (Morpho + its AdaptiveCurve IRM + market oracle, RedStone
 # Executor, SymbioticOevSolver), the LI.FI input settler ABI, plus a minimal ERC20
@@ -95,6 +95,8 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
 # uses erc20.
 # api/abi/IrisBlm.json is hand-vendored to IBlm.bondRequirement(Quote) from iris-core
 # src/interfaces/IBlm.sol: IRIS ships no ABI artifact and the solver only reads the requirement.
+# api/abi/Iris.json is hand-vendored to the Take event of the deployed Iris contract (verified source on
+# Sourcify, mainnet 0x77310475712D7a127D694B3e9D186d9f4a423bd9): the solver only counts quotes taken.
 # api/abi/AaveV4Liquidity.json is hand-vendored from adapters
 # src/contracts/merkle-adapter/automations/liquidity/AaveV4Liquidity.sol to the three entries the funding
 # capacity reader uses: the source's own liquidity(spoke, reserveId, account) and the two Aave V4 reads it
