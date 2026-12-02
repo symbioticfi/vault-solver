@@ -30,6 +30,13 @@ CCTP v2 (Base first). The design, the cash ledger and the startup checks are in
 [THREEF-BASE-PLAN.md](THREEF-BASE-PLAN.md); this is what an operator sets and should
 expect.
 
+Use the contracts listed for [Base (8453)](https://docs.3f.xyz/protocol/deployments/?chain=base)
+or [Base Sepolia (84532)](https://docs.3f.xyz/protocol/deployments/?chain=base-sepolia)
+when setting up the chain's 3F policy. The solver resolves the contract addresses from
+the committed recipes and the policy. The CCTP example below funds native USDC on Base.
+The published Base Sepolia 3F deployment settles in mock USDC, so it needs a separate
+testnet funding path.
+
 ```yaml
       attestationUrl: https://iris-api.circle.com
       chains:
