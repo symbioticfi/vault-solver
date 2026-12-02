@@ -68,6 +68,34 @@ func TestAllocateExactInputPrefersDirectCandidateOnTie(t *testing.T) {
 	}
 }
 
+func TestBestLegChecksCompetingSources(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		rate, minIn, maxIn int64
+		capOut             int64
+		exactOutput        bool
+	}{
+		{"equal rates still compare candidate IDs", 100, 0, 100, 100, false},
+		{"final output prefers cheaper input despite a lower rate", 120, 90, 100, 100, true},
+		{"final output exceeds the better route's payout cap", 120, 0, 100, 49, true},
+		{"final output exceeds the payout at maximum input", 120, 0, 40, 100, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Route a sorts first. On a rate tie its candidate ID sorts last.
+			first := candidate("z", "a", tc.rate, tc.maxIn)
+			first.MinAmountIn, first.MaxAmountOut = big.NewInt(tc.minIn), big.NewInt(tc.capOut)
+			second := candidate("a", "b", 100, 100)
+			got := newAllocator([]Candidate{second, first}).allocate(allocationRequest{
+				amount: big.NewInt(50), maxRoutes: 1, exactOutput: tc.exactOutput,
+			})
+			if len(got.Allocations) != 1 || got.Allocations[0].Candidate.ID != second.ID ||
+				got.TotalAmountIn.Int64() != 50 || got.TotalAmountOut.Int64() != 50 {
+				t.Fatalf("allocation = %+v; want candidate %s covering 50 for 50", got, second.ID)
+			}
+		})
+	}
+}
+
 func TestAllocateExactInputChoosesBestCoveringRouteBeforeApplyingLimit(t *testing.T) {
 	discountID := common.HexToHash("0x01")
 	narrowPrivate := candidate("private", "route-1", 120, 40)

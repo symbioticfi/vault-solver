@@ -67,6 +67,42 @@ func TestSolveQuoteAppliesBufferAndFindsExactOutputInput(t *testing.T) {
 	}
 }
 
+func TestQuoteOwnsAllocationAmounts(t *testing.T) {
+	for _, mode := range []string{"exact-input", "exact-output"} {
+		t.Run(mode, func(t *testing.T) {
+			// The interleaved alternative must neither replace the second route
+			// in the input slice nor change its own max input while grouping.
+			first := candidate("first", "a", 100, 80)
+			second := candidate("second", "b", 100, 80)
+			alternate := candidate("alternate", "a", 70, 81)
+			candidates := []Candidate{first, second, alternate}
+			amount := big.NewInt(100)
+			task := strategies.QuoteTask{Candidates: candidates, MaxRoutes: 2}
+			if mode == "exact-input" {
+				task.ExactInput = amount
+			} else {
+				task.ExactOutput = amount
+			}
+			quote, err := SolveQuote(task)
+			if err != nil || quote == nil || len(quote.Allocations) != 2 {
+				t.Fatalf("quote = %+v, err %v; want a split across both routes", quote, err)
+			}
+			quote.Allocations[0].AmountIn.SetInt64(0)
+			quote.Allocations[0].AmountOut.SetInt64(0)
+			if quote.AmountIn.Int64() != 100 || quote.AmountOut.Int64() != 100 || quote.GrossAmountOut.Int64() != 100 ||
+				quote.Allocations[1].AmountIn.Int64() != 20 || quote.Allocations[1].AmountOut.Int64() != 20 {
+				t.Fatalf("mutating the first leg changed other amounts: %+v", quote)
+			}
+			quote.AmountIn.SetInt64(0)
+			quote.AmountOut.SetInt64(0)
+			if amount.Int64() != 100 || candidates[1].ID != second.ID || first.MaxAmountIn.Int64() != 80 ||
+				first.MaxAmountOut.Int64() != 160 || alternate.MaxAmountIn.Int64() != 81 {
+				t.Fatal("pricing or mutating the quote changed the input book or requested amount")
+			}
+		})
+	}
+}
+
 func TestSolveQuoteExactOutputKeepsRoundingSurplus(t *testing.T) {
 	discountID := common.HexToHash("0x01")
 	private := candidate("private", "route", 120, 100)

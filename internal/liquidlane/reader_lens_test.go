@@ -52,9 +52,11 @@ func lensInventoryFixture(t *testing.T) (*Reader, *lensInventoryBackend, []Route
 		}),
 		batchLensOutput(t, []lens.FrontendLiquidityLensMaxAssetsResult{{Success: true, MaxAssets: big.NewInt(12)}}),
 	}}
-	for range routes {
+	for i := range routes {
+		if i < 2 { // Route 3 shares the first adapter's pause bit.
+			backend.results = append(backend.results, successOutput(t, "paused", false))
+		}
 		backend.results = append(backend.results,
-			successOutput(t, "paused", false),
 			successOutput(t, "getMaxRate", big.NewInt(1_000_000_000_000_000_000)),
 			successOutput(t, "minDiscount", new(big.Int)),
 			successOutput(t, "getAmountOut", big.NewInt(1_000_000_000_000_000_000)),
@@ -73,8 +75,8 @@ func TestInventoryUsesOneLensBatchPerAdapterInOneMulticall(t *testing.T) {
 		inventory[1].ID != routes[1].ID || inventory[1].MaxAssets.Int64() != 12 {
 		t.Fatalf("route order/capacity changed: %+v", inventory)
 	}
-	if len(backend.calls) != 1 || len(backend.calls[0]) != 14 {
-		t.Fatalf("want one multicall with 2 lens and 12 ordinary reads, got %+v", backend.calls)
+	if len(backend.calls) != 1 || len(backend.calls[0]) != 13 {
+		t.Fatalf("want one multicall with 2 lens and 11 ordinary reads, got %+v", backend.calls)
 	}
 	for i, tokens := range [][]common.Address{{routes[0].TokenIn, routes[2].TokenIn}, {routes[1].TokenIn}} {
 		call := backend.calls[0][i]
@@ -141,5 +143,25 @@ func TestInventoryLensTransportFailureAbortsRead(t *testing.T) {
 		if len(inventory) != 0 || err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("inventory %+v, error %v; want %q", inventory, err, want)
 		}
+	}
+}
+
+func TestInventorySharedPauseFailureDropsOnlyItsAdapterAndRefreshes(t *testing.T) {
+	r, backend, routes := lensInventoryFixture(t)
+	backend.results[0] = batchLensOutput(t, []lens.FrontendLiquidityLensMaxAssetsResult{
+		{Success: true, MaxAssets: big.NewInt(62)}, {Success: true, MaxAssets: big.NewInt(37)},
+	})
+	backend.results[2] = revertedWithReason(t, "pause state unavailable")
+	var drops []Drop
+	inventory, err := r.ReadInventory(t.Context(), routes, func(d Drop) { drops = append(drops, d) })
+	if err != nil || len(inventory) != 1 || inventory[0].ID != routes[1].ID {
+		t.Fatalf("inventory = %+v, error %v", inventory, err)
+	}
+	const want = `paused reverted: "pause state unavailable"`
+	assertDrops(t, drops, []Route{routes[0], routes[2]}, want, want)
+	backend.results[2] = successOutput(t, "paused", false)
+	inventory, err = r.ReadInventory(t.Context(), routes)
+	if err != nil || len(inventory) != 3 || len(backend.calls) != 2 {
+		t.Fatalf("next inventory = %+v, %v", inventory, err)
 	}
 }

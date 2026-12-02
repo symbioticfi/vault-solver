@@ -117,7 +117,7 @@ func solveExactInputQuote(
 		allocation.Remaining.SetInt64(0)
 	}
 
-	grossAmountOut := liquidlane.CloneBig(allocation.TotalAmountOut)
+	grossAmountOut := allocation.TotalAmountOut
 	gasCost := new(big.Int)
 	amountOut := applyBpsDown(grossAmountOut, bpsDenominator-task.OutputBufferBps)
 	if task.GasPricing != nil {
@@ -138,7 +138,7 @@ func solveExactInputQuote(
 	return &strategies.QuoteSolution{
 		AmountIn: liquidlane.CloneBig(amountIn), GrossAmountOut: grossAmountOut,
 		GasCost: gasCost, AmountOut: amountOut,
-		Allocations: cloneAllocations(allocation.Allocations),
+		Allocations: allocation.Allocations,
 	}
 }
 
@@ -180,9 +180,9 @@ func solveExactOutputQuote(task strategies.QuoteTask, allocator allocator) *stra
 		netOutput.Sub(netOutput, gasCost)
 		if netOutput.Cmp(task.ExactOutput) >= 0 {
 			return &strategies.QuoteSolution{
-				AmountIn: allocation.TotalAmountIn, GrossAmountOut: liquidlane.CloneBig(allocation.TotalAmountOut),
+				AmountIn: allocation.TotalAmountIn, GrossAmountOut: allocation.TotalAmountOut,
 				GasCost: gasCost, AmountOut: liquidlane.CloneBig(task.ExactOutput),
-				Allocations: cloneAllocations(allocation.Allocations),
+				Allocations: allocation.Allocations,
 			}
 		}
 		requiredGross := grossOutputForNet(task.ExactOutput, gasCost, task.OutputBufferBps)
@@ -220,18 +220,6 @@ func quoteGasLegs(allocations []strategies.QuoteAllocation) []strategies.GasLeg 
 		}
 	}
 	return legs
-}
-
-func cloneAllocations(allocations []strategies.QuoteAllocation) []strategies.QuoteAllocation {
-	out := make([]strategies.QuoteAllocation, len(allocations))
-	for index, allocation := range allocations {
-		out[index] = strategies.QuoteAllocation{
-			Candidate: allocation.Candidate,
-			AmountIn:  liquidlane.CloneBig(allocation.AmountIn),
-			AmountOut: liquidlane.CloneBig(allocation.AmountOut),
-		}
-	}
-	return out
 }
 
 func traceQuoteSolution(trace strategies.DecisionTrace, mode string, solution *strategies.QuoteSolution) {

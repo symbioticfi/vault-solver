@@ -27,6 +27,10 @@ func AmountOutForRate(amountIn, rate *big.Int, tokenInDecimals, tokenOutDecimals
 		return new(big.Int)
 	}
 	num := new(big.Int).Mul(amountIn, rate)
+	// Equal token scales cancel before the floor division.
+	if tokenInDecimals == tokenOutDecimals {
+		return num.Div(num, rateScale)
+	}
 	num.Mul(num, pow10(tokenOutDecimals))
 	den := new(big.Int).Mul(rateScale, pow10(tokenInDecimals))
 	return num.Div(num, den)
@@ -45,6 +49,9 @@ func MaxAmountInForRate(maxAssets, rate *big.Int, tokenInDecimals, tokenOutDecim
 func MinAmountInForAmountOut(amountOut, rate *big.Int, tokenInDecimals, tokenOutDecimals int) *big.Int {
 	if amountOut == nil || rate == nil || amountOut.Sign() <= 0 || rate.Sign() <= 0 {
 		return new(big.Int)
+	}
+	if tokenInDecimals == tokenOutDecimals {
+		return MulDivUp(amountOut, rateScale, rate)
 	}
 	den := new(big.Int).Mul(rate, pow10(tokenOutDecimals))
 	num := new(big.Int).Mul(amountOut, rateScale)
