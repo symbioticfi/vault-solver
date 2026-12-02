@@ -151,7 +151,8 @@ is a read, not a live transaction or proof of signer access.
 Offer discovery does not call Curator. Sizing asks it for the permission tree once per
 root. With a verified tree, Ethereum bids use the same mint-group bindings as execution
 and the same per-request reservation check as Base. Outstanding bids for that request
-reduce the principal available under the committed cap. Without the tree, Ethereum
+reduce the principal available under the committed cap. Offers on a pair the committed
+recipe no longer mints are withdrawn, since an accepted one could not be minted. Without the tree, Ethereum
 leaves offers as they are when a recipe has a possible principal cap. Recipes without
 such a bound can still use estimated funding limits. The mint simulation enforces the
 full recipe when preparing execution.

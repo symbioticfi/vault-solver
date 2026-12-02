@@ -35,6 +35,10 @@ type mintMarket struct {
 	Principal, Yield               recipes.Value
 	RequestInput                   uint
 	MaxPrincipal                   *big.Int
+	// Requests are the requests of the auctions discovery found for this pair.
+	Requests map[common.Address]bool
+	// Unserved marks a pair the committed recipe can no longer mint.
+	Unserved bool
 }
 
 func (m mintMarket) inputs() []uint {

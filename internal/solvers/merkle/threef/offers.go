@@ -35,6 +35,8 @@ type offerMarket struct {
 	Budget, MinimumYield1e8, MaxPrincipal, AvailableCash *big.Int
 	EligibleRequests                                     map[common.Address]bool
 	CapPerRequest                                        bool
+	// Unserved means the committed recipe cannot mint this pair: its offers are withdrawn.
+	Unserved bool
 }
 
 // offerBot and its pending intents belong to the single solver Run goroutine.
@@ -333,6 +335,8 @@ func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auct
 		return fmt.Sprintf("request %s is no longer eligible for this market", request.Hex()), nil, nil
 	case offer.asset != m.Asset:
 		return "", nil, nil
+	case m.Unserved:
+		return fmt.Sprintf("the committed recipe %s does not mint %s/%s", m.RecipeHash.Hex(), m.Asset.Hex(), m.UnderlyingAsset.Hex()), nil, nil
 	case cash.Cmp(m.AvailableCash) > 0:
 		return fmt.Sprintf("reserved cash %s exceeds available cash %s", cash, m.AvailableCash), nil, nil
 	case pair.Cmp(m.Budget) > 0:

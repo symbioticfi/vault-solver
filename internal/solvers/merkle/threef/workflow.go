@@ -3,6 +3,7 @@ package threef
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/big"
 	"sort"
 	"strings"
@@ -171,8 +172,9 @@ func (w *offerWorkflow) prepare(ctx context.Context) (*offerPass, error) {
 	return &offerPass{prepared: prepared[0], pin: pin, auctions: auctions, offers: offers, markets: markets, leaves: leaves}, nil
 }
 
-// matchMintMarkets admits only pairs the committed recipe serves. If more than one
-// group can mint a pair, a single mint can use the largest available group cap.
+// matchMintMarkets caps each pair at what the committed recipe can mint in one run and marks the
+// pairs it cannot mint at all, so their offers are withdrawn. If more than one group can mint a
+// pair, a single mint can use the largest available group cap.
 func matchMintMarkets(markets, committed []mintMarket) []mintMarket {
 	matched := markets[:0]
 	for _, market := range markets {
@@ -191,10 +193,8 @@ func matchMintMarkets(markets, committed []mintMarket) []mintMarket {
 				maximum = group.MaxPrincipal
 			}
 		}
-		if servesPair {
-			market.MaxPrincipal = maximum
-			matched = append(matched, market)
-		}
+		market.MaxPrincipal, market.Unserved = maximum, !servesPair
+		matched = append(matched, market)
 	}
 	return matched
 }
@@ -417,7 +417,7 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 			}
 		}
 		observed := observations[i]
-		market := offerMarket{ChainID: pin.ChainID.Uint64(), Account: pin.Account, Executor: pin.Executor, Policy: observed.Market.Policy, RecipeHash: pin.RecipeHash, Asset: observed.Market.Asset, UnderlyingAsset: observed.Market.UnderlyingAsset, Budget: observed.Budget, MinimumYield1e8: observed.MinimumYield, MaxPrincipal: observed.MaxPrincipal, AvailableCash: observed.AvailableCash, EligibleRequests: memberships[i], CapPerRequest: observed.Market.MaxPrincipal != nil}
+		market := offerMarket{ChainID: pin.ChainID.Uint64(), Account: pin.Account, Executor: pin.Executor, Policy: observed.Market.Policy, RecipeHash: pin.RecipeHash, Asset: observed.Market.Asset, UnderlyingAsset: observed.Market.UnderlyingAsset, Budget: observed.Budget, MinimumYield1e8: observed.MinimumYield, MaxPrincipal: observed.MaxPrincipal, AvailableCash: observed.AvailableCash, EligibleRequests: memberships[i], CapPerRequest: observed.Market.MaxPrincipal != nil, Unserved: observed.Market.Unserved}
 		changed, err := w.bot.tickInventory(ctx, market, auctions, offers, create)
 		w.changed = w.changed || changed
 		return changed, err
@@ -425,6 +425,17 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 	// Existing commitments are maintained before any optional new-bid simulation.
 	// A mutation invalidates the shared inventory and ends this pass immediately.
 	for i, market := range markets {
+		if market.Unserved {
+			// An accepted offer on this pair could not be minted: withdraw its offers, bid nothing.
+			observability.Decline(ctx, "pair_unserved", fmt.Sprintf("recipe %s does not mint %s/%s", pin.RecipeHash.Hex(), market.Asset.Hex(), market.UnderlyingAsset.Hex()))
+			observations[i] = observation{Market: market, Budget: new(big.Int), MinimumYield: new(big.Int), AvailableCash: new(big.Int), MaxPrincipal: new(big.Int)}
+			memberships[i] = maps.Clone(market.Requests)
+			skipped[i] = true
+			if changed, err := run(i, false); err != nil || changed {
+				return err
+			}
+			continue
+		}
 		observed, err := observePolicy(ctx, chain, pin, market)
 		if err != nil {
 			return err

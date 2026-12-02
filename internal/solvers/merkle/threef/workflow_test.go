@@ -582,8 +582,11 @@ func TestMatchMintMarketsUsesExecutableGroupCaps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			matched := matchMintMarkets([]mintMarket{market}, tc.groups)
+			if len(matched) != 1 {
+				t.Fatalf("matched %d markets, want the pair kept", len(matched))
+			}
 			got := "unsupported"
-			if len(matched) == 1 {
+			if !matched[0].Unserved {
 				got = "uncapped"
 				if matched[0].MaxPrincipal != nil {
 					got = matched[0].MaxPrincipal.String()
@@ -791,4 +794,26 @@ func TestOfferPassUsesSharedCashAndOwnEligibility(t *testing.T) {
 			t.Fatalf("created %+v cancelled %+v changed %t; want nothing touched", client.created, client.cancelled, w.changed)
 		}
 	})
+}
+
+// A pair the committed recipe no longer mints keeps no offers: an accepted one could not be minted.
+func TestOfferPassWithdrawsOffersOnUnservedPair(t *testing.T) {
+	w, client, data := offerPassFixture(t)
+	request := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	held := testOffer(data.market, 1, "SUBMITTED", "100")
+	held.RequestId = request.Hex()
+	client.offers = []threef.OfferDto{held}
+	market := data.markets[0]
+	market.Unserved, market.Requests = true, map[common.Address]bool{request: true}
+	auctions := []threef.AuctionDto{testAuction(data.market, 1, request), testAuction(data.market, 2, common.HexToAddress("0x2000000000000000000000000000000000000002"))}
+	noReads := readFunc(func(context.Context, ethereum.CallMsg, *big.Int) ([]byte, error) {
+		t.Fatal("an unserved pair needs no policy or funding reads")
+		return nil, nil
+	})
+	if err := w.evaluate(t.Context(), noReads, data.pin, []mintMarket{market}, auctions, client.offers, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.cancelled) != 1 || client.cancelled[0] != 12 || len(client.created) != 0 {
+		t.Fatalf("cancelled %v created %+v; want the offer withdrawn and nothing bid", client.cancelled, client.created)
+	}
 }

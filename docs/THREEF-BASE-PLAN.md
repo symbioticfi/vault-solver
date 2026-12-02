@@ -260,10 +260,10 @@ and all share the planner's caller. What changes:
 - The lease check wrapped around planning today applies to the Ethereum mint only.
 - Strategies are tried in configured order and one transaction is sent at a time, so
   the order is Ethereum mint, Base mint, fund.
-- The SDK halts a strategy for the rest of the process when its transaction reverts on
-  Ethereum. The providers must therefore only return work that the SDK simulation will
-  accept, and a halted fund or Base mint strategy is logged as an error, because
-  nothing bridges or mints on Base again until a restart.
+- A transaction that reverts on Ethereum puts its strategies on a backoff in the SDK
+  (merkle-executor #81): the interval or one minute, doubling up to an hour. The revert
+  is logged as an error. Providers should still only return work the SDK simulation
+  accepts, since each revert costs gas.
 
 ### Startup checks
 
@@ -606,8 +606,7 @@ Done (built and unit-tested, none of it wired into the running solver yet):
 Left:
 
 - [ ] Run it end to end: nothing here has met a deployed manager, policy or recipe.
-- [ ] A reverted transaction still halts its strategy in the SDK keeper until restart;
-      the change belongs in merkle-executor (retry on the next interval, with a cooldown).
+- [ ] Pick up the SDK retry after a revert (merkle-executor #81, vault-solver #352).
 - [ ] Gauges: USDC in transit, age of the oldest undelivered burn, the signer's native
       balance on each chain. Traces and logs are in.
 - [ ] Deploy chart: chain RPC, chain API key, egress to the chain RPC and Circle.
