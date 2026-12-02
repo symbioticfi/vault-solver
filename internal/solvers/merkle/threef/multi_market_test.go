@@ -146,6 +146,9 @@ func TestGlobalLeaseSelectionZerosEveryInactiveMarket(t *testing.T) {
 	if out.Inputs[markets[0].RequestInput] != new(big.Int).SetBytes(second.Bytes()).String() || out.Inputs[markets[1].RequestInput] != "0" || out.Inputs[uint(markets[1].Principal.Value.Uint64())] != "0" || out.Inputs[uint(markets[1].Yield.Value.Uint64())] != "0" {
 		t.Fatalf("global earliest lease or inactive input isolation failed: %+v", out.Inputs)
 	}
+	if out.CompactBefore == 0 || out.CompactBefore != markets[0].MintStep {
+		t.Fatalf("cash-backed mint compaction boundary %d, want step %d", out.CompactBefore, markets[0].MintStep)
+	}
 	// Equal deadlines use canonical request address, independent of API ordering.
 	api.offers[0].MintDeadline = *wire.NewNullableString(&early)
 	outputs, err = p.PrepareRecipe(t.Context(), s, r, tr, nil)

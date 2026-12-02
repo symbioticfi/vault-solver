@@ -150,6 +150,11 @@ Implementation rules:
 Block polling is allowed as a refresh trigger. Receipt confirmations and protocol epochs may also use block
 numbers. The restriction is specifically against historical state calls and exact-block LiquidLane reads.
 
+Merkle connector settlement can omit result-gated funding payloads before the
+swap when idle output-token cash covers the payment at the recipe snapshot.
+The solver simulates the complete settlement in order, including every split
+leg. An execution rejection retries the full payload with the same signed terms.
+
 ## Strategy boundary
 
 The solver normally reads LiquidLane through shared snapshot composition and passes immutable `Inventory` or `FillQuote` facts into the

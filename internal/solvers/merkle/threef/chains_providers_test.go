@@ -248,6 +248,10 @@ func TestFundProvider(t *testing.T) {
 			if err != nil || len(outputs) != 1 || outputs[0].Inputs[0] != big.NewInt(tc.want).String() {
 				t.Fatalf("outputs %+v err %v, want %d bridged", outputs, err, tc.want)
 			}
+			fund, err := readFundRecipe(recipe, tree, fixture.Manager)
+			if err != nil || outputs[0].CompactBefore == 0 || outputs[0].CompactBefore != fund.BurnStep {
+				t.Fatalf("cash-backed bridge compaction boundary %d, want burn step %d (%v)", outputs[0].CompactBefore, fund.BurnStep, err)
+			}
 		})
 	}
 }

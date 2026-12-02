@@ -66,6 +66,7 @@ type fundRecipe struct {
 	// TokenMessenger and Token are on Ethereum; Domain is the destination's CCTP domain.
 	TokenMessenger, Token common.Address
 	Domain                uint32
+	BurnStep              uint
 	// Maximum is the recipe's cap on one run, nil when it sets none.
 	Maximum *big.Int
 }
@@ -98,7 +99,7 @@ func readFundRecipe(recipe recipes.Recipe, tree *recipes.Tree, manager common.Ad
 	case maxFee.Sign() != 0:
 		return fundRecipe{}, errors.Errorf("fund recipe allows a fee of %s; in-transit amounts would be overstated", maxFee)
 	}
-	return fundRecipe{TokenMessenger: action.Leaf.Target, Token: token, Domain: domain, Maximum: valueCap(recipe, recipes.Input, 0)}, nil
+	return fundRecipe{TokenMessenger: action.Leaf.Target, Token: token, Domain: domain, BurnStep: action.Step, Maximum: valueCap(recipe, recipes.Input, 0)}, nil
 }
 
 // mintRecipe is what the solver reads out of a committed mint recipe for another chain: one portal

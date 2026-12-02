@@ -31,6 +31,7 @@ type Market struct {
 
 	prepared recipes.PreparedRecipe
 	tree     *recipes.Tree
+	signStep uint
 }
 
 // fixedWords are the Quote words the recipe must bind to constants; the decoder reads the
@@ -121,7 +122,7 @@ func decodeMarket(prepared recipes.PreparedRecipe, tree *recipes.Tree, iris comm
 	market := Market{
 		Executor: snapshot.Executor, Account: snapshot.Account, Iris: iris, Domain: domain,
 		OverdueRate: fixed[11], OverduePeriod: fixed[12], BondLltv: fixed[14], DataHash: common.BigToHash(fixed[19]),
-		prepared: prepared, tree: tree,
+		prepared: prepared, tree: tree, signStep: action.Step,
 	}
 	for w, target := range map[int]*common.Address{4: &market.Blm, 5: &market.CollateralToken, 6: &market.DebtToken} {
 		var ok bool

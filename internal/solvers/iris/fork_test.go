@@ -369,6 +369,61 @@ func TestForkIrisEndToEnd(t *testing.T) {
 	})
 }
 
+func TestForkIrisSigningPayloads(t *testing.T) {
+	endpoint := os.Getenv("ETH_RPC_URL_MAINNET")
+	if endpoint == "" {
+		t.Skip("set ETH_RPC_URL_MAINNET to fork mainnet")
+	}
+	f := newForkEVM(t, endpoint)
+	f.setup()
+	chainID := big.NewInt(1)
+	prepared, err := recipes.DiscoverBatch(t.Context(), f.client, []common.Address{f.aave}, []common.Address{forkAccount}, f.manager, recipes.PreparationOptions{ChainID: chainID})
+	must(t, err)
+	market, err := decodeMarket(prepared[0], f.tree, forkIris, chainID)
+	must(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		cash      int64
+		spendCash bool
+		omit      bool
+	}{
+		{name: "cash already covers the bond", cash: 10_000e6, omit: true},
+		{name: "bond needs a venue withdrawal"},
+		{name: "cash drops before simulation", cash: 10_000e6, spendCash: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.setUSDC(forkAccount, big.NewInt(tc.cash))
+			s := &Solver{chain: f.client, signer: forkSigner, cfg: Config{Pricing: Pricing{Default: big.NewInt(forkRate)}}}
+			r, err := parseRequest(f.request(tc.name), chainID, false)
+			must(t, err)
+			candidates, err := s.eligibleMarkets([]Market{market}, r)
+			must(t, err)
+			f.rpcCall("evm_mine")
+			head := f.head()
+			if tc.spendCash {
+				f.rpcCall("anvil_impersonateAccount", forkAccount)
+				f.rpcCall("anvil_setBalance", forkAccount, "0x3635C9ADC5DEA00000")
+				f.send(forkAccount, forkUSDC, erc20Binding.PackTransfer(forkAdmin, big.NewInt(tc.cash)))
+				f.rpcCall("anvil_stopImpersonatingAccount", forkAccount)
+				equal(t, new(big.Int), f.balance(forkUSDC, forkAccount))
+			}
+			plan, err := s.planFirm(t.Context(), candidates, head, head.Time+120)
+			must(t, err)
+			equal(t, f.manager, plan.call.Call.Executor)
+			forwarded, err := f.abis["AccessManager"].Methods["execute"].Inputs.Unpack(plan.call.Call.Data[4:])
+			must(t, err)
+			inner := forwarded[1].([]byte)
+			args, err := f.abis["RecipeExecutor"].Methods["execute"].Inputs.Unpack(inner[4:])
+			must(t, err)
+			runtime := args[3].([][]byte)
+			equal(t, 2, len(runtime), "withdrawal and signing slots")
+			equal(t, tc.omit, len(runtime[0]) == 0, "unused withdrawal payload")
+			ok(t, len(runtime[1]) > 0, "signature needs its proof")
+		})
+	}
+}
+
 // TestForkIrisSignsBatchIn12SecondSlot runs each delivery path with a 12-second
 // slot and the production response window. The test waits for both replies
 // before mining another block.

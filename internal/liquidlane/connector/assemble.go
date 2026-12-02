@@ -15,6 +15,7 @@ import (
 type assembledRoute struct {
 	Calldata []byte
 	Leaves   []common.Hash
+	SwapStep uint
 }
 
 func assembleRoute(recipe recipes.Recipe, tree *recipes.Tree, venue, token, recipient common.Address, amountIn, amountOut *big.Int, signed binding.ILiquidLaneConnectorDiscountSwap, signature []byte) (assembledRoute, error) {
@@ -23,6 +24,7 @@ func assembleRoute(recipe recipes.Recipe, tree *recipes.Tree, venue, token, reci
 		return assembledRoute{}, errors.Errorf("encode connector swap: %w", err)
 	}
 	actions := map[string]hexutil.Bytes{}
+	swapStep := uint(len(recipe.Steps))
 	inputs := map[uint]string{0: amountIn.String(), 1: amountOut.String()}
 	managed, err := recipes.ManagedActions(recipe, tree)
 	if err != nil {
@@ -43,6 +45,7 @@ func assembleRoute(recipe recipes.Recipe, tree *recipes.Tree, venue, token, reci
 			}
 		}
 		actions[action.Key] = data
+		swapStep = min(swapStep, action.Step)
 	}
 	if len(actions) == 0 {
 		return assembledRoute{}, errors.New("connector swap action missing")
@@ -52,7 +55,7 @@ func assembleRoute(recipe recipes.Recipe, tree *recipes.Tree, venue, token, reci
 	if err != nil {
 		return assembledRoute{}, err
 	}
-	return assembledRoute{inner, leaves}, nil
+	return assembledRoute{Calldata: inner, Leaves: leaves, SwapStep: swapStep}, nil
 }
 
 // actionToken identifies a swap's statically committed RWA. Unrelated

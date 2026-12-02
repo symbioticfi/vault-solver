@@ -80,6 +80,12 @@ func (e *Engine) buildSwap(ctx context.Context, swap Swap, legs []Leg, resolve c
 	if err != nil {
 		return builtSwap{}, err
 	}
+	return connector.BuildSettlement(ctx, prepared, func(prepared []connector.Prepared) (builtSwap, error) {
+		return e.validateSwap(ctx, swap, requests, prepared, envelope)
+	})
+}
+
+func (e *Engine) validateSwap(ctx context.Context, swap Swap, requests []connector.Request, prepared []connector.Prepared, envelope Envelope) (builtSwap, error) {
 	paid := new(big.Int)
 	calls := make([]execution.Call, 0, 2*len(prepared))
 	for i, leg := range prepared {

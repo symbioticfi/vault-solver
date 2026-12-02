@@ -50,6 +50,12 @@ func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReact
 	if err != nil {
 		return builtFill{}, err
 	}
+	return connector.BuildSettlement(ctx, prepared, func(prepared []connector.Prepared) (builtFill, error) {
+		return validateConnectorFill(ctx, w, order, protocolSig, requests, prepared, required)
+	})
+}
+
+func validateConnectorFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, requests []connector.Request, prepared []connector.Prepared, required *big.Int) (builtFill, error) {
 	calls := make([]executorCall, 0, len(prepared))
 	discountInputs := make([]executor.IReactorDiscountSwapInput, 0, len(prepared))
 	totalOut := new(big.Int)
