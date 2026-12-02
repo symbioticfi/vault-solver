@@ -7,7 +7,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
-	"github.com/symbioticfi/vault-solver/api/bindings/merkle/threefpolicypushmint"
 	"github.com/symbioticfi/vault-solver/api/bindings/openzeppelin/accessmanager"
 )
 
@@ -113,10 +112,7 @@ type mintRecipe struct {
 	action  recipes.ManagedAction
 }
 
-var (
-	accessManagerBinding = accessmanager.NewAccessManager()
-	pushMintBinding      = threefpolicypushmint.NewThreeFPolicyPushMint()
-)
+var accessManagerBinding = accessmanager.NewAccessManager()
 
 func readMintRecipe(recipe recipes.Recipe, tree *recipes.Tree, manager, policy common.Address) (mintRecipe, error) {
 	method := portalBinding.GetABI().Methods["depositTransaction"]
@@ -132,31 +128,34 @@ func readMintRecipe(recipe recipes.Recipe, tree *recipes.Tree, manager, policy c
 	if target != manager {
 		return mintRecipe{}, errors.Errorf("mint recipe deposits to %s, not to manager %s", target.Hex(), manager.Hex())
 	}
-	// The batch must open with the policy's guard on these three inputs: it is what makes a mint
-	// that 3F did not authorize, or one over budget, revert on the other chain.
-	calls, err := accessManagerBinding.GetABI().Methods["multicall"].Inputs.Unpack(data[min(4, len(data)):])
-	if err != nil || !bytes.HasPrefix(data, accessManagerBinding.GetABI().Methods["multicall"].ID) || len(calls[0].([][]byte)) == 0 {
+	multicall := accessManagerBinding.GetABI().Methods["multicall"]
+	calls, err := multicall.Inputs.Unpack(data[min(4, len(data)):])
+	if err != nil || !bytes.HasPrefix(data, multicall.ID) {
 		return mintRecipe{}, errors.Errorf("mint recipe deposit is not a manager multicall: %v", err)
 	}
+	batch := calls[0].([][]byte)
+	if len(batch) != 4 {
+		return mintRecipe{}, errors.Errorf("mint recipe has %d manager calls, want 4", len(batch))
+	}
 	execute := accessManagerBinding.GetABI().Methods["execute"]
-	first := calls[0].([][]byte)[0]
-	executed, err := execute.Inputs.Unpack(first[min(4, len(first)):])
-	if err != nil || !bytes.HasPrefix(first, execute.ID) {
-		return mintRecipe{}, errors.Errorf("mint recipe batch does not open with a manager execute: %v", err)
+	approval, err := execute.Inputs.Unpack(batch[1][min(4, len(batch[1])):])
+	if err != nil {
+		return mintRecipe{}, errors.Errorf("decode mint recipe approval: %w", err)
 	}
-	begin := pushMintBinding.GetABI().Methods["beginPushMint"]
-	guard := executed[1].([]byte)
-	guarded, err := begin.Inputs.Unpack(guard[min(4, len(guard)):])
-	if err != nil || !bytes.HasPrefix(guard, begin.ID) {
-		return mintRecipe{}, errors.Errorf("mint recipe batch does not open with the policy's beginPushMint: %v", err)
+	request, principal, yield := common.BigToAddress(probes[0]), probes[1], probes[2]
+	token := approval[0].(common.Address)
+	expected := [][]byte{
+		accessManagerBinding.PackExecute(policy, policyABI.PackConsume(request, principal, yield)),
+		accessManagerBinding.PackExecute(token, tokenABI.PackApprove(request, principal)),
+		accessManagerBinding.PackExecute(request, requestABI.PackMint(principal, yield)),
+		accessManagerBinding.PackExecute(token, tokenABI.PackApprove(request, new(big.Int))),
 	}
-	switch {
-	case executed[0].(common.Address) != policy:
-		return mintRecipe{}, errors.Errorf("mint recipe guards with policy %s, not the configured %s", executed[0].(common.Address).Hex(), policy.Hex())
-	case guarded[1].(common.Address) != common.BigToAddress(probes[0]) || guarded[2].(*big.Int).Cmp(probes[1]) != 0 || guarded[3].(*big.Int).Cmp(probes[2]) != 0:
-		return mintRecipe{}, errors.New("mint recipe does not pass keeper inputs 0, 1, 2 to the policy as request, maximum principal, minimum yield")
+	for i, call := range expected {
+		if !bytes.Equal(batch[i], call) {
+			return mintRecipe{}, errors.Errorf("mint recipe batch call %d does not match the policy consume, approve, mint and allowance reset sequence", i+1)
+		}
 	}
-	read.FundingAsset = guarded[0].(common.Address)
+	read.FundingAsset = token
 	return read, nil
 }
 

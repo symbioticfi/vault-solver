@@ -185,11 +185,13 @@ On Ethereum, for the one MerkleAccount:
 On each chain: the AccessManager (`chains[].manager`) and the `ThreeFPolicy` (`chains[].policy`) with
 `account()` and `owner()` equal to the manager.
 
-The Base mint is one transaction: `manager.multicall` of `policy.beginPushMint`, USDC
-`approve`, `request.mint` and `approve(0)`. The policy reads the
-live `mintAuthorization(manager)`, checks it against the two bounds, charges the budget
-and requires the manager to hold the principal. Any failure reverts the whole
-transaction and leaves budget, balance and allowance unchanged.
+The Base mint is one transaction: `manager.multicall` of `policy.consume`, USDC
+`approve`, `request.mint` and `approve(0)`. The solver reads the live
+`mintAuthorization(manager)` before dispatch. The Ethereum recipe caps the principal
+and binds the same request, principal and yield to the Base calls. If the authorized
+amount changes before Base execution, 3F's mint bounds still apply. A reversion rolls
+back the budget charge and approvals. A revoked authorization can be a successful
+3F no-op, so a Base receipt alone does not establish that shares were minted.
 
 ### Configuration
 

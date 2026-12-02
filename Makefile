@@ -78,7 +78,6 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
             IThreeFPositionManager:3f/positionmanager IThreeFUnderlyingAsset:3f/underlyingasset \
             IRecipeCapability:merkle/recipecapability IThreeFPolicy:merkle/threefpolicy \
             AaveV4Liquidity:merkle/aavev4liquidity \
-            ThreeFPolicyPushMint:merkle/threefpolicypushmint \
             OptimismPortal:opstack/portal \
             TokenMessengerV2:cctp/tokenmessenger MessageTransmitterV2:cctp/messagetransmitter \
             AccessManager:openzeppelin/accessmanager \
@@ -122,10 +121,6 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
 #                         0xa30C41865729C248067704d4DB9F38385Cbe1186 (same ABI on Base's 0x7Db629f6...).
 #   AccessManager         {hasRole, ADMIN_ROLE, multicall, execute}: @openzeppelin/contracts 5.7.0
 #                         build/contracts/AccessManager.json (the adapters build does not compile it).
-#   ThreeFPolicyPushMint  {beginPushMint}: transcribed from ThreeFPolicy.sol at adapters
-#                         PR #56 (d556c6c), which no merged build has yet. Superseded once that PR merges:
-#                         add it to the IThreeFPolicy projection in hack/merkle-abi.jq, run
-#                         `make refresh-merkle-abi`, and delete this ABI and its binding.
 
 BIN     := bin/vault-solver
 PKG     := github.com/symbioticfi/vault-solver

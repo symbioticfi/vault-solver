@@ -237,9 +237,9 @@ func TestBaseRecipeBoundPortalCalldata(t *testing.T) {
 		t.Fatalf("expected the single mint action at step 3: %+v, %v", actions, err)
 	}
 	action := actions[0]
-	// request, principal and yield in beginPushMint; approve spender and amount; execute target of
+	// request, principal and yield in consume; approve spender and amount; execute target of
 	// the mint; mint principal and yield; spender of the allowance reset.
-	wantOffsets := []uint32{560, 592, 624, 848, 880, 1004, 1104, 1136, 1360}
+	wantOffsets := []uint32{528, 560, 592, 816, 848, 972, 1072, 1104, 1328}
 	wantInputs := []uint64{0, 1, 2, 0, 1, 0, 1, 2, 0}
 	if len(action.Bindings) != len(wantOffsets) {
 		t.Fatalf("expected nine bindings, got %d", len(action.Bindings))
@@ -289,7 +289,7 @@ func TestBaseRecipeBoundPortalCalldata(t *testing.T) {
 		signature string
 		words     []any
 	}{
-		{fixture.Policy, "beginPushMint(address,address,uint128,uint128)", []any{baseRecipeUSDC, request, principal, yield}},
+		{fixture.Policy, "consume(address,uint256,uint256)", []any{request, principal, yield}},
 		{baseRecipeUSDC, "approve(address,uint256)", []any{request, principal}},
 		{request, "mint(uint128,uint128)", []any{principal, yield}},
 		{baseRecipeUSDC, "approve(address,uint256)", []any{request, zero}},
