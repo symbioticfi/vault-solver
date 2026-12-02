@@ -313,10 +313,32 @@ func (c offerTestChain) FilterLogs(context.Context, ethereum.FilterQuery) ([]typ
 }
 
 func TestOfferTickAuthenticatesWithoutPermissionServiceOrMint(t *testing.T) {
-	for _, change := range []string{"valid", "account", "caller", "recipe", "recipe block", "root", "role", "role before POST", "role before cancel", "role read failure", "manager allowed", "manager denied", "manager delayed", "manager inconsistent grant", "manager revoked before POST", "manager revoked before cancel", "manager read failure", "manager malformed response"} {
+	for _, change := range []string{"valid", "recipe cap", "recipe cap without tree", "account", "caller", "recipe", "recipe block", "root", "role", "role before POST", "role before cancel", "role read failure", "manager allowed", "manager denied", "manager delayed", "manager inconsistent grant", "manager revoked before POST", "manager revoked before cancel", "manager read failure", "manager malformed response"} {
 		t.Run(change, func(t *testing.T) {
 			w, client, data := offerPassFixture(t)
 			pin, recipe, market := data.pin, data.recipe, data.markets[0]
+			wantAmount := "45"
+			switch change {
+			case "recipe cap":
+				for _, step := range recipe.Steps {
+					if literalUpperBound(step) != nil && step[5] == recipes.Input &&
+						new(big.Int).SetBytes(step[6:33]).Cmp(market.Principal.Value) == 0 {
+						big.NewInt(30).FillBytes(step[38:65])
+					}
+				}
+				w.tree = data.tree
+				wantAmount = "30"
+			case "recipe cap without tree":
+				wantAmount = ""
+			default:
+				maximum := mintPrincipalCeiling()
+				for _, step := range recipe.Steps {
+					bound := literalUpperBound(step)
+					if bound != nil && (step[5] == recipes.Input || step[5] == recipes.Result) && bound.Cmp(maximum) < 0 {
+						maximum.FillBytes(step[38:65])
+					}
+				}
+			}
 			pin.Caller = common.HexToAddress("0xcafe")
 			sender := pin.Caller
 			forwarded := strings.HasPrefix(change, "manager ")
@@ -461,13 +483,19 @@ func TestOfferTickAuthenticatesWithoutPermissionServiceOrMint(t *testing.T) {
 				}
 				return base(ctx, msg, block)
 			}
-			// No PermissionSource or mint authorization exists before the first offer.
+			// Only the cap case has a cached permission tree. No case needs a mint authorization.
 			w.planner = &keeper.Planner{Chain: chain, ChainID: pin.ChainID, Caller: pin.Caller, Sender: sender}
 			w.strategy.Config.Executor, w.strategy.Config.Account = pin.Executor.Hex(), pin.Account.Hex()
 			w.policy, w.api = market.Policy, client
 			err = w.Tick(t.Context())
-			if change == "valid" || change == "manager allowed" {
-				if err != nil || len(client.created) != 1 || client.created[0].Amount != "45" {
+			if change == "recipe cap without tree" {
+				if err != nil || len(client.created) != 0 || len(client.cancelled) != 0 {
+					t.Fatalf("unknown recipe cap changed offers: creates=%v cancels=%v err=%v", client.created, client.cancelled, err)
+				}
+				return
+			}
+			if change == "valid" || change == "recipe cap" || change == "manager allowed" {
+				if err != nil || len(client.created) != 1 || client.created[0].Amount != wantAmount {
 					t.Fatalf("policy capacity was not offered: %+v, err=%v", client.created, err)
 				}
 				inspection, err := recipes.Inspect(recipe)
@@ -530,6 +558,85 @@ func TestOfferSizingCountsRecipeFundingSources(t *testing.T) {
 			}
 			if len(client.created) != 1 || client.created[0].Amount != tc.want {
 				t.Fatalf("offers = %+v, want one of %s", client.created, tc.want)
+			}
+		})
+	}
+}
+
+func TestMatchMintMarketsUsesExecutableGroupCaps(t *testing.T) {
+	asset, underlying := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
+	market := mintMarket{Asset: asset, UnderlyingAsset: underlying}
+	exact := mintMarket{Asset: asset, UnderlyingAsset: underlying, MaxPrincipal: big.NewInt(40)}
+	dynamic := mintMarket{Asset: asset, MaxPrincipal: big.NewInt(30)}
+	uncapped := mintMarket{Asset: asset}
+	other := mintMarket{Asset: asset, UnderlyingAsset: common.HexToAddress("0xcc"), MaxPrincipal: big.NewInt(80)}
+	for _, tc := range []struct {
+		name   string
+		groups []mintMarket
+		want   string
+	}{
+		{"different pair", []mintMarket{other}, "unsupported"},
+		{"dynamic pair", []mintMarket{dynamic, other}, "30"},
+		{"largest usable cap", []mintMarket{dynamic, exact, other}, "40"},
+		{"uncapped usable group", []mintMarket{exact, uncapped}, "uncapped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			matched := matchMintMarkets([]mintMarket{market}, tc.groups)
+			if len(matched) != 1 {
+				t.Fatalf("matched %d markets, want the pair kept", len(matched))
+			}
+			got := "unsupported"
+			if !matched[0].Unserved {
+				got = "uncapped"
+				if matched[0].MaxPrincipal != nil {
+					got = matched[0].MaxPrincipal.String()
+				}
+			}
+			if got != tc.want {
+				t.Fatalf("market cap = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOfferSizingHonorsCommittedMintCap(t *testing.T) {
+	for _, tc := range []struct {
+		reserved string
+		want     string
+	}{
+		{"", "40000"},
+		{"15000", "25000"},
+		{"40000", ""},
+	} {
+		t.Run("reserved="+tc.reserved, func(t *testing.T) {
+			w, client, data := offerPassFixture(t)
+			data.markets[0].MaxPrincipal = big.NewInt(40000)
+			request := common.HexToAddress("0x1000000000000000000000000000000000000001")
+			auctions := []threef.AuctionDto{testAuction(data.market, 1, request)}
+			auctions[0].AdditionalProperties[exactMaxRateKey] = "1000"
+			if tc.reserved != "" {
+				auctions = append(auctions, testAuction(data.market, 2, request))
+				client.offers = []threef.OfferDto{testOffer(data.market, 2, "AWAITING_MINT", tc.reserved)}
+			}
+			base := eligibilityReads(t, data.pin, data.recipe, data.tree, func(ethereum.CallMsg) error { return nil })
+			chain := readFunc(func(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+				switch {
+				case *msg.To == data.market.Asset:
+					return word(100000), nil
+				case *msg.To == data.market.Policy && bytes.HasPrefix(msg.Data, policySchema.Methods["remainingAssets"].ID):
+					return word(100000), nil
+				}
+				return base(ctx, msg, block)
+			})
+			if err := w.evaluate(t.Context(), chain, data.pin, data.markets, auctions, client.offers, nil); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(client.created) != 0 {
+					t.Fatalf("unexpected offer after the cap was reached: %+v", client.created)
+				}
+			} else if len(client.created) != 1 || client.created[0].Amount != tc.want {
+				t.Fatalf("offers = %+v, want one for %s", client.created, tc.want)
 			}
 		})
 	}
@@ -621,5 +728,92 @@ func TestOfferSizingReplaysFundingSteps(t *testing.T) {
 				t.Fatalf("offers = %+v, want one of %s", client.created, tc.want)
 			}
 		})
+	}
+}
+
+// A workflow sharing cash with other chains sizes on the ledger's figure, checks eligibility its
+// own way, and neither bids nor withdraws for a market whose cash is unknown.
+func TestOfferPassUsesSharedCashAndOwnEligibility(t *testing.T) {
+	request := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	chainFor := func(data offerPassData) readFunc {
+		return func(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+			market := data.markets[0]
+			switch {
+			case *msg.To == market.Asset:
+				return tokenABI.GetABI().Methods["balanceOf"].Outputs.Pack(big.NewInt(10000))
+			case *msg.To == market.Policy && bytes.HasPrefix(msg.Data, policySchema.Methods["remainingAssets"].ID):
+				return policySchema.Methods["remainingAssets"].Outputs.Pack(big.NewInt(1_000_000))
+			case *msg.To == data.pin.Account:
+				t.Fatal("the Ethereum capability check ran although the workflow has its own")
+			}
+			return marketReads(t, data.pin, data.recipe, data.tree, nil)(ctx, msg, block)
+		}
+	}
+	t.Run("the ledger's figure sizes the offer", func(t *testing.T) {
+		w, client, data := offerPassFixture(t)
+		checked := 0
+		w.eligible = func(_ context.Context, _ provider.Reader, _ provider.Snapshot, _ mintMarket, got common.Address, _ *big.Int) error {
+			checked++
+			if got != request {
+				t.Fatalf("eligibility asked for %s", got.Hex())
+			}
+			return nil
+		}
+		w.cash = func(market mintMarket, fundable *big.Int) (*big.Int, error) {
+			if market.Asset != data.markets[0].Asset || fundable.Int64() != 10000 {
+				t.Fatalf("cash asked for %s with fundable %s", market.Asset.Hex(), fundable)
+			}
+			return big.NewInt(6000), nil
+		}
+		auction := testAuction(data.market, 1, request)
+		auction.AdditionalProperties[exactMaxRateKey] = "1000"
+		if err := w.evaluate(t.Context(), chainFor(data), data.pin, data.markets, []threef.AuctionDto{auction}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if checked == 0 || len(client.created) != 1 || client.created[0].Amount != "6000" || !w.changed {
+			t.Fatalf("checked %d, offers %+v, changed %t; want one offer of 6000", checked, client.created, w.changed)
+		}
+	})
+	t.Run("unknown cash leaves the market untouched", func(t *testing.T) {
+		w, client, data := offerPassFixture(t)
+		w.eligible = func(context.Context, provider.Reader, provider.Snapshot, mintMarket, common.Address, *big.Int) error {
+			return nil
+		}
+		w.cash = func(mintMarket, *big.Int) (*big.Int, error) {
+			return nil, errors.Errorf("%w: the other chain could not be read", errCashUnknown)
+		}
+		// An open offer far above the account's 10000: on a known figure it would be withdrawn.
+		held := testOffer(data.market, 1, "SUBMITTED", "900000")
+		held.RequestId = request.Hex()
+		client.offers = []threef.OfferDto{held}
+		auctions := []threef.AuctionDto{testAuction(data.market, 1, request), testAuction(data.market, 2, common.HexToAddress("0x2000000000000000000000000000000000000002"))}
+		if err := w.evaluate(t.Context(), chainFor(data), data.pin, data.markets, auctions, client.offers, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(client.created) != 0 || len(client.cancelled) != 0 || w.changed {
+			t.Fatalf("created %+v cancelled %+v changed %t; want nothing touched", client.created, client.cancelled, w.changed)
+		}
+	})
+}
+
+// A pair the committed recipe no longer mints keeps no offers: an accepted one could not be minted.
+func TestOfferPassWithdrawsOffersOnUnservedPair(t *testing.T) {
+	w, client, data := offerPassFixture(t)
+	request := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	held := testOffer(data.market, 1, "SUBMITTED", "100")
+	held.RequestId = request.Hex()
+	client.offers = []threef.OfferDto{held}
+	market := data.markets[0]
+	market.Unserved, market.Requests = true, map[common.Address]bool{request: true}
+	auctions := []threef.AuctionDto{testAuction(data.market, 1, request), testAuction(data.market, 2, common.HexToAddress("0x2000000000000000000000000000000000000002"))}
+	noReads := readFunc(func(context.Context, ethereum.CallMsg, *big.Int) ([]byte, error) {
+		t.Fatal("an unserved pair needs no policy or funding reads")
+		return nil, nil
+	})
+	if err := w.evaluate(t.Context(), noReads, data.pin, []mintMarket{market}, auctions, client.offers, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.cancelled) != 1 || client.cancelled[0] != 12 || len(client.created) != 0 {
+		t.Fatalf("cancelled %v created %+v; want the offer withdrawn and nothing bid", client.cancelled, client.created)
 	}
 }

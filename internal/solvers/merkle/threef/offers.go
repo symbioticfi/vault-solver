@@ -34,6 +34,9 @@ type offerMarket struct {
 	RecipeHash                                           common.Hash
 	Budget, MinimumYield1e8, MaxPrincipal, AvailableCash *big.Int
 	EligibleRequests                                     map[common.Address]bool
+	CapPerRequest                                        bool
+	// Unserved means the committed recipe cannot mint this pair: its offers are withdrawn.
+	Unserved bool
 }
 
 // offerBot and its pending intents belong to the single solver Run goroutine.
@@ -119,7 +122,22 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 		id, _ := dtoID(previous.Offer.AuctionId)
 		blocked[id] = true
 	}
-	reserved, pairReserved := reserveOffers(market, live, pending)
+	var byRequest map[common.Address]*big.Int
+	if market.CapPerRequest {
+		byRequest = make(map[common.Address]*big.Int)
+	}
+	reserved, pairReserved := reserveOffers(market, live, pending, byRequest)
+	requestCap := func(request common.Address, own *big.Int) *big.Int {
+		requestReserved := byRequest[request]
+		if requestReserved == nil {
+			return market.MaxPrincipal
+		}
+		remaining := new(big.Int).Sub(market.MaxPrincipal, requestReserved)
+		if own != nil {
+			remaining.Add(remaining, own)
+		}
+		return nonNegative(remaining)
+	}
 	capacity := minInt(new(big.Int).Sub(market.Budget, pairReserved), new(big.Int).Sub(market.AvailableCash, reserved))
 	// Every unaccepted offer is reviewed once: withdrawn if the market can no longer support it,
 	// re-posted if better terms fit. Withdrawals go first; one re-post waits behind the retries.
@@ -130,7 +148,10 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 		if offer.dto.Status != "SUBMITTED" {
 			continue
 		}
-		reason, update, reviewErr := b.review(market, *offer, findIntent(pending, offer.id), byID[offer.auctionID], reserved, pairReserved, capacity)
+		previous := findIntent(pending, offer.id)
+		marketForOffer := market
+		marketForOffer.MaxPrincipal = requestCap(common.HexToAddress(offer.dto.RequestId), offer.reservedPrincipal(previous))
+		reason, update, reviewErr := b.review(marketForOffer, *offer, previous, byID[offer.auctionID], reserved, pairReserved, capacity)
 		if reviewErr != nil {
 			return false, reviewErr
 		}
@@ -177,8 +198,8 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 			return false, errors.Errorf("3F unresolved offer on auction %d cannot be retried: request %s is not eligible", auctionID, previous.Request.Hex())
 		case amount.Cmp(available) > 0:
 			return false, errors.Errorf("3F unresolved offer on auction %d cannot be retried: amount %s exceeds available cash and budget %s", auctionID, amount, available)
-		case amount.Cmp(market.MaxPrincipal) > 0:
-			return false, errors.Errorf("3F unresolved offer on auction %d cannot be retried: amount %s exceeds maxPrincipal %s", auctionID, amount, market.MaxPrincipal)
+		case amount.Cmp(requestCap(previous.Request, amount)) > 0:
+			return false, errors.Errorf("3F unresolved offer on auction %d cannot be retried: amount %s exceeds remaining mint capacity", auctionID, amount)
 		}
 		mismatch, err := termsMismatch(market, amount, yield, auction)
 		if err != nil {
@@ -244,9 +265,10 @@ func (b *offerBot) tickInventory(ctx context.Context, market offerMarket, auctio
 		if amountErr != nil {
 			return false, amountErr
 		}
-		amount := minInt(remaining, market.MaxPrincipal, requested)
+		maximum := requestCap(request, nil)
+		amount := minInt(remaining, maximum, requested)
 		if amount.Sign() <= 0 {
-			skip("amount is 0 (capacity %s, maxPrincipal %s, requested %s)", remaining, market.MaxPrincipal, requested)
+			skip("amount is 0 (capacity %s, maxPrincipal %s, requested %s)", remaining, maximum, requested)
 			continue
 		}
 		yield, rateErr := offerReturn(market, amount, auction)
@@ -313,6 +335,8 @@ func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auct
 		return fmt.Sprintf("request %s is no longer eligible for this market", request.Hex()), nil, nil
 	case offer.asset != m.Asset:
 		return "", nil, nil
+	case m.Unserved:
+		return fmt.Sprintf("the committed recipe %s does not mint %s/%s", m.RecipeHash.Hex(), m.Asset.Hex(), m.UnderlyingAsset.Hex()), nil, nil
 	case cash.Cmp(m.AvailableCash) > 0:
 		return fmt.Sprintf("reserved cash %s exceeds available cash %s", cash, m.AvailableCash), nil, nil
 	case pair.Cmp(m.Budget) > 0:
@@ -331,6 +355,10 @@ func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auct
 		return withdraw, nil, nil
 	}
 	if previous != nil && previous.Update != nil {
+		amount, _ := uintAmount(previous.Update.Amount)
+		if amount.Cmp(m.MaxPrincipal) > 0 {
+			return "pending update exceeds remaining mint capacity", nil, nil
+		}
 		return "", previous.Update, nil // outcome unknown: retry the same re-post
 	}
 	requested, err := requestedAmount(auction)
@@ -440,25 +468,40 @@ func (b *offerBot) postIntent(ctx context.Context, market offerMarket, pending *
 	return nil
 }
 
+// A re-post still in flight may already hold the larger principal.
+func (o liveOffer) reservedPrincipal(previous *intent) *big.Int {
+	if previous != nil && previous.Update != nil && o.dto.Status == "SUBMITTED" {
+		if update, _ := uintAmount(previous.Update.Amount); update.Cmp(o.amount) > 0 {
+			return update
+		}
+	}
+	return o.amount
+}
+
 // Cash is shared by funding asset; policy budget is shared by funding/underlying
 // pair. API rows and their RAM intents represent one reservation, not two.
-func reserveOffers(m offerMarket, live []liveOffer, pending []*intent) (cash, pair *big.Int) {
+func reserveOffers(m offerMarket, live []liveOffer, pending []*intent, byRequest map[common.Address]*big.Int) (cash, pair *big.Int) {
 	cash, pair = new(big.Int), new(big.Int)
+	addRequest := func(request common.Address, amount *big.Int) {
+		if byRequest == nil {
+			return
+		}
+		if byRequest[request] == nil {
+			byRequest[request] = new(big.Int)
+		}
+		byRequest[request].Add(byRequest[request], amount)
+	}
 	listed := make(map[uint64]bool, len(live))
 	for _, offer := range live {
 		listed[offer.id] = true
 		if offer.asset == m.Asset {
 			previous := findIntent(pending, offer.id)
-			amount := offer.amount
-			// A re-post still in flight may already hold the larger principal.
-			if previous != nil && previous.Update != nil && offer.dto.Status == "SUBMITTED" {
-				if update, _ := uintAmount(previous.Update.Amount); update.Cmp(amount) > 0 {
-					amount = update
-				}
-			}
+			amount := offer.reservedPrincipal(previous)
+			request := common.HexToAddress(offer.dto.RequestId)
 			cash.Add(cash, amount)
+			addRequest(request, amount)
 			ownedPair := previous != nil && previous.Policy == m.Policy && previous.UnderlyingAsset == m.UnderlyingAsset
-			if ownedPair || m.EligibleRequests[common.HexToAddress(offer.dto.RequestId)] {
+			if ownedPair || m.EligibleRequests[request] {
 				pair.Add(pair, amount)
 			}
 		}
@@ -469,6 +512,7 @@ func reserveOffers(m offerMarket, live []liveOffer, pending []*intent) (cash, pa
 		}
 		amount, _ := uintAmount(previous.Offer.Amount)
 		cash.Add(cash, amount)
+		addRequest(previous.Request, amount)
 		if previous.Policy == m.Policy && previous.UnderlyingAsset == m.UnderlyingAsset {
 			pair.Add(pair, amount)
 		}

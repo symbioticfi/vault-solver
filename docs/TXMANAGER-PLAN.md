@@ -477,6 +477,8 @@ bounds rather than recording a failed fill or spending its signed retry budget.
 ### Metrics
 
 Names include the `solver_bot_` prefix; deployment identity is supplied by scrape target labels.
+Every transaction metric also carries `chain_id`, the chain the sender sends on. A solver that
+sends on more than one chain (the 3F Merkle relay on Base) registers one set per chain.
 Definitions: [metrics.go](../internal/txmanager/metrics.go),
 [account_metrics.go](../internal/txmanager/account_metrics.go).
 

@@ -1073,7 +1073,7 @@ func TestTickUnresolvedUpdateKeepsLargerReservationAndRetries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cash, pair := reserveOffers(market, live, bot.pending); cash.String() != "800001" || pair.String() != "800001" {
+	if cash, pair := reserveOffers(market, live, bot.pending, nil); cash.String() != "800001" || pair.String() != "800001" {
 		t.Fatalf("reserved cash %s pair %s, want the re-posted 800001", cash, pair)
 	}
 	client.createErr = nil

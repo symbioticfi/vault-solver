@@ -35,6 +35,8 @@ type apiConfig struct {
 	URL       string         `json:"url"`
 	APIKeyEnv string         `json:"apiKeyEnv"`
 	Broker    common.Address `json:"broker"`
+	// ChainID selects 3F's per-chain v2 route; zero keeps the legacy v1 route.
+	ChainID uint64 `json:"chainId"`
 }
 
 // apiClient is safe for concurrent calls; no API credentials are retained in it.
@@ -90,7 +92,15 @@ func newClient(cfg apiConfig) (*apiClient, error) {
 		return nil, err
 	}
 	c := threef.NewConfiguration()
-	c.Servers = threef.ServerConfigurations{{URL: strings.TrimRight(cfg.URL, "/") + c.Servers[0].URL}}
+	// The generated servers are relative: "/v1" and "/v2/chains/{chainId}".
+	route := c.Servers[0].URL
+	if cfg.ChainID != 0 {
+		var err error
+		if route, err = c.Servers.URL(1, map[string]string{"chainId": strconv.FormatUint(cfg.ChainID, 10)}); err != nil {
+			return nil, errors.Errorf("3f per-chain route: %w", err)
+		}
+	}
+	c.Servers = threef.ServerConfigurations{{URL: strings.TrimRight(cfg.URL, "/") + route}}
 	c.HTTPClient = &http.Client{Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: boundedTransport{keyEnv: cfg.APIKeyEnv}}
 	return &apiClient{c: threef.NewAPIClient(c), broker: cfg.Broker}, nil
 }

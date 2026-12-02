@@ -51,7 +51,7 @@ func discoverMarkets(ctx context.Context, chain provider.Reader, pin provider.Sn
 		}
 	}
 	underlyings := make(map[common.Address]common.Address)
-	seen := make(map[[2]common.Address]bool)
+	seen := make(map[[2]common.Address]int)
 	var markets []mintMarket
 	for _, auction := range auctions {
 		if !strings.EqualFold(auction.Status, "OPEN") && !strings.EqualFold(auction.Status, "SOLVABLE") && !live[common.HexToAddress(auction.RequestId)] {
@@ -96,10 +96,13 @@ func discoverMarkets(ctx context.Context, chain provider.Reader, pin provider.Sn
 			underlyings[manager] = underlying
 		}
 		pair := [2]common.Address{asset, underlying}
-		if !seen[pair] {
-			seen[pair] = true
-			markets = append(markets, mintMarket{Asset: asset, UnderlyingAsset: underlying, Policy: policy})
+		index, known := seen[pair]
+		if !known {
+			index = len(markets)
+			seen[pair] = index
+			markets = append(markets, mintMarket{Asset: asset, UnderlyingAsset: underlying, Policy: policy, Requests: make(map[common.Address]bool)})
 		}
+		markets[index].Requests[common.HexToAddress(auction.RequestId)] = true
 	}
 	return markets, nil
 }

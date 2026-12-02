@@ -30,6 +30,7 @@ class RefreshTests(unittest.TestCase):
             ('refresh-rfq-internal-openapi', 'RFQ_INTERNAL_OPENAPI_URL', 'rfq-backend-internal.openapi.json'),
             ('refresh-lifi-openapi', 'LIFI_OPENAPI_URL', 'lifi-order.openapi.json'),
             ('refresh-uniswapx-openapi', 'UNISWAPX_OPENAPI_URL', 'uniswapx-service.openapi.json'),
+            ('refresh-circle-attestation-openapi', 'CIRCLE_ATTESTATION_OPENAPI_URL', 'circle-attestation.openapi.yaml'),
             ('refresh-redstone-guide', 'REDSTONE_GUIDE_URL', 'redstone-oev-atom-integration-guide.md'),
         ]:
             for content in ((None, '') if target == 'refresh-redstone-guide' else (None, '', 'invalid schema')):
