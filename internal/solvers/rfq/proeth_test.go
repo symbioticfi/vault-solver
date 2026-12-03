@@ -14,12 +14,17 @@ func TestQuoteProETHMinimum(t *testing.T) {
 	const minimum = "1000000000000000"
 	srv := testServer()
 	srv.quotes.minAmountsIn = minAmountsFor(t, proETH, minimum)
+	srv.quotes.discountsEnabled = true
+	srv.quotes.requireFullCoverage = true
+	srv.quotes.resolveRoute = testConnectorQuoteRoute(common.HexToAddress("0x43"))
 
 	body := validQuoteBody()
 	body.TokenIn, body.TokenOut = proETH.Hex(), wstETH.Hex()
 	body.Adapters[0].Asset, body.Adapters[0].AssetDecimals = wstETH.Hex(), 18
 	body.Adapters[0].MaxAssets = "1000000000000000000"
 	body.Adapters[0].Price = "800000000000000000"
+	discountID := common.HexToHash("0x1234").Hex()
+	body.Adapters[0].DiscountID, body.Adapters[0].DiscountPrecision = &discountID, "100000000"
 	body.Amount = "999999999999999"
 	if rr := do(t, srv.handler(), http.MethodPost, "/quote", testSecret, body); rr.Code != http.StatusNoContent {
 		t.Fatalf("below the minimum: got %d, want 204", rr.Code)
