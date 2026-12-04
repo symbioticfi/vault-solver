@@ -160,6 +160,7 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 		ShutdownTimeout:      time.Duration(cfg.TxManager.ShutdownTimeoutMs) * time.Millisecond,
 		Horizon:              horizonConfig(cfg.TxManager.Horizon),
 	}, txMetrics, log)
+	merkleSigner := &signer.ObservedTxSigner{Signer: sgnr}
 	merkleTransactions := sync.OnceValues(func() (*merkletransaction.Manager, error) {
 		authKey := os.Getenv(cfg.Chain.BundleAuthKeyEnv)
 		if (len(cfg.Chain.BundleRelayURLs) != 0 || cfg.Chain.BundleRelayURLs == nil && cfg.Chain.ChainID == 1) && cfg.Chain.BundleAuthKeyEnv != "" && authKey == "" {
@@ -172,7 +173,7 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 		if cfg.Chain.ChainID == 1 && bundles == nil {
 			return nil, errors.New("Ethereum mainnet Merkle sending requires a bundle route")
 		}
-		manager, err := merkletransaction.New(chainClient, sgnr, chainClient.ChainID(), merkletransaction.Config{
+		manager, err := merkletransaction.New(chainClient, merkleSigner, chainClient.ChainID(), merkletransaction.Config{
 			Confirmations:       cfg.TxManager.Confirmations,
 			MaxFeeGwei:          cfg.TxManager.MaxFeeGwei,
 			MaxGas:              cfg.TxManager.MaxGas,
@@ -191,7 +192,7 @@ func runBot(ctx context.Context, configPath string, debugFlag, debugFlagSet bool
 	// Native solvers share txManager; Merkle factories explicitly request the SDK manager.
 	deps := solver.Deps{
 		Chain: chainClient, TxManager: txm, MerkleTxManager: merkleTransactions, MaxGas: cfg.TxManager.MaxGas, Signer: sgnr, Log: log, Metrics: metrics,
-		ReportFatal: reportFatal,
+		ReportFatal: reportFatal, RegisterMerkleSignedTxHook: merkleSigner.Register,
 	}
 	solvers := make([]solver.Solver, 0, len(cfg.Solvers))
 	solverLogs := make([]logr.Logger, 0, len(cfg.Solvers))

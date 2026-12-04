@@ -96,3 +96,19 @@ func TestChainsConfigValidation(t *testing.T) {
 		t.Fatal("attestationUrl without chains accepted")
 	}
 }
+
+func TestSendChainsRequirePersistentReservations(t *testing.T) {
+	send := strings.Replace(validConfig, "mode: simulate", "mode: send", 1)
+	for name, line := range map[string]string{"omitted": "", "relative": "bridgeReservationsFile: state/3f.json\n", "absolute": "bridgeReservationsFile: /state/3f.json\n"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseConfig(configNode(t, send+line+validChains))
+			if name == "absolute" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "bridgeReservationsFile") {
+				t.Fatalf("missing reservation file validation: %v", err)
+			}
+		})
+	}
+}

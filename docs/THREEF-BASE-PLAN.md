@@ -205,6 +205,7 @@ solvers:
       # existing fields unchanged
       offerExpiryBuffer: 2h     # solve start plus this, all chains
       attestationUrl: https://iris-api.circle.com   # required with chains
+      bridgeReservationsFile: /var/lib/vault-solver/3f-bridges.json # required with chains in send mode
       chains:
         - chainId: 8453
           rpcUrl: ${BASE_RPC_URL}
@@ -352,17 +353,23 @@ manager is not a MerkleAccount.
 
 Run every tick, after reading the Base offer inventory:
 
-1. `need` is the sum of live `mintAuthorization(manager).principal` over requests that
-   have a Base offer in `AWAITING_MINT`. Read the authorization from the chain, not from
-   offer rows.
-2. `gap = need - M - T`.
-3. If `gap > 0`, the fund provider prepares one execution with amount
-   `min(gap, recipe maximum, E - ethAccepted)`, where `ethAccepted` is the pending
-   principal of Ethereum offers in `AWAITING_MINT`. The keeper simulates and sends it
-   like any recipe. If the result is zero or less, log the shortfall and send nothing.
+1. Read the live `mintAuthorization(manager).principal` on-chain for each request
+   with a Base offer in `AWAITING_MINT`.
+2. For each eligible request, credit its own landed and in-transit bridge allocations
+   first, then any unreserved cash or transit. Allocate the remaining shortfalls in
+   deadline order up to the recipe cap and the Ethereum balance available after its
+   accepted mints. A fund execution burns the sum of those allocations.
+3. In send mode, durably record the request, authorized block, deadline and amount of
+   each allocation in the final envelope against its signed source nonce and
+   transaction hash. Record fee replacements before broadcast. The same file is read
+   at startup. A signed attempt without a known burn or finalized source nonce
+   blocks another bridge for that route while its allocations are still live.
 
-Because `T` counts every burn that has not been delivered, a second tick or a restarted
-process sees the first bridge and computes a zero gap. There is no per-win record.
+The burn scan and CCTP delivery check attribute each allocation to either transit
+or the manager balance at the same destination block. Existing offer reservations
+already cover corresponding allocations and are counted once. An allocation
+outstanding without an offer row still holds cash until the destination confirms
+that the authorization is zero or its mint deadline has passed.
 
 By default, skip starting a bridge with less than 30 minutes remaining before
 `mintDeadline` and log a missed window. Standard CCTP attestation typically takes
@@ -411,14 +418,12 @@ at startup and exported as a gauge.
 
 The Base mint provider prepares an execution for a request when all of these hold:
 
-- A Base offer for it is in `AWAITING_MINT` and its `mintDeadline` has not passed. There
-  is no safety margin: a mint is always attempted while the window is open. One sent in
-  the last few minutes can land after the deadline and revert on Base, which costs
-  Ethereum gas only.
+- A Base offer for it is in `AWAITING_MINT` with more than 30 seconds remaining until
+  its `mintDeadline`. Portal delivery can still take longer than the remaining window.
 - `mintAuthorization(manager)` on Base is non-zero, with principal within the recipe cap.
-- `M`, minus the principal of other mint deposits still unlanded, covers the principal.
-  When several requests wait and `M` covers only some, the earliest `mintDeadline` goes
-  first and the rest wait for the bridge.
+- The request's own landed allocations plus unreserved Base cash cover its full
+  principal. Requests are considered in mint deadline order. Each admitted mint
+  debits its own allocation first, then the unreserved cash for that batch.
 - No earlier mint deposit for this request is still unlanded (below).
 - A simulation of the exact batch on Base, sent from the alias to the manager at the
   pinned block, succeeds. This is one `eth_call`; the manager checks the caller's role.
@@ -497,9 +502,10 @@ In-package unit tests with fakes, following the existing layout:
   competing for the same USDC.
 - Transit: a burn pending, attested but not relayed, relay in flight, relayed by
   someone else, and delivered. Assert `T` and the relays sent.
-- Restart: build a fresh solver against chain and API state with a burn in transit, with
-  an attested burn, and with a mint deposit unlanded. Assert no bridge and no mint is
-  sent.
+- Restart: reload the signed bridge journal with a batched burn in transit or
+  delivered, and verify that separate requests retain their allocations. Confirm
+  that a missing offer row does not release them and that a mint, revocation or
+  expiry at a confirmed block does. Portal deposits still in flight prevent new mints.
 - Deposit hash derivation against a real mainnet deposit.
 - Attestation client and the Base 3F route with `httptest`.
 - Recipe readers against fixtures built from adapters PR #56 and the frontend templates.

@@ -19,7 +19,7 @@ import (
 // committed is what the maker's offers hold of asset: every live offer's principal and every
 // submission still unresolved, by the rule that sizes new offers; and within it the principal of
 // the accepted offers waiting for their mint.
-func (b *offerBot) committed(maker, asset common.Address, auctions []threef.AuctionDto, offers []threef.OfferDto) (reserved, accepted *big.Int, err error) {
+func (b *offerBot) committed(maker, asset common.Address, auctions []threef.AuctionDto, offers []threef.OfferDto, byRequest map[common.Address]*big.Int) (reserved, accepted *big.Int, err error) {
 	byID, err := indexAuctions(auctions)
 	if err != nil {
 		return nil, nil, err
@@ -34,7 +34,7 @@ func (b *offerBot) committed(maker, asset common.Address, auctions []threef.Auct
 			return nil, nil, err
 		}
 	}
-	reserved, _ = reserveOffers(offerMarket{Asset: asset}, live, pending, nil)
+	reserved, _ = reserveOffers(offerMarket{Asset: asset}, live, pending, byRequest)
 	accepted = new(big.Int)
 	for _, offer := range live {
 		if offer.asset == asset && (offer.dto.Status == "ACCEPTED" || offer.dto.Status == "AWAITING_MINT") {
@@ -92,9 +92,12 @@ func (c *chainOffers) read(ctx context.Context) (*chainRead, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cash.Committed, _, err = w.bot.committed(pin.Account, c.remote.asset, auctions, offers); err != nil {
+	byRequest := make(map[common.Address]*big.Int)
+	if cash.Committed, _, err = w.bot.committed(pin.Account, c.remote.asset, auctions, offers, byRequest); err != nil {
 		return nil, err
 	}
+	cash.Unlisted = cash.bridges.unlisted(byRequest)
+	cash.Committed.Add(cash.Committed, cash.Unlisted)
 	executors := []common.Address{c.fundExecutor, c.mintExecutor}
 	prepared, err := recipes.DiscoverBatch(ctx, p.Chain, executors, []common.Address{c.remote.account, c.remote.account}, p.Caller, recipes.PreparationOptions{ChainID: p.ChainID, Cache: p.RecipeCache})
 	if err != nil {
@@ -211,7 +214,7 @@ func (s *Solver) tickOffers(ctx context.Context) error {
 	for i, c := range s.chains {
 		cash[i] = chainCash{token: c.token, asset: c.remote.asset}
 		if reserved[c.token] == nil {
-			if reserved[c.token], _, err = s.offers.bot.committed(pass.pin.Account, c.token, pass.auctions, pass.offers); err != nil {
+			if reserved[c.token], _, err = s.offers.bot.committed(pass.pin.Account, c.token, pass.auctions, pass.offers, nil); err != nil {
 				return err
 			}
 		}

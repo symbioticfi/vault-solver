@@ -23,6 +23,7 @@ solvers:
       # offerExpiryBuffer: 2h # offer expiration = auction solve start + this; default 2h
       # Optional: bid for the same account on other OP Stack chains with Circle CCTP v2.
       # attestationUrl: https://iris-api.circle.com # Circle attestation API; required with chains
+      # bridgeReservationsFile: /var/lib/vault-solver/3f-bridges.json # persistent volume; required for chains in send mode
       # chains:
       #   - chainId: 8453
       #     rpcUrl: ${BASE_RPC_URL}

@@ -47,10 +47,14 @@ func filterLogs(ctx context.Context, logs logReader, query ethereum.FilterQuery,
 
 // scanBurns brings t in line with the account's CCTP burns towards t's manager in Ethereum blocks
 // [from, to]; see transit.sync.
-func scanBurns(ctx context.Context, logs logReader, tokenMessenger, account common.Address, from, to uint64, t *transit) error {
+func scanBurns(ctx context.Context, logs logReader, tokenMessenger, account, token common.Address, from, to uint64, t *transit) error {
 	event := tokenMessengerBinding.GetABI().Events[tokenmessenger.TokenMessengerV2DepositForBurnEventName]
 	// Indexed: burn token, depositor, finality threshold.
-	found, err := filterLogs(ctx, logs, ethereum.FilterQuery{Addresses: []common.Address{tokenMessenger}, Topics: [][]common.Hash{{event.ID}, nil, {addressTopic(account)}}}, from, to)
+	var tokens []common.Hash
+	if token != (common.Address{}) {
+		tokens = []common.Hash{addressTopic(token)}
+	}
+	found, err := filterLogs(ctx, logs, ethereum.FilterQuery{Addresses: []common.Address{tokenMessenger}, Topics: [][]common.Hash{{event.ID}, tokens, {addressTopic(account)}}}, from, to)
 	if err != nil {
 		return errors.Errorf("scan CCTP burns: %w", err)
 	}
@@ -64,7 +68,7 @@ func scanBurns(ctx context.Context, logs logReader, tokenMessenger, account comm
 			return errors.Errorf("decode CCTP burn in %s: %w", found[i].TxHash.Hex(), err)
 		}
 		recipient := common.BytesToAddress(burned.MintRecipient[:])
-		if burned.Depositor != account || burned.DestinationDomain != t.destinationDomain || addressTopic(recipient) != burned.MintRecipient || recipient != t.manager {
+		if burned.Depositor != account || token != (common.Address{}) && burned.BurnToken != token || burned.DestinationDomain != t.destinationDomain || addressTopic(recipient) != burned.MintRecipient || recipient != t.manager {
 			continue
 		}
 		burns = append(burns, burn{TxHash: found[i].TxHash, LogIndex: found[i].Index, Block: found[i].BlockNumber, Amount: burned.Amount})

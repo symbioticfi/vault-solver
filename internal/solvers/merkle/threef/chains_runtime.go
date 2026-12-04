@@ -42,6 +42,7 @@ type ethereumChain interface {
 type remoteChain struct {
 	id               uint64
 	account, manager common.Address
+	token            common.Address // the funding token on Ethereum
 	asset            common.Address // the funding token on that chain
 	tokenMessenger   common.Address // on Ethereum
 	transmitter      common.Address // on that chain
@@ -54,6 +55,10 @@ type remoteChain struct {
 
 	scanWindow time.Duration
 	scanned    uint64 // last Ethereum block scanned for burns; 0 before the first pass
+
+	bridgeBook    *bridgeBook
+	confirmations uint64
+	sourceNonce   func(context.Context, common.Address, *big.Int) (uint64, error)
 }
 
 // newRemoteChain checks the chain is the one the recipes describe and that the account controls
@@ -91,9 +96,9 @@ func newRemoteChain(ctx context.Context, cfg chainConfig, account common.Address
 		})
 	}
 	return &remoteChain{
-		id: cfg.ChainID, account: account, manager: manager, asset: mint.FundingAsset, tokenMessenger: fund.TokenMessenger, transmitter: transmitter,
+		id: cfg.ChainID, account: account, manager: manager, token: fund.Token, asset: mint.FundingAsset, tokenMessenger: fund.TokenMessenger, transmitter: transmitter,
 		ethereum: ethereumReads, client: client, attestations: api,
-		transit: newTransit(manager, sourceDomain, fund.Domain), relayer: relay, scanWindow: cfg.burnScanWindow,
+		transit: newTransit(manager, sourceDomain, fund.Domain), relayer: relay, scanWindow: cfg.burnScanWindow, confirmations: cfg.Confirmations,
 	}, nil
 }
 
@@ -158,7 +163,9 @@ func (c *remoteChain) observe(ctx context.Context) (remoteCash, *big.Int, error)
 	} else if c.scanned > burnRescanDepth {
 		from = c.scanned - burnRescanDepth
 	}
-	if err := scanBurns(ctx, c.ethereum, c.tokenMessenger, c.account, from, latest, c.transit); err != nil {
+	attempts := c.reservationAttempts()
+	from = c.trackReservedBurns(attempts, from)
+	if err := scanBurns(ctx, c.ethereum, c.tokenMessenger, c.account, c.token, from, latest, c.transit); err != nil {
 		return remoteCash{}, nil, err
 	}
 	c.scanned = latest
@@ -187,5 +194,9 @@ func (c *remoteChain) observe(ctx context.Context) (remoteCash, *big.Int, error)
 	} else if len(deliverable) > 0 {
 		observability.Log(ctx).V(1).Info("3F relays ready in simulate mode", "chainId", c.id, "count", len(deliverable))
 	}
-	return remoteCash{Manager: balance, Transit: inTransit, Committed: new(big.Int)}, block, nil
+	bridges, err := c.observeReservations(ctx, pinned, attempts)
+	if err != nil {
+		return remoteCash{}, nil, err
+	}
+	return remoteCash{Manager: balance, Transit: inTransit, Committed: new(big.Int), bridges: bridges}, block, nil
 }

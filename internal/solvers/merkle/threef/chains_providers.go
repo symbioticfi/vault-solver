@@ -2,6 +2,7 @@ package threef
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"sort"
@@ -40,18 +41,14 @@ func (c *chainOffers) wins(ctx context.Context, block *big.Int) ([]chainWin, err
 	}
 	won := make([]chainWin, 0, len(deadlines))
 	for request, deadline := range deadlines {
-		raw, err := c.remote.client.CallContract(ctx, ethereum.CallMsg{To: &request, Data: requestABI.PackMintAuthorization(manager)}, block)
+		principal, yield, err := c.remote.authorizedMint(ctx, request, block)
 		if err != nil {
-			return nil, readFailure("mintAuthorization read on request "+request.Hex(), err)
+			return nil, err
 		}
-		authorized, err := requestABI.UnpackMintAuthorization(raw)
-		if err != nil {
-			return nil, errors.Errorf("3f invalid mintAuthorization on request %s: %w", request.Hex(), err)
-		}
-		if authorized.PtAmount.Sign() == 0 {
+		if principal.Sign() == 0 {
 			continue
 		}
-		raw, err = c.remote.client.CallContract(ctx, ethereum.CallMsg{To: &request, Data: requestABI.PackAsset()}, block)
+		raw, err := c.remote.client.CallContract(ctx, ethereum.CallMsg{To: &request, Data: requestABI.PackAsset()}, block)
 		if err != nil {
 			return nil, readFailure("funding asset read on request "+request.Hex(), err)
 		}
@@ -60,7 +57,7 @@ func (c *chainOffers) wins(ctx context.Context, block *big.Int) ([]chainWin, err
 			return nil, errors.Errorf("3f invalid funding asset on request %s: %w", request.Hex(), err)
 		}
 		if asset == c.remote.asset {
-			won = append(won, chainWin{Request: request, Deadline: deadline, Principal: authorized.PtAmount, Yield: authorized.YtAmount})
+			won = append(won, chainWin{Request: request, Deadline: deadline, Principal: principal, Yield: yield})
 		}
 	}
 	sort.Slice(won, func(i, j int) bool {
@@ -112,6 +109,9 @@ func (p *fundProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 	if err != nil {
 		return nil, err
 	}
+	if len(cash.bridges.pending) > 0 {
+		return nil, chainNotReady(ctx, "bridge", "a signed funding transaction has no confirmed outcome")
+	}
 	won, err := c.wins(ctx, block)
 	if err != nil {
 		return nil, err
@@ -125,7 +125,8 @@ func (p *fundProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 		return nil, errors.Errorf("discover mint recipe before funding chain %d: %w", c.remote.id, err)
 	}
 	maximum := valueCap(prepared[0].Recipe, recipes.Input, 1)
-	need, now := new(big.Int), p.now()
+	eligible, now := won[:0], p.now()
+	need := new(big.Int)
 	for _, win := range won {
 		if maximum != nil && win.Principal.Cmp(maximum) > 0 {
 			continue
@@ -139,6 +140,7 @@ func (p *fundProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 			}
 			continue
 		}
+		eligible = append(eligible, win)
 		need.Add(need, win.Principal)
 	}
 	at := snapshot.BlockNumber
@@ -159,16 +161,22 @@ func (p *fundProvider) PrepareRecipe(ctx context.Context, snapshot provider.Snap
 	if err != nil {
 		return nil, err
 	}
-	_, accepted, err := p.ethereum.bot.committed(snapshot.Account, c.token, auctions, offers)
+	_, accepted, err := p.ethereum.bot.committed(snapshot.Account, c.token, auctions, offers, nil)
 	if err != nil {
 		return nil, err
 	}
-	amount := cashLedger{Ethereum: fundable, EthAccepted: accepted, Remotes: []remoteCash{cash}}.bridgeAmount(0, need, fund.Maximum)
+	allocations, amount := cash.bridges.allocate(cash, eligible, cashLedger{Ethereum: fundable, EthAccepted: accepted}.bridgeCapacity(fund.Maximum), block.Uint64())
 	if amount.Sign() == 0 {
 		return nil, chainNotReady(ctx, "bridge", fmt.Sprintf("chain %d needs %s for its won requests and has %s there and %s on its way; Ethereum can fund %s, of which %s is owed to accepted Ethereum mints",
 			c.remote.id, need, cash.Manager, cash.Transit, fundable, accepted))
 	}
 	out := provider.Output{Inputs: map[uint]string{0: amount.String()}}
+	if c.remote.bridgeBook != nil {
+		out.Data, err = json.Marshal(allocations)
+		if err != nil {
+			return nil, errors.Errorf("encode 3F bridge allocations: %w", err)
+		}
+	}
 	if idle.Cmp(amount) >= 0 {
 		out.CompactBefore = fund.BurnStep
 	}
@@ -229,12 +237,13 @@ func (p *chainMintProvider) PrepareRecipe(ctx context.Context, snapshot provider
 	var skips []string
 	var calls [][]byte
 	var outputs []provider.Output
-	remaining := new(big.Int).Set(cash.Manager)
+	cashForMint := cash.bridges.mintCash(cash.Manager)
 	alias := l2Alias(snapshot.Account)
 	for _, win := range won {
 		skip := func(format string, args ...any) {
 			skips = append(skips, fmt.Sprintf("request %s: ", win.Request.Hex())+fmt.Sprintf(format, args...))
 		}
+		available := cashForMint.available(win.Request)
 		switch {
 		case !p.now().Add(30 * time.Second).Before(win.Deadline):
 			skip("mint deadline %s is within 30s of now %s", win.Deadline.Format(time.RFC3339), p.now().Format(time.RFC3339))
@@ -242,8 +251,8 @@ func (p *chainMintProvider) PrepareRecipe(ctx context.Context, snapshot provider
 		case committed.Maximum != nil && win.Principal.Cmp(committed.Maximum) > 0:
 			skip("authorized principal %s exceeds the recipe's maximum %s", win.Principal, committed.Maximum)
 			continue
-		case remaining.Cmp(win.Principal) < 0:
-			skip("the manager holds %s of the %s authorized after planned mints, with %s on its way", remaining, win.Principal, cash.Transit)
+		case available.Cmp(win.Principal) < 0:
+			skip("the manager holds %s of the %s authorized after planned mints, with %s on its way", available, win.Principal, cash.Transit)
 			continue
 		}
 		target, data, err := committed.l2Call(win.Request, win.Principal, win.Yield)
@@ -264,7 +273,7 @@ func (p *chainMintProvider) PrepareRecipe(ctx context.Context, snapshot provider
 			continue
 		}
 		calls = candidate
-		remaining.Sub(remaining, win.Principal)
+		cashForMint.spend(win.Request, win.Principal)
 		outputs = append(outputs, provider.Output{Inputs: map[uint]string{
 			0: new(big.Int).SetBytes(win.Request.Bytes()).String(), 1: win.Principal.String(), 2: win.Yield.String(),
 		}})

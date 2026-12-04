@@ -55,7 +55,7 @@ func TestScanBurnsKeepsOnlyThisManagersBurns(t *testing.T) {
 		burnLog(t, 6000, account, manager, 6, 400),                     // second chunk
 	}}
 	tr := newTransit(manager, 0, 6)
-	if err := scanBurns(t.Context(), logs, common.HexToAddress("0x28b5"), account, 1, 7000, tr); err != nil {
+	if err := scanBurns(t.Context(), logs, common.HexToAddress("0x28b5"), account, common.Address{}, 1, 7000, tr); err != nil {
 		t.Fatal(err)
 	}
 	total := new(big.Int)
@@ -69,7 +69,7 @@ func TestScanBurnsKeepsOnlyThisManagersBurns(t *testing.T) {
 		t.Fatalf("query = %+v", q)
 	}
 	logs.err = errors.New("rpc down")
-	if err := scanBurns(t.Context(), logs, common.HexToAddress("0x28b5"), account, 1, 10, tr); err == nil {
+	if err := scanBurns(t.Context(), logs, common.HexToAddress("0x28b5"), account, common.Address{}, 1, 10, tr); err == nil {
 		t.Fatal("a failed log read passed as an empty scan")
 	}
 }

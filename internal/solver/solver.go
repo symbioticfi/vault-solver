@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/go-errors/errors"
 
 	"github.com/go-logr/logr"
@@ -28,10 +29,12 @@ type Deps struct {
 	Chain           *chain.Client
 	TxManager       *txmanager.Manager
 	MerkleTxManager func() (*merkletransaction.Manager, error)
-	MaxGas          uint64 // Merkle planning and signing budget; zero selects the SDK default.
-	Signer          signer.Signer
-	Log             logr.Logger
-	Metrics         *observability.Metrics
+	// RegisterMerkleSignedTxHook installs a pre-broadcast observer during factory startup.
+	RegisterMerkleSignedTxHook func(func(*types.Transaction) error)
+	MaxGas                     uint64 // Merkle planning and signing budget; zero selects the SDK default.
+	Signer                     signer.Signer
+	Log                        logr.Logger
+	Metrics                    *observability.Metrics
 	// ReportFatal cancels the process runtime before a solver finishes draining accepted work.
 	// The solver must still return the reported error from Run.
 	ReportFatal func(error)

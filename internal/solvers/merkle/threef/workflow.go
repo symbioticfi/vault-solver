@@ -29,7 +29,9 @@ type mintPlanning struct {
 	runtime *mintProvider
 	// name is the Ethereum mint strategy, the only one whose plan holds a 3F mint lease to
 	// re-check. Empty checks every member.
-	name string
+	name       string
+	bridgeBook *bridgeBook
+	fundRoutes map[common.Address]bridgeRoute
 }
 
 func (p *mintPlanning) PrepareExecution(ctx context.Context, strategies []keeper.Strategy) (keeper.ExecutionPlan, error) {
@@ -49,6 +51,11 @@ func (p *mintPlanning) PrepareExecution(ctx context.Context, strategies []keeper
 			return keeper.ExecutionPlan{}, errors.Errorf("3f plan has %d output groups and %d providers in the first, want exactly 1 of each", len(member.Plan.Outputs), providers)
 		}
 		if err := p.runtime.ValidateLease(ctx, member.Plan.Snapshot, member.Plan.Outputs[0][0]); err != nil {
+			return keeper.ExecutionPlan{}, err
+		}
+	}
+	if p.bridgeBook != nil {
+		if err := p.stageBridgePlan(plan); err != nil {
 			return keeper.ExecutionPlan{}, err
 		}
 	}

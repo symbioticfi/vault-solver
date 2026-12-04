@@ -61,7 +61,8 @@ func TestBridgeAmount(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := cashLedger{Ethereum: n(tc.eth), EthAccepted: n(tc.ethAccepted), Remotes: []remoteCash{{Manager: n(tc.manager), Transit: n(tc.transit)}}}
-			if got := l.bridgeAmount(0, n(tc.need), tc.maximum).Int64(); got != tc.want {
+			_, amount := (bridgeBalances{}).allocate(l.Remotes[0], []chainWin{{Principal: n(tc.need)}}, l.bridgeCapacity(tc.maximum), 0)
+			if got := amount.Int64(); got != tc.want {
 				t.Fatalf("bridge amount = %d, want %d", got, tc.want)
 			}
 		})

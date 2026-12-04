@@ -32,6 +32,7 @@ expect.
 
 ```yaml
       attestationUrl: https://iris-api.circle.com
+      bridgeReservationsFile: /var/lib/vault-solver/3f-bridges.json
       chains:
         - chainId: 8453
           rpcUrl: ${BASE_RPC_URL}
@@ -56,8 +57,16 @@ expect.
   the mint recipe sends a portal deposit that mints from the manager's balance.
   Ready CCTP receives share a Base transaction, and ready mint deposits can share
   one Ethereum transaction while executing individually on Base.
+- Remote `send` mode requires `bridgeReservationsFile` on a persistent volume with
+  a writable parent directory. Keep the same file and volume across restarts,
+  and run one writer per journal. The solver records each request's share of a
+  bridge before broadcast, keeps it reserved after relay, and releases it when
+  the mint or revocation is confirmed on the destination, or when a confirmed
+  block reaches the mint deadline. Before upgrading, settle bridges sent by
+  older versions because their burn events contain no request allocations.
 - In `send` mode the signer needs native token on that chain for delivery.
-  `maxFeeGwei` caps the relay fee and `confirmations` (default 1) sets confirmation depth.
+  `maxFeeGwei` caps the relay fee and `confirmations` (default 1) sets the
+  confirmation depth for relays and reservation releases.
   Startup logs an error when the balance is zero.
 - The remote RPC must support `eth_call` code overrides for the read-only policy
   eligibility check. The solver checks each bid against the request's collateral budget
@@ -108,11 +117,11 @@ The SDK retrieves the original `SetRecipe` event only at the executor's known
 Use one process per curator BF. Do not also list this executor in `merkle.strategies`
 or share that BF/key with another independently allocating bot.
 
-`threeF` is not a field of the generic `merkle` solver. The Merkle SDK runtime
-and offer intents live in RAM. Remove `stateDir` from YAML; strict decoding rejects
-it. Settle unresolved offers and signed work before upgrading or restarting.
-Restart loses tracking and reservations while transactions and offers may continue
-externally; no saved journal or signed-owner recovery remains.
+`threeF` is not a field of the generic `merkle` solver. The Merkle SDK tracks
+transaction ownership in RAM, and unconfirmed offer intents also live in RAM.
+Remove the old `stateDir` key from YAML. The separate `bridgeReservationsFile`
+preserves allocations of signed remote funding transactions across restart.
+It tracks the source burn and destination authorization as they settle on-chain.
 
 Polling and mint strategy cadence are 15 seconds. Operations are bounded to
 30 seconds, and the shared recipe cache holds the configured recipe within 16 MiB. The public Curator API uses `url` with the SDK's

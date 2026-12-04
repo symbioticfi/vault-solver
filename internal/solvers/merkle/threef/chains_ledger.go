@@ -10,6 +10,9 @@ type remoteCash struct {
 	Transit *big.Int
 	// Committed is the reservations of that chain's offers.
 	Committed *big.Int
+	// Unlisted is the part of the bridge reservations absent from the offer inventory.
+	Unlisted *big.Int
+	bridges  bridgeBalances
 }
 
 // shortfall is the Ethereum cash already owed to that chain's offers.
@@ -59,20 +62,17 @@ func (l cashLedger) remoteCash(i int) *big.Int {
 	cash := new(big.Int).Add(l.Remotes[i].Manager, l.Remotes[i].Transit)
 	cash.Add(cash, l.Ethereum)
 	cash.Sub(cash, l.EthCommitted)
+	if unlisted := l.Remotes[i].Unlisted; unlisted != nil {
+		cash.Sub(cash, unlisted)
+	}
 	return nonNegative(cash.Sub(cash, l.owedExcept(i)))
 }
 
-// bridgeAmount is what to bridge to chain i for need, the principal 3F has authorized there: the
-// part not there or on its way, within the fund recipe's maximum (nil for none), never taking cash
-// an accepted Ethereum mint needs. Zero means nothing can or need be sent.
-func (l cashLedger) bridgeAmount(i int, need, recipeMaximum *big.Int) *big.Int {
-	gap := new(big.Int).Sub(need, l.Remotes[i].Manager)
-	gap.Sub(gap, l.Remotes[i].Transit)
-	if spare := new(big.Int).Sub(l.Ethereum, l.EthAccepted); spare.Cmp(gap) < 0 {
-		gap = spare
+// bridgeCapacity caps the next burn by recipe limits and Ethereum's uncommitted funds.
+func (l cashLedger) bridgeCapacity(recipeMaximum *big.Int) *big.Int {
+	spare := nonNegative(new(big.Int).Sub(l.Ethereum, l.EthAccepted))
+	if recipeMaximum != nil {
+		return minInt(spare, recipeMaximum)
 	}
-	if recipeMaximum != nil && recipeMaximum.Cmp(gap) < 0 {
-		gap = new(big.Int).Set(recipeMaximum)
-	}
-	return nonNegative(gap)
+	return spare
 }

@@ -33,11 +33,19 @@ type Solver struct {
 	chains []*chainOffers
 	// senders are those chains' transaction managers, one each, started by Run.
 	senders []*txmanager.Manager
+	bridges *bridgeBook
 }
 
 func (s *Solver) Name() string                  { return Name }
 func (*Solver) RequiresTxManager() bool         { return false }
 func (s *Solver) RequiresMerkleTxManager() bool { return s.keeper.Mode == "send" }
+
+func (s *Solver) Close() error {
+	if s.bridges == nil {
+		return nil
+	}
+	return s.bridges.Close()
+}
 
 func (s *Solver) Run(ctx context.Context) error {
 	var sending sync.WaitGroup
@@ -80,6 +88,9 @@ func (s *Solver) Run(ctx context.Context) error {
 func (s *Solver) tickMint(ctx context.Context) (err error) {
 	ctx, end := tracer.Start(ctx, "threef-merkle.mint.tick")
 	defer func() { end(err) }()
+	if s.bridges != nil {
+		defer s.bridges.clearPlans()
+	}
 	// The keeper's simulations and reads keep their RPC errors; name any revert once, here.
 	return reverts.Explain(s.keeper.Tick(ctx))
 }
@@ -152,7 +163,8 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	}
 	// Every chain adds a fund and a mint recipe to the Ethereum mint's.
 	planner := &keeper.Planner{PermissionSource: source, RecipeCache: recipes.NewRecipeCache(1+2*len(cfg.Chains), 16<<20), Chain: deps.Chain, ChainID: deps.Chain.ChainID(), Caller: target.Caller, Sender: deps.Signer.Address(), Confirmations: manager.Confirmations(), MaxGas: deps.MaxGas}
-	k := &keeper.Keeper{Planner: &mintPlanning{Planner: planner, runtime: runtime, name: strategy.Config.Name}, Strategies: []keeper.Strategy{strategy}, Mode: cfg.Mode, OperationTimeout: operationTimeout, Log: deps.Log.WithName(Name)}
+	planning := &mintPlanning{Planner: planner, runtime: runtime, name: strategy.Config.Name}
+	k := &keeper.Keeper{Planner: planning, Strategies: []keeper.Strategy{strategy}, Mode: cfg.Mode, OperationTimeout: operationTimeout, Log: deps.Log.WithName(Name)}
 	if cfg.Mode == "send" {
 		k.Sender = manager.Sender(Name)
 	}
@@ -189,6 +201,11 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		})
 	}
 	k.Strategies = append(k.Strategies, bridges...)
+	if cfg.Mode == "send" {
+		if err := s.openBridgeReservations(cfg.BridgeReservationsFile, deps, target.Account, planning); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 

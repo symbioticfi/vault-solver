@@ -62,6 +62,7 @@ type burn struct {
 	// Set once Circle has attested it. Circle is not asked again afterwards.
 	message, attestation []byte
 	nonce                common.Hash
+	delivered            bool
 }
 
 func (b *burn) attested() bool { return b.message != nil }
@@ -77,6 +78,7 @@ type transit struct {
 	manager                         common.Address
 	sourceDomain, destinationDomain uint32
 	burns                           map[burnKey]*burn
+	reserved                        map[common.Hash]bool // Keep observed delivery for journaled burns.
 }
 
 func newTransit(manager common.Address, sourceDomain, destinationDomain uint32) *transit {
@@ -134,8 +136,11 @@ func (t *transit) reconcile(ctx context.Context, api attestations, used func(con
 			if err != nil {
 				return nil, nil, errors.Errorf("usedNonces of burn %s: %w", b.TxHash.Hex(), err)
 			}
+			b.delivered = delivered
 			if delivered {
-				delete(t.burns, key) // its amount is now in the manager's balance
+				if !t.reserved[b.TxHash] {
+					delete(t.burns, key)
+				}
 				continue
 			}
 			deliverable = append(deliverable, b)

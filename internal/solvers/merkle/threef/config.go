@@ -1,6 +1,7 @@
 package threef
 
 import (
+	"path/filepath"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -35,6 +36,8 @@ type config struct {
 	Chains []chainConfig `yaml:"chains"`
 	// AttestationURL is the Circle attestation API origin; required with Chains.
 	AttestationURL string `yaml:"attestationUrl"`
+	// BridgeReservationsFile is the durable allocation journal for remote send mode.
+	BridgeReservationsFile string `yaml:"bridgeReservationsFile"`
 
 	offerExpiryBuffer time.Duration
 }
@@ -77,6 +80,9 @@ func parseConfig(node yaml.Node) (config, error) {
 	}
 	if err := validateChains(&cfg); err != nil {
 		return config{}, err
+	}
+	if cfg.Mode == "send" && len(cfg.Chains) > 0 && !filepath.IsAbs(cfg.BridgeReservationsFile) {
+		return config{}, errors.New("bridgeReservationsFile must be an absolute path for remote send mode")
 	}
 	return cfg, nil
 }

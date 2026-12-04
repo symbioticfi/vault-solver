@@ -68,12 +68,12 @@ func TestOfferBotCommitted(t *testing.T) {
 	foreign := testOffer(market, 2, "SUBMITTED", "9000")
 	foreign.Id, foreign.Maker, foreign.RequestId = 99, common.HexToAddress("0x999").Hex(), second.Hex()
 
-	reserved, accepted, err := bot.committed(market.Account, market.Asset, auctions, []threef.OfferDto{open, won, foreign})
+	reserved, accepted, err := bot.committed(market.Account, market.Asset, auctions, []threef.OfferDto{open, won, foreign}, nil)
 	// The open offer holds its principal; the accepted one what is still to be minted.
 	if err != nil || reserved.Int64() != 1000 || accepted.Int64() != 300 {
 		t.Fatalf("reserved %v accepted %v err %v, want 1000 and 300", reserved, accepted, err)
 	}
-	if reserved, accepted, err = bot.committed(market.Account, common.HexToAddress("0xdac1"), auctions, []threef.OfferDto{open, won}); err != nil || reserved.Sign() != 0 || accepted.Sign() != 0 {
+	if reserved, accepted, err = bot.committed(market.Account, common.HexToAddress("0xdac1"), auctions, []threef.OfferDto{open, won}, nil); err != nil || reserved.Sign() != 0 || accepted.Sign() != 0 {
 		t.Fatalf("another asset: reserved %v accepted %v err %v", reserved, accepted, err)
 	}
 }
