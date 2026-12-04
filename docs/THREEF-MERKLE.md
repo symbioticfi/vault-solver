@@ -67,7 +67,7 @@ expect.
   read, offers in that token are left as they are on every chain until it can; offers in
   other tokens and all mints carry on.
 - A bridge is not started for a request whose mint deadline is closer than
-  `bridgeCutoff` (default 40 minutes); that is logged as a missed window.
+  `bridgeCutoff` (default 30 minutes); that is logged as a missed window.
 - Startup fails unless both executors serve the Ethereum mint executor's account and
   caller, the recipes are the fund and mint recipes for `manager` and `policy`, the
   account's alias is an immediate admin of `manager`, the chain is the CCTP domain the

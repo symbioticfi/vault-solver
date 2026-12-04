@@ -33,4 +33,4 @@ solvers:
       #     apiKeyEnv: THREEF_BASE_API_KEY # 3F issues one key per network
       #     # broker: "0x..." # only if another facilitator owns this key; defaults to the broker above
       #     maxFeeGwei: 0.5 # fee cap for the bridge delivery the signer sends on that chain
-      #     # confirmations: 1, bridgeCutoff: 40m, burnScanWindow: 168h, depositScanWindow: 3h
+      #     # confirmations: 1, bridgeCutoff: 30m, burnScanWindow: 168h, depositScanWindow: 3h

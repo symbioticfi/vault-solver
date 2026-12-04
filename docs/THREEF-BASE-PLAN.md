@@ -214,7 +214,7 @@ solvers:
           mintExecutor: "0x..."   # Ethereum RecipeExecutor, mint recipe for that chain
           apiKeyEnv: THREEF_BASE_API_KEY   # 3F issues one key per network
           maxFeeGwei: 0.5         # fee cap for the relay the signer sends on that chain
-          # optional: confirmations (1), bridgeCutoff (40m), burnScanWindow (168h),
+          # optional: confirmations (1), bridgeCutoff (30m), burnScanWindow (168h),
           # depositScanWindow (3h)
 ```
 
@@ -364,10 +364,10 @@ Run every tick, after reading the Base offer inventory:
 Because `T` counts every burn that has not been delivered, a second tick or a restarted
 process sees the first bridge and computes a zero gap. There is no per-win record.
 
-Do not start a bridge for a request whose `mintDeadline` is less than 40 minutes away.
-Log it as a missed window instead. A bridge started later cannot arrive in time (15 to
-20 minutes for Circle, then the relay and the mint deposit), and would only move
-USDC to Base for a mint that can no longer happen.
+By default, skip starting a bridge with less than 30 minutes remaining before
+`mintDeadline` and log a missed window. Standard CCTP attestation typically takes
+15 to 20 minutes, followed by the relay and the Portal mint. The cutoff reduces
+the risk of moving USDC to Base after the mint window closes.
 
 ### USDC in transit
 

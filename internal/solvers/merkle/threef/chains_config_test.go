@@ -35,7 +35,7 @@ func TestChainsConfigDefaultsAndRoute(t *testing.T) {
 	if err != nil || len(cfg.Chains) != 0 {
 		t.Fatalf("no chains: %+v err %v", cfg.Chains, err)
 	}
-	cfg, err = parseConfig(configNode(t, validConfig+validChains+"    confirmations: 4\n    bridgeCutoff: 30m\n"+secondChain))
+	cfg, err = parseConfig(configNode(t, validConfig+validChains+"    confirmations: 4\n    bridgeCutoff: 35m\n"+secondChain))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,10 +43,10 @@ func TestChainsConfigDefaultsAndRoute(t *testing.T) {
 		t.Fatalf("chains = %+v", cfg.Chains)
 	}
 	first, second := cfg.Chains[0], cfg.Chains[1]
-	if first.bridgeCutoff != 30*time.Minute || first.burnScanWindow != 7*24*time.Hour || first.depositScanWindow != 3*time.Hour || first.Confirmations != 4 || first.MaxFeeGwei != 0.5 {
+	if first.bridgeCutoff != 35*time.Minute || first.burnScanWindow != 7*24*time.Hour || first.depositScanWindow != 3*time.Hour || first.Confirmations != 4 || first.MaxFeeGwei != 0.5 {
 		t.Fatalf("first chain = %+v", first)
 	}
-	if second.Confirmations != defaultChainConfirmations || second.bridgeCutoff != defaultBridgeCutoff {
+	if second.Confirmations != defaultChainConfirmations || second.bridgeCutoff != 30*time.Minute {
 		t.Fatalf("second chain defaults = %+v", second)
 	}
 	// A chain has its own key. Without its own broker it uses the solver's.

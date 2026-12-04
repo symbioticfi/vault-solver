@@ -1253,8 +1253,9 @@ the Ethereum `fundExecutor` and `mintExecutor`, that network's 3F API key variab
 `maxFeeGwei`. A won
 request is bridged by the fund recipe, delivered on that chain by the signer (which therefore
 needs native token there; it is the only transaction sent off Ethereum) and minted by the mint
-recipe through the OptimismPortal. Offers on all chains are sized from one ledger so the same
-USDC is not promised twice. See [the runbook](docs/THREEF-MERKLE.md#other-chains).
+recipe through the OptimismPortal. Starting a new bridge requires at least `bridgeCutoff`
+(default `30m`) remaining before the mint deadline. Offers on all chains are sized from one ledger
+so the same USDC is not promised twice. See [the runbook](docs/THREEF-MERKLE.md#other-chains).
 Both 3F solvers honor the on-chain minimum and the auction APR bounds. Since the API
 does not expose the lowest ramp APR, they use a quarter of the current `maxRate` as
 a conservative auction minimum. Both auction bounds use
