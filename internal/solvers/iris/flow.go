@@ -1,7 +1,6 @@
 package iris
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -68,8 +67,9 @@ const signBatch = 5
 
 // candidate is one eligible market with the quote it would sign.
 type candidate struct {
-	market Market
-	quote  Quote
+	market         Market
+	quote          Quote
+	cashCoversBond bool
 }
 
 // quote prices the request and, for a firm quote, has the account sign it on-chain before
@@ -134,7 +134,7 @@ func (s *Solver) prepareCheapest(ctx context.Context, candidates []candidate) (c
 		calls, errs := make([]recipes.ExecutorCall, len(batch)), make([]error, len(batch))
 		var wg sync.WaitGroup
 		for i, c := range batch {
-			wg.Go(func() { calls[i], errs[i] = s.prepareSign(ctx, c.market, c.quote) })
+			wg.Go(func() { calls[i], errs[i] = s.prepareSign(ctx, c) })
 		}
 		wg.Wait()
 		if i := slices.IndexFunc(errs, func(err error) bool { return err == nil }); i >= 0 {
@@ -236,7 +236,7 @@ func (s *Solver) preflight(ctx context.Context, candidates []candidate, block *b
 	var passing []candidate
 	var first error
 	for i, c := range candidates {
-		bond, err := s.postable(c.market, group, stride*i, now)
+		bond, cashCoversBond, err := s.postable(c.market, group, stride*i, now)
 		if err == nil && simulate {
 			if result := group.At(stride*i + 3); result.Err != nil {
 				err = &declined{venue: "solver", reason: "recipe_rejected", cause: reverts.Explain(result.Err)}
@@ -249,6 +249,7 @@ func (s *Solver) preflight(ctx context.Context, candidates []candidate, block *b
 			continue
 		}
 		c.quote.Bond = bond
+		c.cashCoversBond = cashCoversBond
 		passing = append(passing, c)
 	}
 	if len(passing) == 0 {
@@ -257,50 +258,54 @@ func (s *Solver) preflight(ctx context.Context, candidates []candidate, block *b
 	return passing, nil
 }
 
-// postable is the candidate's bond if the account can post it, from the reads at offset.
-func (s *Solver) postable(m Market, group *protocolio.ReadResults, offset int, now time.Time) (*big.Int, error) {
+// postable returns the candidate's bond and whether idle cash covers it and all reservations.
+func (s *Solver) postable(m Market, group *protocolio.ReadResults, offset int, now time.Time) (*big.Int, bool, error) {
 	raw, err := group.At(offset).CallData()
 	if err != nil {
-		return nil, errors.Errorf("read bond requirement: %w", reverts.Explain(err))
+		return nil, false, errors.Errorf("read bond requirement: %w", reverts.Explain(err))
 	}
 	bond, err := blmBinding.UnpackBondRequirement(raw)
 	if err != nil {
-		return nil, errors.Errorf("decode bond requirement: %w", err)
+		return nil, false, errors.Errorf("decode bond requirement: %w", err)
 	}
 	if bond.Sign() <= 0 {
-		return nil, declineWith("zero_bond_requirement", "BLM %s bondRequirement is %s", m.Blm.Hex(), bond)
+		return nil, false, declineWith("zero_bond_requirement", "BLM %s bondRequirement is %s", m.Blm.Hex(), bond)
 	}
 	if limit := s.cfg.Pricing.MaxBond; limit != nil && bond.Cmp(limit) > 0 {
-		return nil, declineWith("bond_above_limit", "bond %s exceeds pricing.maxBond %s", bond, limit)
+		return nil, false, declineWith("bond_above_limit", "bond %s exceeds pricing.maxBond %s", bond, limit)
 	}
 	if raw, err = group.At(offset + 1).CallData(); err != nil {
-		return nil, errors.Errorf("read Iris allowance: %w", reverts.Explain(err))
+		return nil, false, errors.Errorf("read Iris allowance: %w", reverts.Explain(err))
 	}
 	allowance, err := erc20Binding.UnpackAllowance(raw)
 	if err != nil {
-		return nil, errors.Errorf("decode Iris allowance: %w", err)
+		return nil, false, errors.Errorf("decode Iris allowance: %w", err)
 	}
 	reserved := s.reserved(m.DebtToken, now)
 	need := new(big.Int).Add(reserved, bond)
 	if allowance.Cmp(need) < 0 {
-		return nil, declineWith("insufficient_bond_allowance", "account %s Iris allowance %s is below bond %s plus reserved %s",
+		return nil, false, declineWith("insufficient_bond_allowance", "account %s Iris allowance %s is below bond %s plus reserved %s",
 			m.Account.Hex(), allowance, bond, reserved)
 	}
-	if reserved.Sign() == 0 {
-		return bond, nil
-	}
 	if raw, err = group.At(offset + 2).CallData(); err != nil {
-		return nil, errors.Errorf("read bond balance: %w", reverts.Explain(err))
+		if reserved.Sign() == 0 {
+			return bond, false, nil // The full recipe can still fund the bond.
+		}
+		return nil, false, errors.Errorf("read bond balance: %w", reverts.Explain(err))
 	}
 	balance, err := erc20Binding.UnpackBalanceOf(raw)
 	if err != nil {
-		return nil, errors.Errorf("decode bond balance: %w", err)
+		if reserved.Sign() == 0 {
+			return bond, false, nil
+		}
+		return nil, false, errors.Errorf("decode bond balance: %w", err)
 	}
-	if balance.Cmp(need) < 0 {
-		return nil, declineWith("insufficient_bond_balance", "account %s balance %s is below bond %s plus reserved %s",
+	cashCoversBond := balance.Cmp(need) >= 0
+	if !cashCoversBond && reserved.Sign() != 0 {
+		return nil, false, declineWith("insufficient_bond_balance", "account %s balance %s is below bond %s plus reserved %s",
 			m.Account.Hex(), balance, bond, reserved)
 	}
-	return bond, nil
+	return bond, cashCoversBond, nil
 }
 
 // reservation is the bond of a signed quote that may still be taken.
@@ -362,25 +367,12 @@ func (s *Solver) signCall(m Market, q Quote) (recipes.ExecutorCall, error) {
 	return recipes.ExecutorCall{Executor: snapshot.Caller, Data: data}, nil
 }
 
-// prepareSign assembles the recipe execution and admits it with the SDK: the recipe and
-// root are re-authenticated at a fresh block and the exact transaction is simulated from
-// the signer, so the recipe's own limits decide whether the terms may be signed.
-func (s *Solver) prepareSign(ctx context.Context, m Market, q Quote) (recipes.ExecutorCall, error) {
-	snapshot := m.prepared.Snapshot
-	inner, leaves, err := recipes.Assemble(m.prepared.Recipe, m.tree, q.inputs(), nil, nil)
-	if err != nil {
-		return recipes.ExecutorCall{}, errors.Errorf("assemble sign: %w", err)
+func (s *Solver) prepareSign(ctx context.Context, c candidate) (recipes.ExecutorCall, error) {
+	options := recipes.ExecutionOptions{MaxGas: s.maxGas}
+	if c.cashCoversBond {
+		options.CompactBefore = c.market.signStep
 	}
-	call, err := recipes.RouteExecution(ctx, s.chain, snapshot, s.signer, inner)
-	if err != nil {
-		return recipes.ExecutorCall{}, errors.Errorf("route sign: %w", reverts.Explain(err))
-	}
-	simulate := func(ctx context.Context, request recipes.PreparedBatchSimulationRequest) error {
-		_, err := s.chain.CallContract(ctx, ethereum.CallMsg{From: s.signer, To: &call.Executor, Data: bytes.Clone(call.Data), Gas: request.GasLimit}, request.BlockNumber)
-		return err
-	}
-	err = recipes.ValidatePreparedBatchWithSimulation(ctx, s.chain, []recipes.PreparedRecipe{m.prepared},
-		[]recipes.ExecutorCall{{Executor: snapshot.Executor, Data: inner}}, [][]common.Hash{leaves}, snapshot.Caller, simulate, s.maxGas)
+	call, err := recipes.PrepareExecution(ctx, s.chain, c.market.prepared, c.market.tree, s.signer, c.quote.inputs(), nil, options)
 	if err != nil {
 		return recipes.ExecutorCall{}, &declined{venue: "solver", reason: "recipe_rejected", cause: reverts.Explain(err)}
 	}

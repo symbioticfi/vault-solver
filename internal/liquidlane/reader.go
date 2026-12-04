@@ -1,6 +1,7 @@
 package liquidlane
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/big"
@@ -56,6 +57,7 @@ type liquidLaneBackend interface {
 
 type decimalsReader interface {
 	Get(ctx context.Context, token common.Address) (int, error)
+	LookupMany(ctx context.Context, tokens []common.Address) (map[common.Address]chain.DecimalResult, error)
 }
 
 func NewReader(c *chain.Client, log logr.Logger, liquidityLens common.Address) *Reader {
@@ -233,7 +235,7 @@ func (r *Reader) ResolveRoutes(ctx context.Context, adapters []common.Address) (
 		return nil, errors.Errorf("liquidlane: tokensToRedeem multicall: got %d results, want %d", len(res), len(tokenCalls))
 	}
 
-	routes := make([]Route, 0, len(res))
+	tokens := make([]common.Address, len(res))
 	for i, call := range res {
 		req := reqs[i]
 		resolvedAdapter := resolved[req.adapterIndex]
@@ -260,12 +262,26 @@ func (r *Reader) ResolveRoutes(ctx context.Context, adapters []common.Address) (
 				req.tokenIndex,
 			)
 		}
-		route, routeErr := r.resolveRouteForToken(ctx, resolvedAdapter, tokenIn)
-		if routeErr != nil {
-			return nil, routeErr
-		}
-		routes = append(routes, route)
+		tokens[i] = tokenIn
 	}
+
+	decimals, err := r.dec.LookupMany(ctx, tokens)
+	if err != nil {
+		return nil, errors.Errorf("liquidlane: resolve tokenIn decimals for %d routes: %w", len(tokens), err)
+	}
+	routes := make([]Route, len(tokens))
+	for i, token := range tokens {
+		a := resolved[reqs[i].adapterIndex]
+		result, found := decimals[token]
+		if !found {
+			return nil, errors.Errorf("liquidlane: resolve adapter %s tokenIn %s decimals: missing batch result", a.Adapter.Hex(), token.Hex())
+		}
+		if result.Err != nil {
+			return nil, errors.Errorf("liquidlane: resolve adapter %s tokenIn %s decimals: %w", a.Adapter.Hex(), token.Hex(), result.Err)
+		}
+		routes[i] = NewRoute(r.chainID, a.Adapter, a.Vault, token, a.TokenOut, result.Value, a.TokenOutDecimals)
+	}
+
 	return compactRoutes(routes), nil
 }
 
@@ -346,9 +362,6 @@ func (r *Reader) readInventory(ctx context.Context, routes []Route, keepZero boo
 	if err != nil {
 		return nil, err
 	}
-	if len(res) != len(calls) {
-		return nil, errors.Errorf("liquidlane: inventory multicall: got %d results, want %d", len(res), len(calls))
-	}
 	out := make([]Inventory, 0, len(routes))
 	for i, route := range routes {
 		base := i * inventoryReadsPerRoute
@@ -411,7 +424,7 @@ func (r *Reader) inventoryCalls(
 	ctx context.Context, routes []Route, calls []chain.Call,
 ) ([]chain.CallResult, map[int]string, error) {
 	if r.lens == (common.Address{}) {
-		results, err := r.chain.Multicall(ctx, calls)
+		results, err := r.inventoryMulticall(ctx, calls)
 		return results, nil, err
 	}
 	type lensBatch struct {
@@ -444,12 +457,9 @@ func (r *Reader) inventoryCalls(
 			slots = append(slots, i)
 		}
 	}
-	results, err := r.chain.Multicall(ctx, batchCalls)
+	results, err := r.inventoryMulticall(ctx, batchCalls)
 	if err != nil {
 		return nil, nil, err
-	}
-	if len(results) != len(batchCalls) {
-		return nil, nil, errors.Errorf("liquidlane: inventory lens multicall: got %d results, want %d", len(results), len(batchCalls))
 	}
 	out := make([]chain.CallResult, len(calls))
 	for i, slot := range slots {
@@ -473,6 +483,41 @@ func (r *Reader) inventoryCalls(
 		}
 	}
 	return out, failures, nil
+}
+
+// inventoryMulticall reads paused() once per adapter within this latest-state batch.
+// A shared failure is expanded to every affected route before individual drop handling.
+func (r *Reader) inventoryMulticall(ctx context.Context, calls []chain.Call) ([]chain.CallResult, error) {
+	paused := llAdapter.PackPaused()
+	firstPause := make(map[common.Address]int)
+	batch := make([]chain.Call, 0, len(calls))
+	slots := make([]int, len(calls))
+	for i, call := range calls {
+		if bytes.Equal(call.Data, paused) {
+			if idx, seen := firstPause[call.Target]; seen {
+				slots[i] = idx
+				continue
+			}
+			firstPause[call.Target] = len(batch)
+		}
+		slots[i] = len(batch)
+		batch = append(batch, call)
+	}
+	results, err := r.chain.Multicall(ctx, batch)
+	if err != nil {
+		return nil, err
+	}
+	if len(results) != len(batch) {
+		return nil, errors.Errorf("liquidlane: inventory multicall: got %d results, want %d", len(results), len(batch))
+	}
+	if len(batch) == len(calls) {
+		return results, nil
+	}
+	out := make([]chain.CallResult, len(calls))
+	for i, slot := range slots {
+		out[i] = results[slot]
+	}
+	return out, nil
 }
 
 // oraclePrice decodes the oracle price read through getAmountOut at the price probe. getMaxRate

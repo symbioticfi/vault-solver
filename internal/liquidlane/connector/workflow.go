@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"math/big"
+	"slices"
 
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
+	"github.com/symbioticfi/merkle-executor/sdk/bindings/erc20"
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 	"github.com/symbioticfi/vault-solver/internal/chain"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
@@ -17,6 +19,8 @@ import (
 // ErrInsufficientCapacity reports that the connector budget or the advertised funding cannot
 // cover the whole swap right now. It is an expected miss, unlike a failed read or permission.
 var ErrInsufficientCapacity = errors.New("connector has insufficient capacity for the whole award")
+
+var tokenBinding = erc20.NewERC20()
 
 // PermissionSource serves the curator permission tree for an authenticated recipe snapshot.
 type PermissionSource interface {
@@ -66,9 +70,10 @@ type Prepared struct {
 	// AmountOut is the exact payment the recipe sends to the filler.
 	AmountOut *big.Int
 
-	member recipes.PreparedRecipe
-	inner  recipes.ExecutorCall
-	leaves []common.Hash
+	member  recipes.PreparedRecipe
+	inner   recipes.ExecutorCall
+	leaves  []common.Hash
+	compact *Prepared
 }
 
 func (w *Workflow) permissionTree(ctx context.Context, snapshot recipes.Snapshot) (*recipes.Tree, error) {
@@ -267,11 +272,56 @@ func (w *Workflow) prepareLeg(ctx context.Context, request Request, member recip
 	if err != nil {
 		return Prepared{}, w.Explain(err)
 	}
-	return Prepared{
+	leg := Prepared{
 		Call: routed, Terms: terms, State: state, AmountOut: amountOut,
 		member: member, inner: recipes.ExecutorCall{Executor: snapshot.Executor, Data: assembled.Calldata},
 		leaves: assembled.Leaves,
-	}, nil
+	}
+	data, err := recipes.CompactRuntimeBefore(assembled.Calldata, assembled.SwapStep)
+	if err != nil {
+		return Prepared{}, errors.Errorf("compact connector recipe: %w", err)
+	}
+	if data != nil {
+		returned, err := w.Chain.CallContract(ctx, ethereum.CallMsg{To: &state.Asset, Data: tokenBinding.PackBalanceOf(state.Account)}, block)
+		if err != nil {
+			return leg, ctx.Err() // The full recipe can still fund the fill.
+		}
+		if cash, err := tokenBinding.UnpackBalanceOf(returned); err == nil && cash.Cmp(amountOut) >= 0 {
+			compact := leg
+			compact.inner.Data = data
+			if w.Filler != snapshot.Caller {
+				data, err = recipes.AccessManagerCalldata(snapshot.Executor, data)
+				if err != nil {
+					return Prepared{}, errors.Errorf("route compact connector recipe: %w", err)
+				}
+			}
+			compact.Call.Data = data
+			leg.compact = &compact
+		}
+	}
+	return leg, nil
+}
+
+// BuildSettlement tries compact legs in the complete outer transaction. On an
+// EVM rejection it rebuilds with the original legs and the same signed terms.
+func BuildSettlement[T any](ctx context.Context, legs []Prepared, build func([]Prepared) (T, error)) (T, error) {
+	var compact []Prepared
+	for i, leg := range legs {
+		if leg.compact == nil {
+			continue
+		}
+		if compact == nil {
+			compact = slices.Clone(legs)
+		}
+		compact[i] = *leg.compact
+	}
+	if compact != nil {
+		out, err := build(compact)
+		if !recipes.BatchRejected(err) || ctx.Err() != nil {
+			return out, err
+		}
+	}
+	return build(legs)
 }
 
 // OracleValue reads the connector's undiscounted payout for the actual input.

@@ -56,6 +56,27 @@ func (d selectiveDecimals) Get(_ context.Context, token common.Address) (int, er
 	return d.values[token], nil
 }
 
+func lookupTestDecimals(ctx context.Context, tokens []common.Address, get func(context.Context, common.Address) (int, error)) (map[common.Address]chain.DecimalResult, error) {
+	result := make(map[common.Address]chain.DecimalResult, len(tokens))
+	for _, token := range tokens {
+		v, err := get(ctx, token)
+		result[token] = chain.DecimalResult{Value: v, Err: err}
+	}
+	return result, nil
+}
+
+func (d fixedDecimals) LookupMany(ctx context.Context, tokens []common.Address) (map[common.Address]chain.DecimalResult, error) {
+	return lookupTestDecimals(ctx, tokens, d.Get)
+}
+
+func (d failingDecimals) LookupMany(_ context.Context, _ []common.Address) (map[common.Address]chain.DecimalResult, error) {
+	return nil, d.err
+}
+
+func (d selectiveDecimals) LookupMany(ctx context.Context, tokens []common.Address) (map[common.Address]chain.DecimalResult, error) {
+	return lookupTestDecimals(ctx, tokens, d.Get)
+}
+
 func TestReaderResolveAdaptersFailsClosedForConfiguredAdapterMetadata(t *testing.T) {
 	route := testReaderRoute(1)
 	decimalsErr := errors.New("temporary decimals failure")
@@ -589,7 +610,6 @@ func TestReaderReadAdapterSnapshotKeepsZeroCapacityRoutes(t *testing.T) {
 			successOutput(t, "getMaxRate", big.NewInt(900)),
 			successOutput(t, "minDiscount", big.NewInt(100_000)),
 			successOutput(t, "getAmountOut", big.NewInt(1_000)), // floor(1000 * 0.9) = 900
-			successOutput(t, "paused", false),
 			successOutput(t, "getMaxAssets", big.NewInt(120)),
 			successOutput(t, "getMaxRate", big.NewInt(800)),
 			successOutput(t, "minDiscount", big.NewInt(100_000)),

@@ -162,6 +162,9 @@ Floating-rate aware pricing (venue rate plus spread and a duration premium) is ย
   share the signing attempt even if the first HTTP connection closes. The response
   echoes the quote ID of the current call. Confirmed replies can be reused while
   their deadlines satisfy the coordinator's freshness window.
+  If preflight cash covers the bond and reservations, Iris asks the SDK to try empty
+  conditional withdrawal payloads before the signing step. The SDK simulates the compact
+  call and falls back to simulating the full payload on a contract rejection.
 - Exposure. The curator's standing Iris allowance is the on-chain cap on bonds Iris can
   pull: every taken quote's loss is at most its bond, and Iris pulls nothing else from the
   solver. The recipe tops cash up only to the current bond, so two open quotes could share
@@ -295,6 +298,9 @@ the zero signature and the registry headers).
 - [x] Discovery and market index refresh.
 - [x] Quote flow: funding, simulation, send, confirmation.
 - [x] HTTP server, indicative endpoint, metrics.
+- [x] Count takes: each refresh reads Iris `Take` logs since the last one and counts those
+      naming the account (`iris_quotes_taken_total`). The coordinator never tells a solver it
+      won, so the chain is the only fill signal. Reservations still end at the deadline.
 - [x] Fork test with the real Iris (ยง8.1), on the curator UI's recipes.
 - [ ] Measure on-time confirmation through production builder routes after activation.
 - [x] Curator UI offer recipes: decoding, per-market limits, Morpho payloads, reservations.

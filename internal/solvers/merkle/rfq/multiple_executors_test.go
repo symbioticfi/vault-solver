@@ -12,7 +12,6 @@ import (
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector/connectortest"
@@ -24,9 +23,13 @@ import (
 func TestMultipleExecutorsShareRouting(t *testing.T) {
 	first := connectorExecutionFixture(t, connectortest.DiscountFixture())
 	second := connectorExecutionFixtureAt(t, connectortest.DiscountFixture(), common.HexToAddress("0x44"))
-	reader := &multiRecipeReader{Chain: first.reader, readers: map[common.Address]*connectortest.Chain{
-		first.reader.RecipeExecutor: first.reader, second.reader.RecipeExecutor: second.reader,
-	}}
+	reader := &multiRecipeReader{
+		Group: connectortest.NewGroup(first.reader, second.reader),
+		readers: map[common.Address]*connectortest.Chain{
+			first.reader.RecipeExecutor:  first.reader,
+			second.reader.RecipeExecutor: second.reader,
+		},
+	}
 	workflow := *first.workflow
 	workflow.Chain = reader
 	workflow.Source = multiRecipeSource{first.reader.RecipeExecutor: first.workflow.Source, second.reader.RecipeExecutor: second.workflow.Source}
@@ -49,16 +52,14 @@ func TestMultipleExecutorsShareRouting(t *testing.T) {
 }
 
 type multiRecipeReader struct {
-	*connectortest.Chain
+	connectortest.Group
 
 	readers map[common.Address]*connectortest.Chain
 }
 
-func (r *multiRecipeReader) FilterLogs(ctx context.Context, query ethereum.FilterQuery) ([]types.Log, error) {
-	return r.readers[query.Addresses[0]].FilterLogs(ctx, query)
-}
 func (r *multiRecipeReader) CallContract(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
-	if msg.To != nil && *msg.To == r.RecipeCaller && bytes.HasPrefix(msg.Data, executorBinding.GetABI().Methods["fill"].ID) {
+	first := r.Group[0]
+	if msg.To != nil && *msg.To == first.RecipeCaller && bytes.HasPrefix(msg.Data, executorBinding.GetABI().Methods["fill"].ID) {
 		values, err := executorBinding.GetABI().Methods["fill"].Inputs.Unpack(msg.Data[4:])
 		if err != nil {
 			return nil, err
@@ -74,12 +75,12 @@ func (r *multiRecipeReader) CallContract(ctx context.Context, msg ethereum.CallM
 		return reader.CallContract(ctx, msg, block)
 	}
 	// hasRole contains the executor in its second argument.
-	if *msg.To == r.RecipeAccount && len(msg.Data) == 68 {
+	if *msg.To == first.RecipeAccount && len(msg.Data) == 68 {
 		if reader := r.readers[common.BytesToAddress(msg.Data[48:68])]; reader != nil {
 			return reader.CallContract(ctx, msg, block)
 		}
 	}
-	return r.Chain.CallContract(ctx, msg, block)
+	return first.CallContract(ctx, msg, block)
 }
 
 type multiRecipeSource map[common.Address]connector.PermissionSource

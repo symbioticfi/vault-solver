@@ -61,6 +61,10 @@ The Merkle 3F solver retries uncertain offer submissions with the original nonce
 New offers use random positive 63-bit nonces to fit 3F's off-chain storage.
 Unconfirmed nonces wider than 64 bits are cleared when no matching API offer exists.
 Definite initial rejections release the intent; accepted or still-uncertain submissions remain tracked.
+When a recipe caps the mint principal, the solver applies that cap to the combined
+bids for each request. The optional Base integration batches ready deliveries and mint
+deposits in `send` mode. See
+[remote-chain requirements](docs/THREEF-MERKLE.md#other-chains).
 
 All solvers expose a pluggable
 **strategy** — the built-in `default` or an external `webhook` you run; see
@@ -556,7 +560,9 @@ is returned, and Iris pulls the bond from the account at `take`.
   cover `timing.responseBudget`.
 - `server.authHeader` and `server.authValueEnv` are required, because every firm request
   costs gas. Put the same header in the IRIS registry entry's `headers`.
-- Metrics: `iris_quote_requests_total{kind,outcome}` and `iris_quote_duration_seconds{kind}`.
+- Metrics: `iris_quote_requests_total{kind,outcome}`, `iris_quote_duration_seconds{kind}`, and
+  `iris_quotes_taken_total`: Iris `Take` events naming the account as solver, read each refresh
+  from the process start on.
   `GET /ready` on the quote server is `503` while the transaction manager cannot accept the
   signature (not yet started, its nonce held by a strict send, or its queue full); `GET /healthz`
   is liveness only.
@@ -970,7 +976,7 @@ Bounded workflow dimensions:
 | LI.FI | `matched_order/admitted`, `order_processing/<result>`, `queue_drop/<stage>`, `fill/success` | Fill quantities and standing pair bounds are structured log fields; aggregate counts/freshness remain metrics |
 | UniswapX | `quote/<decision>`, `{exclusive,public}_order_poll/{ok,failed}`, `exclusive_obligation/{won,settled_in_time,missed}`, `fill/{success,failure,not_admitted,obsolete,declined}` | Quote/fill quantities are structured log fields. |
 | OEV | `auction/<decision>`, `bid/{enqueued,won,settled_success,settled_failed,would_bid,unresolved}`, `breaker/failure`, `state_refresh/success` | Native bid amounts use `asset="native"`; `kind` is the bid stage, including dry-run `would_bid` |
-| 3F | `offer/{success,error}`, `redeem/success`; state views are `targets`, `offers`, `active_requests`, `redeemable` | Observed offer principal/expected-return strings in logs; no token-address amount counter |
+| 3F | `offer/{success,error}`, `fill/success` (an offer 3F newly lists as `SUCCEEDED`), `redeem/success`; state views are `targets`, `offers`, `active_requests`, `redeemable` | Observed offer principal/expected-return strings in logs; no token-address amount counter |
 
 OEV `bid/unresolved` records a local settlement timeout, not a mutually exclusive terminal state. A later
 result also advances `settled_success` or `settled_failed`, so lifecycle dashboards must not reconcile
@@ -1233,7 +1239,7 @@ funding sources can withdraw, and 3F auction asset data. That funding figure com
 the recipe's funding steps in one `eth_call`, which needs the account's Curator permission tree
 (fetched once per root) and an RPC that accepts `eth_call` code overrides. Offers do not depend on
 either: without them the figure is estimated from the recipe's limits. An offer expires at the auction's solve start plus
-`offerExpiryBuffer` (default `4h`), and an unaccepted offer is re-posted in place when
+`offerExpiryBuffer` (default `2h`), and an unaccepted offer is re-posted in place when
 more principal fits or its return is above the current price. Curator supplies permission data and proofs
 for mint execution and for that replay. The recipe caller may be the process signer or an
 AccessManager granting that signer immediate `RecipeExecutor.execute` permission.
@@ -1241,6 +1247,15 @@ The solver rechecks this grant before submitting offers and uses the shared SDK
 for forwarded mint simulation and execution. Its recipe must support
 the enabled policy pairs and supplies request/principal/yield inputs; inactive groups receive zero principal. Gates and fixed funding calls remain curator-owned. One RAM workflow and the SDK transaction manager serialize all markets. Automatic offers reserve existing commitments
 and use account idle cash; simulation never submits or cancels API offers.
+`chains` (with `attestationUrl`) lets the same account bid on other OP Stack chains with Circle
+CCTP v2, Base first: each entry names the chain's RPC, the account's `manager` and `policy` there,
+the Ethereum `fundExecutor` and `mintExecutor`, that network's 3F API key variable and a
+`maxFeeGwei`. A won
+request is bridged by the fund recipe, delivered on that chain by the signer (which therefore
+needs native token there; it is the only transaction sent off Ethereum) and minted by the mint
+recipe through the OptimismPortal. Starting a new bridge requires at least `bridgeCutoff`
+(default `30m`) remaining before the mint deadline. Offers on all chains are sized from one ledger
+so the same USDC is not promised twice. See [the runbook](docs/THREEF-MERKLE.md#other-chains).
 Both 3F solvers honor the on-chain minimum and the auction APR bounds. Since the API
 does not expose the lowest ramp APR, they use a quarter of the current `maxRate` as
 a conservative auction minimum. Both auction bounds use

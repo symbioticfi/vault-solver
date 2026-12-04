@@ -181,6 +181,11 @@ searches input nor enumerates route combinations; harmless excess output is exec
 supplies the price-impact coverage rule without gas pricing; UniswapX supplies strict coverage plus its
 buffer and gas pricing.
 
+The greedy scan visits physical routes in descending order of their best candidate rate. Once a leg
+is eligible, the scan can stop at the first strictly lower rate. Ties still use the candidate
+tie-breakers. The final exact-output leg compares actual input after rounding and minimums across
+every eligible route, since a lower nominal rate can still require less input.
+
 LI.FI adapts the same exact-input task to its standing range wire format. It solves each geometric range at
 both endpoints, caps each endpoint at the largest fixed-point rate that cannot overquote its integer output,
 then applies a linear conservative floor over route alternatives, worst-case complete-plan gas, and

@@ -83,9 +83,16 @@ func (d legDemand) progress(leg strategies.QuoteAllocation) *big.Int {
 }
 
 func (d legDemand) size(candidate liquidlane.QuoteCandidate) strategies.QuoteAllocation {
-	amountIn := minBig(d.remaining, candidate.MaxAmountIn)
+	var amountIn *big.Int
 	if d.exactOutput {
-		wanted := minBig(d.remaining, output(candidate, candidate.MaxAmountIn))
+		// A final leg must cover the entire remainder. Invert it directly
+		// and let ContainsInput check the input cap below.
+		wanted := d.remaining
+		if d.required == nil {
+			wanted = minBig(wanted, output(candidate, candidate.MaxAmountIn))
+		} else if candidate.MaxAmountOut.Cmp(wanted) < 0 {
+			return strategies.QuoteAllocation{}
+		}
 		amountIn = candidate.AmountInFor(wanted)
 		if candidate.MinAmountIn != nil && amountIn.Cmp(candidate.MinAmountIn) < 0 {
 			amountIn.Set(candidate.MinAmountIn)
@@ -93,6 +100,8 @@ func (d legDemand) size(candidate liquidlane.QuoteCandidate) strategies.QuoteAll
 		if d.inputFloor != nil && wanted.Cmp(d.remaining) == 0 && amountIn.Cmp(d.inputFloor) < 0 {
 			amountIn.Set(d.inputFloor)
 		}
+	} else {
+		amountIn = minBig(d.remaining, candidate.MaxAmountIn)
 	}
 	if !candidate.ContainsInput(amountIn) {
 		return strategies.QuoteAllocation{}
@@ -107,6 +116,12 @@ func (d legDemand) size(candidate liquidlane.QuoteCandidate) strategies.QuoteAll
 func (a allocator) bestLeg(used map[liquidlane.RouteID]bool, demand legDemand) strategies.QuoteAllocation {
 	var best strategies.QuoteAllocation
 	for _, item := range a.sources {
+		// Sources are sorted by their highest rate. Only the final exact-output
+		// slot ranks by required input first (floors and rounding can reverse rates).
+		if best.AmountIn != nil && !demand.ranksByInput() &&
+			item.bestRate.Cmp(best.Candidate.Rate) < 0 {
+			break
+		}
 		if used[item.id] {
 			continue
 		}
@@ -145,13 +160,15 @@ func (d legDemand) betterAlternative(left, right strategies.QuoteAllocation) boo
 }
 
 func (d legDemand) betterRoute(left, right strategies.QuoteAllocation) bool {
-	if d.exactOutput && d.required != nil {
+	if d.ranksByInput() {
 		if cmp := left.AmountIn.Cmp(right.AmountIn); cmp != 0 {
 			return cmp < 0
 		}
 	}
 	return better(left.Candidate, right.Candidate)
 }
+
+func (d legDemand) ranksByInput() bool { return d.exactOutput && d.required != nil }
 
 func newAllocationResult(remaining *big.Int) allocationResult {
 	result := allocationResult{
@@ -172,25 +189,33 @@ type source struct {
 
 func buildSources(candidates []liquidlane.QuoteCandidate) []source {
 	bySource := make(map[liquidlane.RouteID][]liquidlane.QuoteCandidate)
-	for _, candidate := range candidates {
+	for i, candidate := range candidates {
 		if !validCandidate(candidate) {
 			continue
 		}
-		bySource[candidate.Route.ID] = append(bySource[candidate.Route.ID], candidate)
+		group := bySource[candidate.Route.ID]
+		if len(group) == 0 {
+			// Borrow this immutable candidate. Cap the view so a second
+			// alternative always appends into its own backing array.
+			group = candidates[i : i+1 : i+1]
+		} else {
+			group = append(group, candidate)
+		}
+		bySource[candidate.Route.ID] = group
 	}
 
 	sources := make([]source, 0, len(bySource))
 	for sourceID, group := range bySource {
 		item := source{
 			id: sourceID, alternatives: group,
-			maxInput: new(big.Int), bestRate: new(big.Int),
+			maxInput: group[0].MaxAmountIn, bestRate: group[0].Rate,
 		}
-		for _, candidate := range group {
+		for _, candidate := range group[1:] {
 			if candidate.MaxAmountIn.Cmp(item.maxInput) > 0 {
-				item.maxInput.Set(candidate.MaxAmountIn)
+				item.maxInput = candidate.MaxAmountIn
 			}
 			if candidate.Rate.Cmp(item.bestRate) > 0 {
-				item.bestRate.Set(candidate.Rate)
+				item.bestRate = candidate.Rate
 			}
 		}
 		sources = append(sources, item)

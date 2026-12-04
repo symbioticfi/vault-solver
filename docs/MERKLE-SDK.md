@@ -211,7 +211,8 @@ Docker excludes workspace files so images always use that dependency.
 
 ## Transaction observability
 
-The host explicitly registers the SDK's small metric set under `solver_bot_merkle_`:
+The host explicitly registers the SDK's small metric set under `solver_bot_merkle_`, each with the
+sending chain as `chain_id`:
 
 - `transaction_requests_total{solver,label,outcome}` for terminal request outcomes.
 - `transaction_inflight{solver,label}` for admitted work still awaiting a result.
