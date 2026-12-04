@@ -12,8 +12,8 @@ import (
 
 // Defaults of the optional per-chain fields; see docs/THREEF-BASE-PLAN.md for how each is used.
 const (
-	// A bridge started later cannot be delivered and minted before the mint deadline.
-	defaultBridgeCutoff = 40 * time.Minute
+	// Minimum time left before the mint deadline to start a new bridge.
+	defaultBridgeCutoff = 30 * time.Minute
 	// How far back the startup scan looks for burns that were never delivered.
 	defaultBurnScanWindow = 7 * 24 * time.Hour
 	// Longer than the mint window, so every deposit that could still land is seen.
