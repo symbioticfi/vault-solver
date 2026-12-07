@@ -8,29 +8,20 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/vault-solver/api/lifirouting"
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/settlementroute"
 )
 
 var slippageFraction = regexp.MustCompile(`^0(?:\.[0-9]{1,30})?$`)
 
 var tracer = observability.NewTracer("github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute", "rfq-filler")
 
-type Quote struct {
-	Router     common.Address
-	Data       []byte
-	Minimum    *big.Int
-	Slippage   string
-	Exchange   string
-	ValidUntil time.Time
-
-	EstimatedAmountOut string
-}
+type Quote = settlementroute.Quote
 
 type terms struct {
 	inputToken  common.Address
@@ -47,13 +38,13 @@ func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *bi
 	if amount == nil || amount.Sign() <= 0 || amount.BitLen() > 256 {
 		return nil, errors.Errorf("LI.FI input amount %v is not a positive uint256", amount)
 	}
-	if err := ValidateMaxSlippageBps(maxSlippage); err != nil {
+	if err := settlementroute.ValidateMaxSlippageBps(maxSlippage); err != nil {
 		return nil, err
 	}
 	deadline := c.now().Add(c.routeTTL)
 	requests, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	limit := int64(maxRouteSlippageBps)
+	limit := int64(settlementroute.MaxSlippageBps)
 	if maxSlippage != nil {
 		limit = *maxSlippage
 	}

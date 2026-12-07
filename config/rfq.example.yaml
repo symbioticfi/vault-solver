@@ -77,30 +77,21 @@ solvers:
       # strategy. Enable the same triple on the backend for this solver.
       # Change quoteTimeoutMs above to 3000 when enabling it. Coordinate with the backend
       # RFQ_SOLVER_TIMEOUT_MS (e.g. 3500) and use an auction budget that covers that timeout.
-      # lifiRouting:
-      #   url: https://li.quest
-      #   apiKeyEnv: LIFI_ROUTING_API_KEY # optional; only the variable NAME belongs in YAML
-      #   integrator: ${LIFI_ROUTING_INTEGRATOR} # optional; set only after LI.FI registration
-      #   router: "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE"
-      #   feeForwarder: "0xDe2b920506EE931a6A2ABDF566526220214FBbAE"
-      #   # Each configured exchange adds one parallel LI.FI request per quote and fill attempt.
-      #   # LI.FI Ethereum allowlist: https://github.com/lifinance/contracts/blob/main/config/whitelist.json
-      #   exchanges:
-      #     - exchange: paraswap
-      #       swapTarget: "0x6A000F20005980200259B80c5102003040001068"
-      #       swapSpender: "0x6A000F20005980200259B80c5102003040001068"
-      #       swapSelector: "0xe3ead59e"
-      #     - exchange: nordstern
-      #       swapTarget: "0xa929c559E5e6537359680F39CB4E3708E1a14dd1"
-      #       swapSpender: "0xa929c559E5e6537359680F39CB4E3708E1a14dd1"
-      #       swapSelector: "0x3f0bde25"
-      #   # Auto lets LI.FI select slippage unless the RFQ quote provides a manual cap.
+      # kyberSwapRouting:
+      #   url: https://api.kyberswap.com/swap
+      #   apiKeyEnv: KYBERSWAP_API_KEY # only the variable name belongs in YAML
+      #   clientId: symbiotic
+      #   router: "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5" # MetaAggregationRouterV2
+      #   swapExecutor: "0x8F10B468b06c6FD214B65F87778827F7D113f996" # AggregationExecutorProxy
       #   timeoutMs: 2500
       #   routeTtlMs: 30000
       #   pairs:
       #     - tokenIn: "0x238a700eD6165261Cf8b2e544ba797BC11e466Ba" # mF-ONE
       #       settlementToken: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" # USDC
       #       tokenOut: "0xdAC17F958D2ee523a2206206994597C13D831ec7" # USDT
+      #       autoSlippageBps: 5 # KyberSwap recommendation for stablecoin pairs
+      # For local fork tests use https://aggregator-api.kyberswap.com and omit apiKeyEnv.
+      # Use lifiRouting in place of kyberSwapRouting to roll back to LI.FI.
 
       # tokensToQuote scopes which input tokens the filler will quote, evaluated against
       # permissionedTokens. Values: "all" (default) | "permissioned" (only tokens in the list below) |

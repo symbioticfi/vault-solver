@@ -163,6 +163,101 @@ func TestParseConfig_UnknownKeyRejected(t *testing.T) {
 	}
 }
 
+func TestParseConfig_ComposedRoutingPolicy(t *testing.T) {
+	const internal = "solverMode: internal\n"
+	const kyber = "kyberSwapRouting: {}\n"
+	const lifi = "lifiRouting: {}\n"
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{name: "kyber", body: internal + kyber},
+		{name: "legacy lifi", body: internal + lifi},
+		{name: "both", body: internal + lifi + kyber, wantErr: "lifiRouting and kyberSwapRouting are mutually exclusive"},
+		{name: "external", body: oneAdapter + kyber, wantErr: "kyberSwapRouting requires a native internal RFQ solver with the default strategy"},
+		{name: "external legacy", body: oneAdapter + lifi, wantErr: "lifiRouting requires a native internal RFQ solver with the default strategy"},
+		{name: "webhook", body: internal + kyber + "strategy: {name: webhook}\n", wantErr: "kyberSwapRouting requires a native internal RFQ solver with the default strategy"},
+		{name: "merkle", body: internal + kyber + `recipeExecutors: ["0x0000000000000000000000000000000000000043"]
+curator: {url: https://curator.example/api/v1}
+`, wantErr: "kyberSwapRouting requires a native internal RFQ solver with the default strategy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseCfg(t, minimalConfig+tc.body)
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("parseConfig error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (cfg.KyberSwapRouting != nil) != strings.Contains(tc.body, kyber) ||
+				(cfg.LIFIRouting != nil) != strings.Contains(tc.body, lifi) {
+				t.Fatalf("routing config was not decoded: kyber=%t, lifi=%t", cfg.KyberSwapRouting != nil, cfg.LIFIRouting != nil)
+			}
+		})
+	}
+}
+
+func TestConfiguredRouting(t *testing.T) {
+	const pair = `  pairs:
+    - tokenIn: "0x238a700eD6165261Cf8b2e544ba797BC11e466Ba"
+      settlementToken: "0xA0b86991c6218b36c1d19d4a2e9Eb0cE3606eB48"
+      tokenOut: "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+`
+	for _, tc := range []struct {
+		provider string
+		yaml     string
+	}{
+		{},
+		{provider: "kyberswap", yaml: `kyberSwapRouting:
+  url: https://aggregator-api.kyberswap.com
+  clientId: symbiotic
+  router: "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5"
+  swapExecutor: "0x8F10B468b06c6FD214B65F87778827F7D113f996"
+  timeoutMs: 2500
+  routeTtlMs: 30000
+` + pair + "      autoSlippageBps: 5\n"},
+		{provider: "lifi", yaml: `lifiRouting:
+  url: https://li.quest
+  router: "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE"
+  feeForwarder: "0xDe2b920506EE931a6A2ABDF566526220214FBbAE"
+  exchange: paraswap
+  swapTarget: "0x6A000F20005980200259B80c5102003040001068"
+  swapSpender: "0x6A000F20005980200259B80c5102003040001068"
+  swapSelector: "0xe3ead59e"
+  timeoutMs: 2500
+  routeTtlMs: 30000
+` + pair},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			cfg, err := parseCfg(t, minimalConfig+"solverMode: internal\n"+tc.yaml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			routing, timeout, err := configuredRouting(cfg, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.provider == "" {
+				if routing != nil || timeout != 0 {
+					t.Fatalf("disabled routing returned %v, timeout %s", routing, timeout)
+				}
+				return
+			}
+			if routing == nil || routing.Provider() != tc.provider || timeout != 2500*time.Millisecond {
+				t.Fatalf("configured routing = %v, timeout %s", routing, timeout)
+			}
+			token, ok := routing.Settlement(common.HexToAddress("0x238a700eD6165261Cf8b2e544ba797BC11e466Ba"), common.HexToAddress("0xdAC17F958D2ee523a2206206994597C13D831ec7"))
+			if !ok || token != common.HexToAddress("0xA0b86991c6218b36c1d19d4a2e9Eb0cE3606eB48") {
+				t.Fatalf("configured settlement = %s, found %t", token.Hex(), ok)
+			}
+		})
+	}
+}
+
 func TestParseConfig_Overrides(t *testing.T) {
 	cfg, err := parseCfg(t, minimalConfig+`
 listenAddr: ":9000"

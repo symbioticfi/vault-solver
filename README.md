@@ -121,48 +121,39 @@ Merkle mode uses the generic-call Executor and
 encodes its recipe calls explicitly. Keep each deployment on its matching mode;
 upgrading the solver does not require replacing native adapters or Executors.
 On Ethereum mainnet, a native internal solver using the default strategy can enable
-`lifiRouting` for configured RWA, settlement, and destination token triples. The
-first supported configuration is mF-ONE → USDC → USDT for the hosted KPK solver.
-The backend must enable the same triple for this solver. Direct USDC quotes use
-the existing Liquid Lane path. The composed quote is priced from the Liquid Lane
-payout and uses the highest validated atomic final-token minimum from LI.FI.
-The solver returns that minimum as `amountOut` and the selected route's estimate
-as `estimatedAmountOut` in final-token base units.
-Auto lets LI.FI select
-the tolerance. A manual quote may supply `maxSlippageBps` from 1 to 500.
-The solver returns LI.FI's effective tolerance as a decimal fraction and
-declines a response above the manual cap or above 500 bps in Auto.
+`kyberSwapRouting` for configured RWA, settlement, and destination token triples.
+The [annotated configuration](config/rfq.example.yaml) shows mF-ONE → USDC → USDT
+for the hosted KPK solver. Enable the same triple on the backend. Direct USDC
+quotes use the existing Liquid Lane path.
 
-The Executor receives the settlement token, then uses an exact allowance and a
-configured LI.FI route to convert it to the order's final token. The Reactor
-delivers the signed output in the same transaction. An order requires sell-token
-allowance to the Reactor before signing. The solver obtains a fresh route for
-every fill attempt with the original slippage preference, including after a
-restart. The route must cover the exact signed output. When multiple routes
-cover it, the solver tests them in minimum-output order with a read-only
-Executor call and submits the first that passes. Price changes can make
-an order temporarily unfillable while Liquid Lane still has capacity. The
-solver retries unavailable, expired, or underpriced routes while the order
-remains open and unexpired. A revert rolls back the redemption and conversion.
+Set `apiKeyEnv` to the environment variable that holds the KyberSwap key and
+configure the production gateway `https://api.kyberswap.com/swap`. The two
+routing requests share `timeoutMs`. Set it below `quoteTimeoutMs` and keep the
+backend solver and auction timeouts above both. The example uses 2500 ms for
+routing, 3000 ms for the solver quote and 3500 ms for the backend. The public
+rate-limited endpoint is available for local fork tests. [KyberSwap EVM API](https://docs.kyberswap.com/developer-guide/aggregator-api/aggregator-api-specification/evm-swaps)
 
-Configure one to eight entries in `lifiRouting.exchanges`, each with the LI.FI
-exchange key and its pinned swap target, spender and calldata selector. The
-Ethereum example includes ParaSwap and Nordstern. Ties use configuration
-order. See the [LI.FI exchange allowlist](https://github.com/lifinance/contracts/blob/main/config/whitelist.json)
-for published targets and selectors. The legacy top-level single-exchange fields still work on their own.
+For a composed quote, the solver returns the executable final-token minimum as
+`amountOut` and the route estimate as `estimatedAmountOut`, both in token base
+units. The `conversion` object reports the provider, settlement token and
+applied slippage as a decimal fraction. Auto uses the configured
+`autoSlippageBps` for the selected KyberSwap pair. The USDC → USDT example uses
+KyberSwap's recommended 5 bps for stablecoin pairs. A manual quote can supply
+`maxSlippageBps` from 1 to 500. [KyberSwap slippage guidance](https://github.com/KyberNetwork/kyberswap-mcp/blob/main/src/utils/slippage.ts)
 
-Each composed quote and each fill attempt makes one parallel LI.FI request per
-configured exchange, so size API quota for that fan-out. Failed or invalid
-responses do not disqualify valid responses from other configured exchanges.
-The requests share one timeout. Set `lifiRouting.timeoutMs` below
-`quoteTimeoutMs` and raise the backend solver
-timeout above both. The [annotated configuration](config/rfq.example.yaml) shows
-a 2500 ms LI.FI request budget, 3000 ms solver quote budget and 3500 ms backend
-budget. The backend's overall auction budget must also cover the solver timeout.
-Set the optional `lifiRouting.integrator` to the registered LI.FI integration
-identifier once its quote and fee behavior has been checked. The solver omits
-it by default. Remove the previous `slippageBps` and `quoteBufferBps` fields
-from any existing composed-route config.
+The Executor receives the settlement token and uses an exact router allowance.
+The Reactor delivers the signed final output in the same transaction. The user
+needs sell-token approval to the Reactor before signing. The solver gets a
+fresh route with the original slippage mode on every fill attempt, including
+after a restart. It retries unavailable, expired or underpriced routes while
+the signed order remains open. A revert rolls back the redemption and conversion.
+
+Operators can select LI.FI by replacing `kyberSwapRouting` with `lifiRouting`.
+LI.FI Auto uses the provider's tolerance, bounded at 500 bps. Configure one to
+eight `lifiRouting.exchanges` entries with a pinned target, spender and function
+selector. The legacy single-exchange fields still work. The solver queries the
+configured exchanges in parallel and checks eligible routes in minimum-output
+order. [LI.FI exchange allowlist](https://github.com/lifinance/contracts/blob/main/config/whitelist.json)
 
 External mode also fails startup unless that executor has direct `owner`/`marketMaker`/`isFiller`
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,

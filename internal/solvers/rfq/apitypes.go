@@ -12,7 +12,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/internal/parse"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/settlementroute"
 )
 
 // quoteRequest is the backend → filler RFQ quote request (POST /quote). The validation tags drive
@@ -70,9 +70,9 @@ type quoteResponse struct {
 }
 
 type quoteConversion struct {
-	Provider        string `json:"provider" enum:"lifi"`
+	Provider        string `json:"provider" enum:"lifi,kyberswap"`
 	SettlementToken string `json:"settlementToken" pattern:"^0x[a-fA-F0-9]{40}$"`
-	Slippage        string `json:"slippage" pattern:"^0([.][0-9]{1,30})?$" doc:"Effective final-leg slippage from LI.FI as a decimal fraction."`
+	Slippage        string `json:"slippage" pattern:"^0([.][0-9]{1,30})?$" doc:"Applied final-leg slippage as a decimal fraction."`
 }
 
 const (
@@ -102,7 +102,7 @@ func (q *quoteRequest) toStrategy(chainID int64, resolve quoteRouteResolver) (*p
 	if q.NumOutputs <= 0 {
 		return nil, errors.New("numOutputs must be positive")
 	}
-	if err := lifiroute.ValidateMaxSlippageBps(q.MaxSlippageBps); err != nil {
+	if err := settlementroute.ValidateMaxSlippageBps(q.MaxSlippageBps); err != nil {
 		return nil, err
 	}
 	if q.QuoteID == "" || q.RequestID == "" {

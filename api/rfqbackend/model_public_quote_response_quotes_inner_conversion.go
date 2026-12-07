@@ -22,7 +22,7 @@ var _ MappedNullable = &PublicQuoteResponseQuotesInnerConversion{}
 type PublicQuoteResponseQuotesInnerConversion struct {
 	Provider        string `json:"provider"`
 	SettlementToken string `json:"settlementToken" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	// Exact final-leg slippage from the route commitment as a decimal fraction.
+	// Applied final-leg slippage as a decimal fraction.
 	Slippage string `json:"slippage" validate:"regexp=^0(?:\\.\\d{1\\,30})?$"`
 }
 

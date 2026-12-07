@@ -2981,7 +2981,10 @@
                   "properties": {
                     "provider": {
                       "type": "string",
-                      "const": "lifi"
+                      "enum": [
+                        "lifi",
+                        "kyberswap"
+                      ]
                     },
                     "settlementToken": {
                       "type": "string",
@@ -2990,7 +2993,7 @@
                     "slippage": {
                       "type": "string",
                       "pattern": "^0(?:\\.\\d{1,30})?$",
-                      "description": "Exact final-leg slippage from the route commitment as a decimal fraction."
+                      "description": "Applied final-leg slippage as a decimal fraction."
                     }
                   },
                   "required": [

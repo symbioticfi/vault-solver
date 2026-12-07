@@ -70,6 +70,15 @@
       "note": "The upstream endpoint page embeds a standalone OpenAPI document for GET /v1/quote."
     },
     {
+      "name": "KyberSwap EVM swap (OpenAPI)",
+      "vendored": "openapi/kyberswap.openapi.yaml",
+      "mode": "auto",
+      "fetch": "kyberswap-html",
+      "url": "https://docs.kyberswap.com/developer-guide/aggregator-api/aggregator-api-specification/evm-swaps",
+      "refresh": "make refresh-kyberswap-openapi && make refresh-kyberswap-client",
+      "note": "Fetches the full OpenAPI attachment linked from the stable EVM swap docs. GET /routes returns an opaque routeSummary that POST /route/build must receive unchanged."
+    },
+    {
       "name": "UniswapX order pool (OpenAPI)",
       "vendored": "openapi/uniswapx-service.openapi.json",
       "mode": "auto",

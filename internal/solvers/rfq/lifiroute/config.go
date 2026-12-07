@@ -18,7 +18,6 @@ import (
 
 const ethereumMainnet = 1
 const basisPoints = 10_000
-const maxRouteSlippageBps = 500
 const maxExchangePolicies = 8
 
 var exchangeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
@@ -257,10 +256,4 @@ func (c *Client) Settlement(tokenIn, tokenOut common.Address) (common.Address, b
 	return settlement, ok
 }
 
-// ValidateMaxSlippageBps checks the optional RFQ preference. An absent value selects Auto.
-func ValidateMaxSlippageBps(maxSlippage *int64) error {
-	if maxSlippage != nil && (*maxSlippage < 1 || *maxSlippage > maxRouteSlippageBps) {
-		return errors.Errorf("maxSlippageBps %d must be between 1 and %d", *maxSlippage, maxRouteSlippageBps)
-	}
-	return nil
-}
+func (*Client) Provider() string { return "lifi" }

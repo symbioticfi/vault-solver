@@ -42,6 +42,7 @@ EXTRACTORS = {
     "scalar-html": "scalar-openapi-extract.py",
     "docusaurus-html": "docusaurus-article-extract.py",
     "mintlify-markdown": "mintlify-openapi-extract.py",
+    "kyberswap-html": "kyberswap-openapi-extract.py",
 }
 
 

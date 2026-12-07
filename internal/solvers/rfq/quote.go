@@ -209,12 +209,17 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 		if err != nil {
 			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "no executable settlement conversion", err.Error()), nil
 		}
+		provider := qs.routing.Provider()
+		if len(routes) == 0 {
+			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "no executable settlement conversion",
+				fmt.Sprintf("%s returned no executable route for %s -> %s with input %s", provider, settlement.Hex(), final.Hex(), amountOut)), nil
+		}
 		route := routes[0]
-		observability.Log(ctx).V(1).Info("selected atomic LI.FI quote", "exchange", route.Exchange, "quoteId", q.QuoteID,
+		observability.Log(ctx).V(1).Info("selected atomic conversion quote", "provider", provider, "exchange", route.Exchange, "quoteId", q.QuoteID,
 			"settlementToken", settlement.Hex(), "settlementAmount", amountOut.String(), "minimumAmountOut", route.Minimum.String())
 		amountOut = route.Minimum
 		estimatedAmountOut = route.EstimatedAmountOut
-		conversion = &quoteConversion{Provider: "lifi", SettlementToken: lowerAddr(settlement), Slippage: route.Slippage}
+		conversion = &quoteConversion{Provider: provider, SettlementToken: lowerAddr(settlement), Slippage: route.Slippage}
 	}
 	if !qs.canQuote() {
 		return declineQuote(ctx, q.QuoteID, quoteDecisionLaneUnavailable, "transaction nonce lane no longer available",

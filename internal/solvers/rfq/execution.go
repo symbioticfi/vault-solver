@@ -18,7 +18,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/settlementroute"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 
@@ -449,7 +449,7 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 
 	if !fill.routeValidUntil.IsZero() {
 		if !e.now().Before(fill.routeValidUntil) {
-			logConversionRetry(ctx, errors.Errorf("LI.FI route expired at %s before submission", formatTime(fill.routeValidUntil)))
+			logConversionRetry(ctx, errors.Errorf("%s route expired at %s before submission", e.routing.Provider(), formatTime(fill.routeValidUntil)))
 			return
 		}
 		if fill.routeValidUntil.Before(submissionDeadline) {
@@ -1149,7 +1149,7 @@ func executableFromBackend(bo *backendOrder) (*executable, error) {
 		return nil, errors.Errorf("executable order payload incomplete: encodedOrder=%t protocolSignature=%t deadline=%t filler=%t",
 			bo.EncodedOrder != nil, bo.ProtocolSignature != nil, bo.Deadline != nil, bo.Filler != nil)
 	}
-	if err := lifiroute.ValidateMaxSlippageBps(bo.MaxSlippageBps); err != nil {
+	if err := settlementroute.ValidateMaxSlippageBps(bo.MaxSlippageBps); err != nil {
 		return nil, errors.Errorf("executable order: %w", err)
 	}
 	if !common.IsHexAddress(*bo.Filler) {

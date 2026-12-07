@@ -446,47 +446,50 @@ list serves two purposes:
 
 ### Composed ERC-20 destinations
 
-The Ethereum native internal RFQ solver can opt in through `lifiRouting`. The
-backend supplies adapter inventory in its actual collateral units and retains
-the requested destination as the quote's `tokenOut`. The configured triple
-selects the collateral. The native strategy prices and reserves that collateral
-with full input coverage and an unchanged native adapter or discount leg. The
-solver returns LI.FI's exact atomic route floor as the final-token bid in
-`amountOut`. It also returns the selected route's validated `estimate.toAmount`
-in `estimatedAmountOut` for display and the effective commitment slippage as
-a decimal string in `conversion` metadata. Ranking and signing use the bid.
-An absent `maxSlippageBps` selects Auto and omits `slippage` on the LI.FI request.
-A manual setting from 1 to 500 bps is sent as a decimal fraction and persisted
-by the backend on the award. Auto accepts a matching commitment up to 500 bps.
+The Ethereum native internal RFQ solver can opt in through `kyberSwapRouting`,
+or select `lifiRouting` for a rollback. The solver accepts one provider per
+deployment and uses that provider in both quote and fill paths. The backend
+supplies adapter inventory in its collateral units and retains the requested
+destination as the quote's `tokenOut`. The configured triple selects the
+collateral. The native strategy prices and reserves it with full input coverage
+and an unchanged adapter or discount leg. The solver returns the executable
+route floor as the final-token bid in `amountOut` and its validated final-token
+estimate in `estimatedAmountOut`. The `conversion` metadata carries the
+provider, settlement token and applied slippage as a decimal fraction. Ranking
+and signing use the bid.
 
-Compare one bounded parallel `/v1/quote` request per configured exchange,
-sharing the same context timeout, input and slippage preference. Match the
-response tool and the inner swap target, spender and selector to the requested
-policy before comparing its atomic minimum. Take the highest valid minimum,
-breaking ties by configuration order. A timeout or invalid route only
-eliminates its exchange. Each attempt can use up to eight LI.FI requests,
-with one per configured exchange.
+KyberSwap's same-chain API queries `/ethereum/api/v1/routes` and sends its
+opaque route summary to `/ethereum/api/v1/route/build` with the Executor as
+sender and recipient. The requests share a context timeout and use the configured
+client ID and gateway key. Pass explicit slippage in basis points on every
+build. Auto uses the configured `autoSlippageBps` for the pair, with 5 bps for
+USDC → USDT in the example. The public API returned zero slippage when the
+field was omitted. A manual setting from 1 to 500 bps is persisted on the award
+and sent to each build. Validate the estimate and the executable minimum in
+the pinned MetaAggregationRouterV2 calldata, along with the configured call
+target, exact ERC-20 input, output token, recipient and settlement assumptions.
 
-Before filling, rebuild and resolve the Liquid Lane legs and obtain fresh
-calldata for their planned payout using the persisted manual setting or Auto.
-The signed protocol and swapper terms retain the original final asset,
-recipient, minimum, and deadline. Allow only a same-chain
-ERC-20-to-ERC-20 LI.FI swap, optionally with one configured fee forwarder call
-ahead of the swap. Validate the route-wide slippage commitment along with the
-destination, input, minimum and configured call targets in the router calldata.
-The native Executor runs its adapter swaps and then grants the router exact
-settlement allowance, executes the route, and clears that allowance. Reactor
-transfers the signed final output after the callback. The transaction manager
-estimates gas over the complete fill before signing, and uses the earliest of
-the order deadline, discount expiry and local LI.FI route TTL. When several
-routes clear the signed output, the solver preflights complete Executor calldata
-from the solver signer with `eth_call` in rank order. It can try the next
-above-floor route when preflight fails. The txmanager remains the only sender.
-Route preparation
-failure is retried on later polls while the award remains open. A market move
-between quoting and filling can make the fresh route fall below the signed
-floor even when Liquid Lane still has settlement capacity. Mined failures
-use the standard reconciliation and bounded retry rules.
+LI.FI uses one bounded parallel `/v1/quote` request per configured exchange.
+It validates the tool, call target, spender, selector, route-wide slippage
+commitment, token amounts and recipient before comparing each atomic floor.
+LI.FI Auto omits `slippage` and caps the returned commitment at 500 bps. The
+highest valid minimum wins and ties follow configuration order. A timeout or
+invalid route eliminates its exchange. When several routes clear the signed
+output, simulate the complete Executor call from the solver signer in rank
+order and advance to the next route when preflight fails.
+
+Before filling, resolve fresh Liquid Lane legs and obtain calldata for their
+planned payout using the persisted slippage mode. The signed protocol and swapper
+terms preserve the final asset, recipient, minimum and deadline. The native
+Executor first runs the adapter swaps. It grants the router exact settlement
+allowance, executes the route and clears the allowance. The Reactor transfers the
+required final output after the callback. The transaction manager estimates gas
+over the complete fill and is the only sender. Its submission window is bounded
+by the earliest of the order deadline, discount expiry and local route TTL.
+Route preparation failure retries while the award remains open. A market move
+can leave the new route below the signed floor even when Liquid Lane has
+settlement capacity. Mined failures use the standard reconciliation and bounded
+retry rules.
 
 The Reactor needs prior ERC-20 approval from the swapper. The first configured
 pair uses the hosted KPK native solver's mF-ONE → USDC inventory and routes to
@@ -585,6 +588,9 @@ refresh uses (`paused`, `getMaxAssets`, `getMaxRate`) — each adapter's `vault`
 
 ## 5. Open items / prerequisites
 
+- **KyberSwap composed rollout** — provision `KYBERSWAP_API_KEY` for the gateway,
+  configure the hosted KPK native solver and enable the matching backend triple
+  after the UI and backend accept `conversion.provider: kyberswap`.
 - **Pareto AA_FalconXUSDC activation** — the token-agnostic RFQ implementation supports the
   18-decimal mainnet tranche `0xC26A6Fa2C37b38E549a4a1807543801Db684f99C` through the existing
   permissioned, single-route path. The bounded Symbiotic `ParetoOracle`
