@@ -1978,6 +1978,12 @@
                     },
                     "amount": {
                       "type": "string",
+                      "pattern": "^\\d+$",
+                      "description": "Total output in token base units. When minAmount is present, this is the composed route estimate."
+                    },
+                    "minAmount": {
+                      "description": "Signed minimum total output in token base units for a composed route estimate.",
+                      "type": "string",
                       "pattern": "^\\d+$"
                     }
                   },
@@ -2841,6 +2847,12 @@
                             "pattern": "^0x[a-fA-F0-9]{40}$"
                           },
                           "amount": {
+                            "type": "string",
+                            "pattern": "^\\d+$",
+                            "description": "Total output in token base units. When minAmount is present, this is the composed route estimate."
+                          },
+                          "minAmount": {
+                            "description": "Signed minimum total output in token base units for a composed route estimate.",
                             "type": "string",
                             "pattern": "^\\d+$"
                           }

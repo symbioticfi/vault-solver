@@ -202,6 +202,7 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	}
 	traceAdapter(ctx, plan.Legs)
 	amountOut := out.QuotedAmountOut
+	var estimatedAmountOut string
 	var conversion *quoteConversion
 	if composed {
 		routes, err := qs.routing.Quotes(ctx, settlement, final, amountOut, q.MaxSlippageBps)
@@ -212,6 +213,7 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 		observability.Log(ctx).V(1).Info("selected atomic LI.FI quote", "exchange", route.Exchange, "quoteId", q.QuoteID,
 			"settlementToken", settlement.Hex(), "settlementAmount", amountOut.String(), "minimumAmountOut", route.Minimum.String())
 		amountOut = route.Minimum
+		estimatedAmountOut = route.EstimatedAmountOut
 		conversion = &quoteConversion{Provider: "lifi", SettlementToken: lowerAddr(settlement), Slippage: route.Slippage}
 	}
 	if !qs.canQuote() {
@@ -220,16 +222,17 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	}
 
 	response := &quoteResponse{
-		ChainID:    qs.chainID,
-		AmountIn:   req.Amount.String(),
-		AmountOut:  amountOut.String(),
-		Filler:     lowerAddr(qs.executor),
-		RequestID:  q.RequestID,
-		Swapper:    lowerAddr(common.HexToAddress(q.Swapper)), // backend payloads use lowercase addresses
-		TokenIn:    lowerAddr(req.TokenIn),
-		TokenOut:   lowerAddr(final),
-		QuoteID:    q.QuoteID,
-		Conversion: conversion,
+		ChainID:            qs.chainID,
+		AmountIn:           req.Amount.String(),
+		AmountOut:          amountOut.String(),
+		Filler:             lowerAddr(qs.executor),
+		RequestID:          q.RequestID,
+		Swapper:            lowerAddr(common.HexToAddress(q.Swapper)), // backend payloads use lowercase addresses
+		TokenIn:            lowerAddr(req.TokenIn),
+		TokenOut:           lowerAddr(final),
+		QuoteID:            q.QuoteID,
+		Conversion:         conversion,
+		EstimatedAmountOut: estimatedAmountOut,
 	}
 	return quoteDecision{
 		response: response,

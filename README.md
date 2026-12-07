@@ -126,6 +126,8 @@ first supported configuration is mF-ONE → USDC → USDT for the hosted KPK sol
 The backend must enable the same triple for this solver. Direct USDC quotes use
 the existing Liquid Lane path. The composed quote is priced from the Liquid Lane
 payout and uses the highest validated atomic final-token minimum from LI.FI.
+The solver returns that minimum as `amountOut` and the selected route's estimate
+as `estimatedAmountOut` in final-token base units.
 Auto lets LI.FI select
 the tolerance. A manual quote may supply `maxSlippageBps` from 1 to 500.
 The solver returns LI.FI's effective tolerance as a decimal fraction and

@@ -27,7 +27,7 @@ type OrdersResponseOrdersInner struct {
 	TxHash      NullableString `json:"txHash" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
 	// Base-10 uint256 string from 0 through 115792089237316195423570985008687907853269984665640564039457584007913129639935; leading zeroes are accepted.
 	Nonce             string                                         `json:"nonce" validate:"regexp=^\\d+$"`
-	Input             CreateOrderRequestQuoteAggregatedOutputsInner  `json:"input"`
+	Input             OrdersResponseOrdersInnerInput                 `json:"input"`
 	Outputs           []OrdersResponseOrdersInnerOutputsInner        `json:"outputs"`
 	SettledAmounts    []OrdersResponseOrdersInnerSettledAmountsInner `json:"settledAmounts"`
 	EncodedOrder      *string                                        `json:"encodedOrder,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
@@ -45,7 +45,7 @@ type _OrdersResponseOrdersInner OrdersResponseOrdersInner
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewOrdersResponseOrdersInner(type_ string, orderId string, orderStatus string, quoteId string, swapper string, txHash NullableString, nonce string, input CreateOrderRequestQuoteAggregatedOutputsInner, outputs []OrdersResponseOrdersInnerOutputsInner, settledAmounts []OrdersResponseOrdersInnerSettledAmountsInner) *OrdersResponseOrdersInner {
+func NewOrdersResponseOrdersInner(type_ string, orderId string, orderStatus string, quoteId string, swapper string, txHash NullableString, nonce string, input OrdersResponseOrdersInnerInput, outputs []OrdersResponseOrdersInnerOutputsInner, settledAmounts []OrdersResponseOrdersInnerSettledAmountsInner) *OrdersResponseOrdersInner {
 	this := OrdersResponseOrdersInner{}
 	this.Type = type_
 	this.OrderId = orderId
@@ -239,9 +239,9 @@ func (o *OrdersResponseOrdersInner) SetNonce(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *OrdersResponseOrdersInner) GetInput() CreateOrderRequestQuoteAggregatedOutputsInner {
+func (o *OrdersResponseOrdersInner) GetInput() OrdersResponseOrdersInnerInput {
 	if o == nil {
-		var ret CreateOrderRequestQuoteAggregatedOutputsInner
+		var ret OrdersResponseOrdersInnerInput
 		return ret
 	}
 
@@ -250,7 +250,7 @@ func (o *OrdersResponseOrdersInner) GetInput() CreateOrderRequestQuoteAggregated
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *OrdersResponseOrdersInner) GetInputOk() (*CreateOrderRequestQuoteAggregatedOutputsInner, bool) {
+func (o *OrdersResponseOrdersInner) GetInputOk() (*OrdersResponseOrdersInnerInput, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -258,7 +258,7 @@ func (o *OrdersResponseOrdersInner) GetInputOk() (*CreateOrderRequestQuoteAggreg
 }
 
 // SetInput sets field value
-func (o *OrdersResponseOrdersInner) SetInput(v CreateOrderRequestQuoteAggregatedOutputsInner) {
+func (o *OrdersResponseOrdersInner) SetInput(v OrdersResponseOrdersInnerInput) {
 	o.Input = v
 }
 

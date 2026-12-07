@@ -48,7 +48,10 @@ func TestComposedQuotePreservesFinalToken(t *testing.T) {
 	body := validQuoteBody()
 	body.TokenOut = testDestination.Hex()
 	body.MaxSlippageBps = i64Ptr(70)
-	routing := &fixtureRouting{route: lifiroute.Quote{Minimum: big.NewInt(998000), Slippage: "0.005000001"}}
+	routing := &fixtureRouting{routes: []lifiroute.Quote{
+		{Minimum: big.NewInt(998000), EstimatedAmountOut: "1003000", Slippage: "0.005000001"},
+		{Minimum: big.NewInt(997000), EstimatedAmountOut: "1004000", Slippage: "0.007"},
+	}}
 	srv.quotes.routing = routing
 	decision, err := srv.quotes.quote(t.Context(), &body)
 	if err != nil || decision.response == nil {
@@ -56,6 +59,7 @@ func TestComposedQuotePreservesFinalToken(t *testing.T) {
 	}
 	if len(routing.sizes) != 1 || routing.sizes[0].String() != "1000000" ||
 		decision.response.TokenOut != lowerAddr(testDestination) || decision.response.AmountOut != "998000" ||
+		decision.response.EstimatedAmountOut != "1003000" ||
 		routing.maxSlippage[0] == nil || *routing.maxSlippage[0] != 70 ||
 		decision.response.Conversion == nil || decision.response.Conversion.Provider != "lifi" ||
 		decision.response.Conversion.SettlementToken != lowerAddr(tOut) || decision.response.Conversion.Slippage != "0.005000001" {
@@ -64,7 +68,8 @@ func TestComposedQuotePreservesFinalToken(t *testing.T) {
 
 	body.TokenOut = tOut.Hex()
 	decision, err = srv.quotes.quote(t.Context(), &body)
-	if err != nil || decision.response == nil || decision.response.AmountOut != "1000000" || decision.response.Conversion != nil || len(routing.sizes) != 1 {
+	if err != nil || decision.response == nil || decision.response.AmountOut != "1000000" ||
+		decision.response.EstimatedAmountOut != "" || decision.response.Conversion != nil || len(routing.sizes) != 1 {
 		t.Fatalf("direct quote = %+v, error %v, settlement amounts = %v", decision.response, err, routing.sizes)
 	}
 }

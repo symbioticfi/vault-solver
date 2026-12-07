@@ -56,6 +56,7 @@ func TestExecutableQuote(t *testing.T) {
 		{name: "wrong receiver", change: change{[]string{"action", "toAddress"}, dexTest}, want: "toAddress"},
 		{name: "wrong chain", change: change{[]string{"transactionRequest", "chainId"}, 10}, want: "transaction chain"},
 		{name: "wrong minimum", change: change{[]string{"estimate", "toAmountMin"}, "1"}, want: "minimum"},
+		{name: "wrong estimated output", change: change{[]string{"estimate", "toAmount"}, "5080008526"}, want: "disagree with commitment"},
 		{name: "cross-chain settlement", change: change{[]string{"routeSlippage", "settlement"}, "non-atomic"}, want: "atomic"},
 		{name: "wrong selector", change: change{[]string{"transactionRequest", "data"}, "0xdeadbeef"}, want: "selector"},
 		{name: "embedded fee forwarder", change: routerData(feeTest[2:], dexTest[2:]), want: "fee step"},
@@ -127,6 +128,7 @@ func TestExecutableQuote(t *testing.T) {
 			quote := routes[0]
 			mustEqual(t, "paraswap", quote.Exchange)
 			mustEqual(t, "5054608483", quote.Minimum.String())
+			mustEqual(t, "5080008525", quote.EstimatedAmountOut)
 			mustEqual(t, test.applied, quote.Slippage)
 			mustEqual(t, common.HexToAddress(routerTest), quote.Router)
 			mustEqual(t, now.Add(30*time.Second), quote.ValidUntil)

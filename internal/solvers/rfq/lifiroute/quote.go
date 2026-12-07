@@ -28,6 +28,8 @@ type Quote struct {
 	Slippage   string
 	Exchange   string
 	ValidUntil time.Time
+
+	EstimatedAmountOut string
 }
 
 type terms struct {
@@ -150,7 +152,14 @@ func (c *Client) quoteExchange(ctx context.Context, req lifirouting.ApiV1QuoteGe
 	if err != nil {
 		return Quote{}, err
 	}
-	return Quote{Router: c.router, Data: data, Minimum: minimum, Slippage: step.RouteSlippage.Slippage, Exchange: route.exchange.name}, nil
+	return Quote{
+		Router:             c.router,
+		Data:               data,
+		Minimum:            minimum,
+		Slippage:           step.RouteSlippage.Slippage,
+		Exchange:           route.exchange.name,
+		EstimatedAmountOut: step.Estimate.ToAmount,
+	}, nil
 }
 
 func (c *Client) validateQuote(step *lifirouting.Step, route terms, limit int64) (*big.Int, error) {

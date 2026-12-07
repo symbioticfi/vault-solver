@@ -123,6 +123,9 @@ func TestServer_QuoteOK(t *testing.T) {
 	if resp.AmountOut != "1000000" { // 1.0 USDC oracle, no quote discount
 		t.Fatalf("amountOut = %s, want 1000000", resp.AmountOut)
 	}
+	if strings.Contains(rr.Body.String(), "estimatedAmountOut") {
+		t.Fatalf("direct quote unexpectedly returned an estimated output: %s", rr.Body.String())
+	}
 	if resp.Filler != "0x0000000000000000000000000000000000000010" {
 		t.Fatalf("filler = %s, want lowercased executor", resp.Filler)
 	}

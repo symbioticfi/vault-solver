@@ -65,6 +65,8 @@ type quoteResponse struct {
 	TokenOut   string           `json:"tokenOut"`
 	QuoteID    string           `json:"quoteId"`
 	Conversion *quoteConversion `json:"conversion,omitempty"`
+
+	EstimatedAmountOut string `json:"estimatedAmountOut,omitempty" pattern:"^[1-9][0-9]*$" doc:"Estimated final-token output of the selected composed route in token base units."`
 }
 
 type quoteConversion struct {

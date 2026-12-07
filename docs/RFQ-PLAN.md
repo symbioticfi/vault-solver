@@ -451,8 +451,10 @@ backend supplies adapter inventory in its actual collateral units and retains
 the requested destination as the quote's `tokenOut`. The configured triple
 selects the collateral. The native strategy prices and reserves that collateral
 with full input coverage and an unchanged native adapter or discount leg. The
-solver returns LI.FI's exact atomic route floor as the final-token bid, plus
-the effective commitment slippage as a decimal string in `conversion` metadata.
+solver returns LI.FI's exact atomic route floor as the final-token bid in
+`amountOut`. It also returns the selected route's validated `estimate.toAmount`
+in `estimatedAmountOut` for display and the effective commitment slippage as
+a decimal string in `conversion` metadata. Ranking and signing use the bid.
 An absent `maxSlippageBps` selects Auto and omits `slippage` on the LI.FI request.
 A manual setting from 1 to 500 bps is sent as a decimal fraction and persisted
 by the backend on the award. Auto accepts a matching commitment up to 500 bps.
