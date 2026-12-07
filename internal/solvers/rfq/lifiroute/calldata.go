@@ -85,7 +85,7 @@ func (c *Client) validateCalldata(data []byte, included []lifirouting.IncludedSt
 	swapIndex := len(swaps) - 1
 	dex := &swaps[swapIndex]
 	dexStep := &included[swapIndex]
-	if err := c.validateSwap(dex, dexStep, route, swapIndex == 0); err != nil {
+	if err := validateSwap(dex, dexStep, route, swapIndex == 0); err != nil {
 		return err
 	}
 	if swapIndex == 1 {
@@ -94,9 +94,10 @@ func (c *Client) validateCalldata(data []byte, included []lifirouting.IncludedSt
 	return nil
 }
 
-func (c *Client) validateSwap(swap *swapfacet.LibSwapSwapData, step *lifirouting.IncludedStep, route terms, deposit bool) error {
-	if step.Type != "swap" || step.Tool != c.exchange || swap.CallTo != c.swapTarget || swap.ApproveTo != c.swapSpender ||
-		!bytes.HasPrefix(swap.CallData, c.swapSelector) {
+func validateSwap(swap *swapfacet.LibSwapSwapData, step *lifirouting.IncludedStep, route terms, deposit bool) error {
+	policy := route.exchange
+	if step.Type != "swap" || step.Tool != policy.name || swap.CallTo != policy.target || swap.ApproveTo != policy.spender ||
+		!bytes.HasPrefix(swap.CallData, policy.selector[:]) {
 		return errors.Errorf("LI.FI swap call type/tool %q/%q, target/spender %s/%s and calldata prefix %x differ from configured route",
 			step.Type, step.Tool, swap.CallTo.Hex(), swap.ApproveTo.Hex(), swap.CallData[:min(len(swap.CallData), 4)])
 	}

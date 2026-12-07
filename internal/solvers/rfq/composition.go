@@ -16,7 +16,7 @@ import (
 
 type settlementRouting interface {
 	Settlement(tokenIn, tokenOut common.Address) (common.Address, bool)
-	Quote(ctx context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (lifiroute.Quote, error)
+	Quotes(ctx context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) ([]lifiroute.Quote, error)
 }
 
 func settlementToken(routing settlementRouting, in, out common.Address) (common.Address, bool) {
@@ -42,13 +42,10 @@ func conversionCalls(settlement common.Address, amount *big.Int, route lifiroute
 }
 
 func (e *executionService) fillConversion(
-	ctx context.Context, order executor.IReactorOrder, selected *fillPlan, maxSlippage *int64,
-) ([]executorCall, time.Time, error) {
+	ctx context.Context, order executor.IReactorOrder, selected *fillPlan, settlement common.Address,
+	maxSlippage *int64, encode func([]executorCall) ([]byte, error),
+) ([]byte, time.Time, error) {
 	final := order.Outputs[0].Token // executableOrderTerms already verified the common output token.
-	settlement, composed := settlementToken(e.routing, order.Request.TokenIn, final)
-	if !composed {
-		return nil, time.Time{}, nil
-	}
 	if selected.TokenOut != settlement || selected.QuotedAmountOut == nil || selected.QuotedAmountOut.Sign() <= 0 {
 		return nil, time.Time{}, errors.Errorf("settlement plan token/amount %s/%v differs from %s or is nonpositive",
 			selected.TokenOut.Hex(), selected.QuotedAmountOut, settlement.Hex())
@@ -64,14 +61,51 @@ func (e *executionService) fillConversion(
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	route, err := e.routing.Quote(ctx, settlement, final, total, maxSlippage)
+	routes, err := e.routing.Quotes(ctx, settlement, final, total, maxSlippage)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if route.Minimum.Cmp(required) < 0 {
-		return nil, time.Time{}, errors.Errorf("LI.FI route minimum %s is below required signed %s output %s", route.Minimum, final.Hex(), required)
+	if routes[0].Minimum.Cmp(required) < 0 {
+		return nil, time.Time{}, errors.Errorf("LI.FI route minimum %s is below required signed %s output %s", routes[0].Minimum, final.Hex(), required)
 	}
-	return conversionCalls(settlement, total, route), route.ValidUntil, nil
+	return e.selectFillRoute(ctx, encode, routes, settlement, total, required)
+}
+
+func (e *executionService) selectFillRoute(
+	ctx context.Context, encode func([]executorCall) ([]byte, error), routes []lifiroute.Quote,
+	settlement common.Address, amount, required *big.Int,
+) ([]byte, time.Time, error) {
+	preflight := len(routes) > 1 && routes[1].Minimum.Cmp(required) >= 0
+	var failures []error
+	for _, route := range routes {
+		if route.Minimum.Cmp(required) < 0 {
+			break
+		}
+		data, err := encode(conversionCalls(settlement, amount, route))
+		if err != nil {
+			return nil, time.Time{}, errors.Errorf("encode LI.FI fill: %w", err)
+		}
+		// The shared txmanager still estimates every transaction it sends. Preflight
+		// multiple eligible routes here so a revert can fall back before submission.
+		if preflight {
+			if e.simulateFill == nil {
+				return nil, time.Time{}, errors.New("LI.FI alternative fill preflight is not configured")
+			}
+			routeCtx, cancel := context.WithDeadline(ctx, route.ValidUntil)
+			err := e.simulateFill(routeCtx, data)
+			cancel()
+			if err != nil {
+				observability.Log(ctx).V(1).Info("declining LI.FI fill route", "exchange", route.Exchange,
+					"minimumAmountOut", route.Minimum.String(), "reason", err.Error())
+				failures = append(failures, errors.Errorf("%s: %w", route.Exchange, err))
+				continue
+			}
+		}
+		observability.Log(ctx).V(1).Info("selected atomic LI.FI fill route", "exchange", route.Exchange,
+			"settlementToken", settlement.Hex(), "settlementAmount", amount.String(), "minimumAmountOut", route.Minimum.String())
+		return data, route.ValidUntil, nil
+	}
+	return nil, time.Time{}, errors.Errorf("no LI.FI fill route passed Executor simulation: %w", errors.Join(failures...))
 }
 
 func logConversionRetry(ctx context.Context, err error) {

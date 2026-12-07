@@ -457,6 +457,14 @@ An absent `maxSlippageBps` selects Auto and omits `slippage` on the LI.FI reques
 A manual setting from 1 to 500 bps is sent as a decimal fraction and persisted
 by the backend on the award. Auto accepts a matching commitment up to 500 bps.
 
+Compare one bounded parallel `/v1/quote` request per configured exchange,
+sharing the same context timeout, input and slippage preference. Match the
+response tool and the inner swap target, spender and selector to the requested
+policy before comparing its atomic minimum. Take the highest valid minimum,
+breaking ties by configuration order. A timeout or invalid route only
+eliminates its exchange. Each attempt can use up to eight LI.FI requests,
+with one per configured exchange.
+
 Before filling, rebuild and resolve the Liquid Lane legs and obtain fresh
 calldata for their planned payout using the persisted manual setting or Auto.
 The signed protocol and swapper terms retain the original final asset,
@@ -468,7 +476,11 @@ The native Executor runs its adapter swaps and then grants the router exact
 settlement allowance, executes the route, and clears that allowance. Reactor
 transfers the signed final output after the callback. The transaction manager
 estimates gas over the complete fill before signing, and uses the earliest of
-the order deadline, discount expiry and local LI.FI route TTL. Route preparation
+the order deadline, discount expiry and local LI.FI route TTL. When several
+routes clear the signed output, the solver preflights complete Executor calldata
+from the solver signer with `eth_call` in rank order. It can try the next
+above-floor route when preflight fails. The txmanager remains the only sender.
+Route preparation
 failure is retried on later polls while the award remains open. A market move
 between quoting and filling can make the fresh route fall below the signed
 floor even when Liquid Lane still has settlement capacity. Mined failures

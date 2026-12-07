@@ -125,7 +125,8 @@ On Ethereum mainnet, a native internal solver using the default strategy can ena
 first supported configuration is mF-ONE → USDC → USDT for the hosted KPK solver.
 The backend must enable the same triple for this solver. Direct USDC quotes use
 the existing Liquid Lane path. The composed quote is priced from the Liquid Lane
-payout and uses LI.FI's exact atomic final-token minimum. Auto lets LI.FI select
+payout and uses the highest validated atomic final-token minimum from LI.FI.
+Auto lets LI.FI select
 the tolerance. A manual quote may supply `maxSlippageBps` from 1 to 500.
 The solver returns LI.FI's effective tolerance as a decimal fraction and
 declines a response above the manual cap or above 500 bps in Auto.
@@ -135,12 +136,24 @@ configured LI.FI route to convert it to the order's final token. The Reactor
 delivers the signed output in the same transaction. An order requires sell-token
 allowance to the Reactor before signing. The solver obtains a fresh route for
 every fill attempt with the original slippage preference, including after a
-restart. The route must cover the exact signed output. Price changes can make
+restart. The route must cover the exact signed output. When multiple routes
+cover it, the solver tests them in minimum-output order with a read-only
+Executor call and submits the first that passes. Price changes can make
 an order temporarily unfillable while Liquid Lane still has capacity. The
 solver retries unavailable, expired, or underpriced routes while the order
 remains open and unexpired. A revert rolls back the redemption and conversion.
 
-Set `lifiRouting.timeoutMs` below `quoteTimeoutMs` and raise the backend solver
+Configure one to eight entries in `lifiRouting.exchanges`, each with the LI.FI
+exchange key and its pinned swap target, spender and calldata selector. The
+Ethereum example includes ParaSwap and Nordstern. Ties use configuration
+order. See the [LI.FI exchange allowlist](https://github.com/lifinance/contracts/blob/main/config/whitelist.json)
+for published targets and selectors. The legacy top-level single-exchange fields still work on their own.
+
+Each composed quote and each fill attempt makes one parallel LI.FI request per
+configured exchange, so size API quota for that fan-out. Failed or invalid
+responses do not disqualify valid responses from other configured exchanges.
+The requests share one timeout. Set `lifiRouting.timeoutMs` below
+`quoteTimeoutMs` and raise the backend solver
 timeout above both. The [annotated configuration](config/rfq.example.yaml) shows
 a 2500 ms LI.FI request budget, 3000 ms solver quote budget and 3500 ms backend
 budget. The backend's overall auction budget must also cover the solver timeout.

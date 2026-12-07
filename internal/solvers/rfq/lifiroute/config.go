@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -17,22 +19,40 @@ import (
 const ethereumMainnet = 1
 const basisPoints = 10_000
 const maxRouteSlippageBps = 500
+const maxExchangePolicies = 8
+
+var exchangeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 // Config is the opt-in LI.FI policy for a native internal RFQ solver. Addresses
 // and exchange calldata selectors are explicitly admitted before granting allowance.
 type Config struct {
-	URL          string `yaml:"url"`
-	APIKeyEnv    string `yaml:"apiKeyEnv"`
-	Integrator   string `yaml:"integrator"`
-	Router       string `yaml:"router"`
-	FeeForwarder string `yaml:"feeForwarder"`
+	URL          string           `yaml:"url"`
+	APIKeyEnv    string           `yaml:"apiKeyEnv"`
+	Integrator   string           `yaml:"integrator"`
+	Router       string           `yaml:"router"`
+	FeeForwarder string           `yaml:"feeForwarder"`
+	Exchange     string           `yaml:"exchange"` // legacy single-exchange policy
+	SwapTarget   string           `yaml:"swapTarget"`
+	SwapSpender  string           `yaml:"swapSpender"`
+	SwapSelector string           `yaml:"swapSelector"`
+	RouteTTLMS   int64            `yaml:"routeTtlMs"`
+	TimeoutMS    int64            `yaml:"timeoutMs"`
+	Pairs        []Pair           `yaml:"pairs"`
+	Exchanges    []ExchangePolicy `yaml:"exchanges"`
+}
+
+// ExchangePolicy pins the LI.FI exchange and the call it can perform through the router.
+type ExchangePolicy struct {
 	Exchange     string `yaml:"exchange"`
 	SwapTarget   string `yaml:"swapTarget"`
 	SwapSpender  string `yaml:"swapSpender"`
 	SwapSelector string `yaml:"swapSelector"`
-	RouteTTLMS   int64  `yaml:"routeTtlMs"`
-	TimeoutMS    int64  `yaml:"timeoutMs"`
-	Pairs        []Pair `yaml:"pairs"`
+}
+
+type exchangePolicy struct {
+	name            string
+	target, spender common.Address
+	selector        [4]byte
 }
 
 type Pair struct {
@@ -49,10 +69,7 @@ type Client struct {
 	executor     common.Address
 	router       common.Address
 	feeForwarder common.Address
-	exchange     string
-	swapTarget   common.Address
-	swapSpender  common.Address
-	swapSelector []byte
+	exchanges    []exchangePolicy
 	routeTTL     time.Duration
 	timeout      time.Duration
 	pairs        map[[2]common.Address]common.Address
@@ -95,36 +112,21 @@ func New(config *Config, executor common.Address, chainID int64) (*Client, error
 }
 
 func (c *Client) parsePolicy(config *Config) error {
-	for _, field := range []struct {
-		name  string
-		value string
-		dst   *common.Address
-	}{
-		{"router", config.Router, &c.router}, {"feeForwarder", config.FeeForwarder, &c.feeForwarder},
-		{"swapTarget", config.SwapTarget, &c.swapTarget}, {"swapSpender", config.SwapSpender, &c.swapSpender},
-	} {
-		address, err := parse.NonZeroAddress(field.value, "lifiRouting."+field.name)
-		if err != nil {
-			return err
-		}
-		if address == c.executor {
-			return errors.Errorf("lifiRouting.%s %s aliases the executor", field.name, address.Hex())
-		}
-		*field.dst = address
+	var err error
+	c.router, err = c.parseRouteAddress(config.Router, "router")
+	if err != nil {
+		return err
 	}
-	if c.router == c.feeForwarder || c.router == c.swapTarget || c.router == c.swapSpender ||
-		c.feeForwarder == c.swapTarget || c.feeForwarder == c.swapSpender {
-		return errors.New("LI.FI router and fee forwarder must be distinct from the swap target and spender")
+	c.feeForwarder, err = c.parseRouteAddress(config.FeeForwarder, "feeForwarder")
+	if err != nil {
+		return err
 	}
-	c.exchange = config.Exchange
-	if c.exchange == "" {
-		return errors.New("lifiRouting.exchange is required")
+	if c.router == c.feeForwarder {
+		return errors.Errorf("LI.FI router and fee forwarder both use %s", c.router.Hex())
 	}
-	selector, err := hexutil.Decode(config.SwapSelector)
-	if err != nil || len(selector) != 4 {
-		return errors.Errorf("lifiRouting.swapSelector %q is not a 4-byte selector", config.SwapSelector)
+	if err := c.parseExchanges(config); err != nil {
+		return err
 	}
-	c.swapSelector = selector
 	if config.RouteTTLMS <= 0 || config.RouteTTLMS > int64((time.Minute*5)/time.Millisecond) {
 		return errors.Errorf("LI.FI routeTtlMs %d must be positive and no more than 5 minutes", config.RouteTTLMS)
 	}
@@ -134,6 +136,80 @@ func (c *Client) parsePolicy(config *Config) error {
 	c.timeout = time.Duration(config.TimeoutMS) * time.Millisecond
 	c.routeTTL = time.Duration(config.RouteTTLMS) * time.Millisecond
 	return c.parsePairs(config.Pairs)
+}
+
+func (c *Client) parseRouteAddress(value, field string) (common.Address, error) {
+	address, err := parse.NonZeroAddress(value, "lifiRouting."+field)
+	if err != nil {
+		return common.Address{}, err
+	}
+	if address == c.executor {
+		return common.Address{}, errors.Errorf("lifiRouting.%s %s aliases the executor", field, address.Hex())
+	}
+	return address, nil
+}
+
+func (c *Client) parseExchanges(config *Config) error {
+	policies := config.Exchanges
+	legacy := ExchangePolicy{config.Exchange, config.SwapTarget, config.SwapSpender, config.SwapSelector}
+	if policies == nil {
+		policies = []ExchangePolicy{legacy}
+	} else if legacy != (ExchangePolicy{}) {
+		return errors.New("lifiRouting.exchanges cannot be combined with legacy exchange, swapTarget, swapSpender or swapSelector fields")
+	}
+	if len(policies) == 0 || len(policies) > maxExchangePolicies {
+		return errors.Errorf("lifiRouting needs 1 to %d exchange policies, got %d", maxExchangePolicies, len(policies))
+	}
+	c.exchanges = make([]exchangePolicy, 0, len(policies))
+	seen := make(map[string]bool, len(policies))
+	for _, cfg := range policies {
+		if !exchangeName.MatchString(cfg.Exchange) {
+			return errors.Errorf("invalid lifiRouting exchange name %q", cfg.Exchange)
+		}
+		key := strings.ToLower(cfg.Exchange)
+		if seen[key] {
+			return errors.Errorf("duplicate lifiRouting exchange %q", cfg.Exchange)
+		}
+		seen[key] = true
+		policy, err := c.parseExchange(cfg)
+		if err != nil {
+			return errors.Errorf("lifiRouting exchange %q: %w", cfg.Exchange, err)
+		}
+		c.exchanges = append(c.exchanges, policy)
+	}
+	return nil
+}
+
+func (c *Client) parseExchange(cfg ExchangePolicy) (exchangePolicy, error) {
+	target, err := c.parseRouteAddress(cfg.SwapTarget, "swapTarget")
+	if err != nil {
+		return exchangePolicy{}, err
+	}
+	spender, err := c.parseRouteAddress(cfg.SwapSpender, "swapSpender")
+	if err != nil {
+		return exchangePolicy{}, err
+	}
+	if target == c.router || target == c.feeForwarder || spender == c.router || spender == c.feeForwarder {
+		return exchangePolicy{}, errors.Errorf("swap target %s and spender %s must differ from router %s and fee forwarder %s",
+			target.Hex(), spender.Hex(), c.router.Hex(), c.feeForwarder.Hex())
+	}
+	selector, err := hexutil.Decode(cfg.SwapSelector)
+	if err != nil || len(selector) != 4 {
+		return exchangePolicy{}, errors.Errorf("swapSelector %q is not a 4-byte selector", cfg.SwapSelector)
+	}
+	return exchangePolicy{name: cfg.Exchange, target: target, spender: spender, selector: [4]byte(selector)}, nil
+}
+
+func (c *Client) aliasesRoutingContract(address common.Address) bool {
+	if address == c.executor || address == c.router || address == c.feeForwarder {
+		return true
+	}
+	for _, policy := range c.exchanges {
+		if address == policy.target || address == policy.spender {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) parsePairs(pairs []Pair) error {
@@ -148,8 +224,7 @@ func (c *Client) parsePairs(pairs []Pair) error {
 			if err != nil {
 				return errors.Errorf("pair %d token %d: %w", i, j, err)
 			}
-			if address == c.executor || address == c.router || address == c.feeForwarder ||
-				address == c.swapTarget || address == c.swapSpender || address == common.HexToAddress("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE") {
+			if c.aliasesRoutingContract(address) || address == common.HexToAddress("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE") {
 				return errors.Errorf("pair %d token %s is a routing contract or the native asset sentinel", i, address.Hex())
 			}
 			addresses[j] = address

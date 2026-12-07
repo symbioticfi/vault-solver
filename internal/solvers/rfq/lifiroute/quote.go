@@ -5,7 +5,9 @@ import (
 	"math/big"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -24,6 +26,7 @@ type Quote struct {
 	Data       []byte
 	Minimum    *big.Int
 	Slippage   string
+	Exchange   string
 	ValidUntil time.Time
 }
 
@@ -32,40 +35,99 @@ type terms struct {
 	outputToken common.Address
 	input       *big.Int
 	minimum     *big.Int
+	exchange    exchangePolicy
 }
 
-func (c *Client) Quote(ctx context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (quote Quote, err error) {
+// Quotes returns all validated routes in descending minimum order, breaking ties by configuration.
+func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (quotes []Quote, err error) {
 	ctx, end := tracer.Start(ctx, "rfq.lifi.quote")
 	defer func() { end(err) }()
 	if amount == nil || amount.Sign() <= 0 || amount.BitLen() > 256 {
-		return Quote{}, errors.Errorf("LI.FI input amount %v is not a positive uint256", amount)
+		return nil, errors.Errorf("LI.FI input amount %v is not a positive uint256", amount)
 	}
 	if err := ValidateMaxSlippageBps(maxSlippage); err != nil {
-		return Quote{}, err
+		return nil, err
 	}
-	requested := c.now()
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	deadline := c.now().Add(c.routeTTL)
+	requests, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	chain := strconv.Itoa(ethereumMainnet)
-	req := c.api.DefaultAPI.V1QuoteGet(ctx).FromChain(chain).ToChain(chain).
-		FromToken(from.Hex()).ToToken(to.Hex()).FromAmount(amount.String()).
-		FromAddress(c.executor.Hex()).ToAddress(c.executor.Hex()).
-		SlippageScope("route").AllowExchanges([]string{c.exchange})
 	limit := int64(maxRouteSlippageBps)
 	if maxSlippage != nil {
 		limit = *maxSlippage
+	}
+	var apiKey string
+	if c.apiKeyEnv != "" {
+		apiKey = os.Getenv(c.apiKeyEnv)
+		if apiKey == "" {
+			return nil, errors.Errorf("LI.FI API key env %q is empty", c.apiKeyEnv)
+		}
+	}
+	chain := strconv.Itoa(ethereumMainnet)
+	req := c.api.DefaultAPI.V1QuoteGet(requests).FromChain(chain).ToChain(chain).
+		FromToken(from.Hex()).ToToken(to.Hex()).FromAmount(amount.String()).
+		FromAddress(c.executor.Hex()).ToAddress(c.executor.Hex()).SlippageScope("route")
+	if maxSlippage != nil {
 		req = req.Slippage(float32(limit) / basisPoints)
 	}
 	if c.integrator != "" {
 		req = req.Integrator(c.integrator)
 	}
-	if c.apiKeyEnv != "" {
-		key := os.Getenv(c.apiKeyEnv)
-		if key == "" {
-			return Quote{}, errors.Errorf("LI.FI API key env %q is empty", c.apiKeyEnv)
-		}
-		req = req.XLifiApiKey(key)
+	if apiKey != "" {
+		req = req.XLifiApiKey(apiKey)
 	}
+	route := terms{inputToken: from, outputToken: to, input: amount}
+	quotes, err = c.quoteExchanges(requests, req, route, limit)
+	if ctx.Err() != nil {
+		return nil, errors.Errorf("LI.FI quote canceled: %w", ctx.Err())
+	}
+	if err != nil {
+		return nil, err
+	}
+	if now := c.now(); !now.Before(deadline) {
+		return nil, errors.Errorf("LI.FI route expired at %s before selection at %s", deadline.UTC(), now.UTC())
+	}
+	for i := range quotes {
+		quotes[i].ValidUntil = deadline
+	}
+	return quotes, nil
+}
+
+func (c *Client) quoteExchanges(ctx context.Context, req lifirouting.ApiV1QuoteGetRequest, route terms, limit int64) ([]Quote, error) {
+	type result struct {
+		quote Quote
+		err   error
+	}
+	results := make([]result, len(c.exchanges))
+	var group sync.WaitGroup
+	for i, policy := range c.exchanges {
+		group.Go(func() {
+			candidate := route
+			candidate.exchange = policy
+			quote, err := c.quoteExchange(ctx, req.AllowExchanges([]string{policy.name}), candidate, limit)
+			results[i] = result{quote: quote, err: err}
+		})
+	}
+	group.Wait()
+
+	quotes := make([]Quote, 0, len(results))
+	var failures []error
+	for i, result := range results {
+		if result.err != nil {
+			reason := errors.Errorf("%s: %w", c.exchanges[i].name, result.err)
+			observability.Log(ctx).V(1).Info("declining LI.FI exchange", "exchange", c.exchanges[i].name, "reason", result.err.Error())
+			failures = append(failures, reason)
+			continue
+		}
+		quotes = append(quotes, result.quote)
+	}
+	if len(quotes) == 0 {
+		return nil, errors.Errorf("no valid atomic LI.FI route: %w", errors.Join(failures...))
+	}
+	slices.SortStableFunc(quotes, func(a, b Quote) int { return b.Minimum.Cmp(a.Minimum) })
+	return quotes, nil
+}
+
+func (c *Client) quoteExchange(ctx context.Context, req lifirouting.ApiV1QuoteGetRequest, route terms, limit int64) (Quote, error) {
 	step, resp, err := req.Execute()
 	if resp != nil && resp.Body != nil {
 		defer func() { _ = resp.Body.Close() }()
@@ -79,11 +141,6 @@ func (c *Client) Quote(ctx context.Context, from, to common.Address, amount *big
 		}
 		return Quote{}, errors.Errorf("LI.FI route request: %w", err)
 	}
-	deadline := requested.Add(c.routeTTL)
-	if now := c.now(); !now.Before(deadline) {
-		return Quote{}, errors.Errorf("LI.FI route expired at %s before validation at %s", deadline.UTC(), now.UTC())
-	}
-	route := terms{inputToken: from, outputToken: to, input: amount}
 	minimum, err := c.validateQuote(step, route, limit)
 	if err != nil {
 		return Quote{}, err
@@ -93,15 +150,15 @@ func (c *Client) Quote(ctx context.Context, from, to common.Address, amount *big
 	if err != nil {
 		return Quote{}, err
 	}
-	return Quote{Router: c.router, Data: data, Minimum: minimum, Slippage: step.RouteSlippage.Slippage, ValidUntil: deadline}, nil
+	return Quote{Router: c.router, Data: data, Minimum: minimum, Slippage: step.RouteSlippage.Slippage, Exchange: route.exchange.name}, nil
 }
 
 func (c *Client) validateQuote(step *lifirouting.Step, route terms, limit int64) (*big.Int, error) {
 	if step == nil || step.Type != "lifi" || step.Estimate == nil || step.RouteSlippage == nil {
 		return nil, errors.New("LI.FI response lacks a routing step, estimate or atomic slippage commitment")
 	}
-	if step.Tool != c.exchange {
-		return nil, errors.Errorf("LI.FI exchange %q differs from configured %q", step.Tool, c.exchange)
+	if step.Tool != route.exchange.name {
+		return nil, errors.Errorf("LI.FI exchange %q differs from configured %q", step.Tool, route.exchange.name)
 	}
 	action := &step.Action
 	switch {

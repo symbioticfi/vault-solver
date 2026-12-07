@@ -1,6 +1,7 @@
 package rfq
 
 import (
+	"bytes"
 	"context"
 	"math/big"
 	"testing"
@@ -20,6 +21,7 @@ var (
 
 type fixtureRouting struct {
 	route       lifiroute.Quote
+	routes      []lifiroute.Quote
 	err         error
 	sizes       []*big.Int
 	maxSlippage []*int64
@@ -29,13 +31,16 @@ func (*fixtureRouting) Settlement(in, out common.Address) (common.Address, bool)
 	return tOut, in == tIn && out == testDestination
 }
 
-func (f *fixtureRouting) Quote(_ context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (lifiroute.Quote, error) {
+func (f *fixtureRouting) Quotes(_ context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) ([]lifiroute.Quote, error) {
 	if from != tOut || to != testDestination {
-		return lifiroute.Quote{}, errors.Errorf("unexpected route %s -> %s", from, to)
+		return nil, errors.Errorf("unexpected route %s -> %s", from, to)
 	}
 	f.sizes = append(f.sizes, new(big.Int).Set(amount))
 	f.maxSlippage = append(f.maxSlippage, maxSlippage)
-	return f.route, f.err
+	if f.err != nil || f.routes != nil {
+		return f.routes, f.err
+	}
+	return []lifiroute.Quote{f.route}, nil
 }
 
 func TestComposedQuotePreservesFinalToken(t *testing.T) {
@@ -149,5 +154,47 @@ func TestComposedFillRequotesAndUsesFinalSignedAmount(t *testing.T) {
 				t.Fatal("composed fill did not append conversion calls to executorData")
 			}
 		})
+	}
+}
+
+func TestComposedFillFallsBackBeforeSending(t *testing.T) {
+	st, be := fillFixtures(t)
+	tx := &fakeTxm{result: confirmedTxResult()}
+	e := newExec(t, st, be, tx)
+	order := sampleOrder()
+	order.Outputs[0].Token = testDestination
+	order.Request.Outputs[0].Token = testDestination
+	raw, err := orderTupleArgs.Pack(order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	be.executable.EncodedOrder = strPtr(hexutil.Encode(raw))
+	be.executable.Outputs[0].Token = testDestination.Hex()
+
+	topData, fallbackData := []byte("top route payload"), []byte("fallback route payload")
+	expiry := time.Now().Add(10 * time.Second)
+	e.now = time.Now
+	e.reader.(*fakeRecoveryReader).chainTime = time.Now()
+	e.routing = &fixtureRouting{routes: []lifiroute.Quote{
+		{Router: testRouter, Data: topData, Minimum: big.NewInt(920000), ValidUntil: expiry, Exchange: "top"},
+		{Router: testRouter, Data: fallbackData, Minimum: big.NewInt(910000), ValidUntil: expiry, Exchange: "fallback"},
+		{Router: testRouter, Data: []byte("under floor payload"), Minimum: big.NewInt(899999), ValidUntil: expiry, Exchange: "under"},
+	}}
+	var simulations int
+	e.simulateFill = func(_ context.Context, data []byte) error {
+		simulations++
+		switch {
+		case simulations == 1 && bytes.Contains(data, topData):
+			return errors.New("top route reverts in a full Executor call")
+		case simulations == 2 && bytes.Contains(data, fallbackData):
+			return nil
+		default:
+			t.Fatalf("simulation %d did not use the expected route", simulations)
+			return nil
+		}
+	}
+	syncCycle(t.Context(), e)
+	if simulations != 2 || tx.calls != 1 || !bytes.Contains(tx.lastReq.Data, fallbackData) {
+		t.Fatalf("simulations %d, sends %d, submitted fallback route %t", simulations, tx.calls, bytes.Contains(tx.lastReq.Data, fallbackData))
 	}
 }

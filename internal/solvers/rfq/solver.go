@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
 	"github.com/go-logr/logr"
@@ -91,6 +92,16 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	}
 	if routing != nil {
 		quotes.routing, exec.routing = routing, routing
+		if !cfg.QuoteOnly {
+			from := deps.Signer.Address()
+			timeout := time.Duration(cfg.LIFIRouting.TimeoutMS) * time.Millisecond
+			exec.simulateFill = func(ctx context.Context, data []byte) error {
+				ctx, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
+				_, err := deps.Chain.CallContract(ctx, ethereum.CallMsg{From: from, To: &cfg.Executor, Data: data}, nil)
+				return revertDecoder.Explain(err)
+			}
+		}
 	}
 	quotes.resolveRoute = rdr.cachedQuoteRoute
 	exec.metrics = metrics

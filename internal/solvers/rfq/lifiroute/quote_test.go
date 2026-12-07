@@ -115,7 +115,7 @@ func TestExecutableQuote(t *testing.T) {
 				return now.Add(test.delay)
 			}
 
-			quote, err := client.Quote(t.Context(), settlement, common.HexToAddress(destinationTest), big.NewInt(5090000000), test.maxSlippage)
+			routes, err := client.Quotes(t.Context(), settlement, common.HexToAddress(destinationTest), big.NewInt(5090000000), test.maxSlippage)
 			if test.want != "" {
 				if err == nil || !strings.Contains(err.Error(), test.want) {
 					t.Fatalf("quote error = %v, want %q", err, test.want)
@@ -123,6 +123,9 @@ func TestExecutableQuote(t *testing.T) {
 				return
 			}
 			mustNoError(t, err)
+			mustEqual(t, 1, len(routes))
+			quote := routes[0]
+			mustEqual(t, "paraswap", quote.Exchange)
 			mustEqual(t, "5054608483", quote.Minimum.String())
 			mustEqual(t, test.applied, quote.Slippage)
 			mustEqual(t, common.HexToAddress(routerTest), quote.Router)

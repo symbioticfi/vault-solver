@@ -74,6 +74,7 @@ type executionService struct {
 	strategy          types.Strategy
 	strategyName      string // registry key, reported as the strategy.name span attribute
 	routing           settlementRouting
+	simulateFill      func(context.Context, []byte) error
 	txm               txSender
 	metrics           *rfqMetrics
 	orderPollObserver *observability.OperationObserver
@@ -651,17 +652,23 @@ func (e *executionService) buildFillCalldata(
 		backendErrorLogger(observability.Log(ctx), err).Error(err, "resolve discounts (will retry)")
 		return fillCalldata{}, false
 	}
-	calls, routeValidUntil, err := e.fillConversion(buildCtx, order, selected, exec.maxSlippageBps)
-	if err != nil {
-		logConversionRetry(ctx, err)
-		err = nil // a fresh route can still satisfy the signed terms on a later poll
-		return fillCalldata{}, false
+	encode := func(calls []executorCall) ([]byte, error) {
+		return encodeFill(order, exec.signature, swaps, discountSwaps, calls...)
 	}
-	calldata, err := encodeFill(order, exec.signature, swaps, discountSwaps, calls...)
-	if err != nil {
+	var calldata []byte
+	var routeValidUntil time.Time
+	if settlement, composed := settlementToken(e.routing, order.Request.TokenIn, order.Outputs[0].Token); composed {
+		calldata, routeValidUntil, err = e.fillConversion(buildCtx, order, selected, settlement, exec.maxSlippageBps, encode)
+		if err != nil {
+			logConversionRetry(ctx, err)
+			err = nil // a fresh route can still satisfy the signed terms on a later poll
+			return fillCalldata{}, false
+		}
+	} else if calldata, err = encode(nil); err != nil {
 		e.fail(ctx, orderID, "encode fill: "+err.Error())
 		return fillCalldata{}, false
 	}
+
 	return fillCalldata{calldata: calldata, discountValidUntil: discountValidUntil, routeValidUntil: routeValidUntil}, true
 }
 

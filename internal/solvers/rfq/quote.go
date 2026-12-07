@@ -204,10 +204,13 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	amountOut := out.QuotedAmountOut
 	var conversion *quoteConversion
 	if composed {
-		route, err := qs.routing.Quote(ctx, settlement, final, amountOut, q.MaxSlippageBps)
+		routes, err := qs.routing.Quotes(ctx, settlement, final, amountOut, q.MaxSlippageBps)
 		if err != nil {
 			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "no executable settlement conversion", err.Error()), nil
 		}
+		route := routes[0]
+		observability.Log(ctx).V(1).Info("selected atomic LI.FI quote", "exchange", route.Exchange, "quoteId", q.QuoteID,
+			"settlementToken", settlement.Hex(), "settlementAmount", amountOut.String(), "minimumAmountOut", route.Minimum.String())
 		amountOut = route.Minimum
 		conversion = &quoteConversion{Provider: "lifi", SettlementToken: lowerAddr(settlement), Slippage: route.Slippage}
 	}
