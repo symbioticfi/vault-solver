@@ -72,6 +72,29 @@ solvers:
       #              adapter; `adapters` is optional (extra permissioned recovery inventory).
       solverMode: external
 
+      # Optional atomic ERC-20 destination routing. This example is for the hosted KPK native
+      # Executor (0x62A619CFFCcd9fFa4D5748d32b5033c375Df895E) in internal mode with the default
+      # strategy. Enable the same triple on the backend for this solver.
+      # Change quoteTimeoutMs above to 3000 when enabling it. Coordinate with the backend
+      # RFQ_SOLVER_TIMEOUT_MS (e.g. 3500) and use an auction budget that covers that timeout.
+      # lifiRouting:
+      #   url: https://li.quest
+      #   apiKeyEnv: LIFI_ROUTING_API_KEY # optional; only the variable NAME belongs in YAML
+      #   router: "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE"
+      #   feeForwarder: "0xDe2b920506EE931a6A2ABDF566526220214FBbAE"
+      #   exchange: paraswap
+      #   swapTarget: "0x6A000F20005980200259B80c5102003040001068"
+      #   swapSpender: "0x6A000F20005980200259B80c5102003040001068"
+      #   swapSelector: "0xe3ead59e"
+      #   slippageBps: 50
+      #   quoteBufferBps: 15
+      #   timeoutMs: 2500
+      #   routeTtlMs: 30000
+      #   pairs:
+      #     - tokenIn: "0x238a700eD6165261Cf8b2e544ba797BC11e466Ba" # mF-ONE
+      #       settlementToken: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" # USDC
+      #       tokenOut: "0xdAC17F958D2ee523a2206206994597C13D831ec7" # USDT
+
       # tokensToQuote scopes which input tokens the filler will quote, evaluated against
       # permissionedTokens. Values: "all" (default) | "permissioned" (only tokens in the list below) |
       # "permissionless" (only tokens NOT in the list). Often set per instance via env.

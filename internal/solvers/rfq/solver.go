@@ -17,6 +17,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	merklerfq "github.com/symbioticfi/vault-solver/internal/solvers/merkle/rfq"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"gopkg.in/yaml.v3"
 
@@ -84,6 +85,13 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	quotes, exec := buildServices(
 		cfg, chainID, st, rdr, deps.TxManager, deps.TxManager.Available, quoteStrategy, log,
 	)
+	routing, err := lifiroute.New(cfg.LIFIRouting, cfg.Executor, chainID)
+	if err != nil {
+		return nil, errors.Errorf("rfq lifiRouting: %w", err)
+	}
+	if routing != nil {
+		quotes.routing, exec.routing = routing, routing
+	}
 	quotes.resolveRoute = rdr.cachedQuoteRoute
 	exec.metrics = metrics
 	if metrics != nil {

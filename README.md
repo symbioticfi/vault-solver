@@ -113,13 +113,34 @@ own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts
 must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted by the owner).
 `backendSharedSecretEnv` names the environment variable used to verify the `x-rfq-shared-secret`
 header on `POST /quote`. Set it to `"internal"` when the quote port is restricted by private network policy.
-Native mode uses the deployed Executor callback that executes its swap arrays;
-extra callback calls remain empty. Native fills size and validate each leg at the adapter's
+Native mode uses the deployed Executor callback that executes its swap arrays before any configured
+conversion calls. Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
 the available capacity. Strategy quote declines include their reason in the solver logs.
 Merkle mode uses the generic-call Executor and
 encodes its recipe calls explicitly. Keep each deployment on its matching mode;
 upgrading the solver does not require replacing native adapters or Executors.
+On Ethereum mainnet, a native internal solver using the default strategy can enable
+`lifiRouting` for configured RWA, settlement, and destination token triples. The
+first supported configuration is mF-ONE → USDC → USDT for the hosted KPK solver.
+The backend must enable the same triple for this solver. Direct USDC quotes use
+the existing Liquid Lane path. The composed quote is priced from the Liquid Lane
+payout and LI.FI's atomic final-token minimum, with an additional quote buffer
+for the time between signing and execution.
+
+The Executor receives the settlement token, then uses an exact allowance and a
+configured LI.FI route to convert it to the order's final token. The Reactor
+delivers the signed output in the same transaction. An order requires sell-token
+allowance to the Reactor before signing. The solver obtains a fresh route for
+every fill attempt and checks its minimum against the signed output. If the route
+is unavailable, stale, or below that output, the solver retries while the order
+remains open and unexpired. A revert rolls back the redemption and conversion.
+
+Set `lifiRouting.timeoutMs` below `quoteTimeoutMs` and raise the backend solver
+timeout above both. The [annotated configuration](config/rfq.example.yaml) shows
+a 2500 ms LI.FI request budget, 3000 ms solver quote budget and 3500 ms backend
+budget. The backend's overall auction budget must also cover the solver timeout.
+
 External mode also fails startup unless that executor has direct `owner`/`marketMaker`/`isFiller`
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,
 and underlying authorization error.

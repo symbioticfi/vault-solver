@@ -1,0 +1,1764 @@
+openapi: 3.0.2
+info:
+  title: LI.FI API
+  version: 1.0.0
+  description: >-
+    LI.FI provides the best cross-chain swap across all liquidity pools and
+    bridges.
+servers:
+  - url: https://li.quest
+    description: LI.FI Production Environment
+  - url: https://staging.li.quest
+    description: LI.FI Staging Environment
+security: []
+paths:
+  /v1/quote:
+    get:
+      summary: Get a quote for a token transfer
+      description: >-
+        This endpoint can be used to request a quote for a transfer of one token
+        to another, cross chain or not.
+
+        The endpoint returns a `Step` object which contains information about
+        the estimated result as well as a `transactionRequest` which can
+        directly be sent to your wallet.
+
+        The estimated result can be found inside the `estimate`, containing the
+        estimated `toAmount` of the requested `Token` and the `toAmountMin`,
+        which is the guaranteed minimum value that the transfer will yield
+        including slippage.
+
+        If you want to learn more about how to use this endpoint please have a
+        look at our
+        [guide](/introduction/user-flows-and-examples/requesting-route-fetching-quote).
+      parameters:
+        - example: DAI
+          name: fromChain
+          description: The sending chain. Can be the chain id or chain key
+          schema:
+            type: string
+          in: query
+          required: true
+        - example: POL
+          name: toChain
+          description: The receiving chain. Can be the chain id or chain key
+          schema:
+            type: string
+          in: query
+          required: true
+        - example: '0x4ecaba5870353805a9f068101a40e0f32ed605c6'
+          name: fromToken
+          description: >-
+            The token that should be transferred. Can be the address or the
+            symbol
+          schema:
+            type: string
+          in: query
+          required: true
+        - example: '0x2791bca1f2de4661ed88a30c99a7a9449aa84174'
+          name: toToken
+          description: >-
+            The token that should be transferred to. Can be the address or the
+            symbol
+          schema:
+            type: string
+          in: query
+          required: true
+        - example: '0x552008c0f6870c2f77e5cC1d2eb9bdff03e30Ea0'
+          name: fromAddress
+          description: The sending wallet address
+          schema:
+            type: string
+          in: query
+          required: true
+        - example: '0x552008c0f6870c2f77e5cC1d2eb9bdff03e30Ea0'
+          name: toAddress
+          description: >-
+            The receiving wallet address. If none is provided, the fromAddress
+            will be used
+          schema:
+            type: string
+          in: query
+          required: false
+        - example: '1000000'
+          name: fromAmount
+          description: >-
+            The amount that should be sent including all decimals (e.g. 1000000
+            for 1 USDC (6 decimals))
+          schema:
+            type: string
+          in: query
+          required: true
+        - name: order
+          description: >-
+            Which kind of route should be preferred **FASTEST**: This sorting
+            criterion prioritizes routes with the shortest estimated execution
+            time. Users who value speed and want their transactions to be
+            completed as quickly as possible should choose the fastest routes.
+            **CHEAPEST**: This criterion focuses on minimizing the cost of the
+            transaction, whether in token amount or USD amount (USD amount minus
+            gas cost). Users looking for the most economical option should
+            choose the cheapest routes.
+          schema:
+            enum:
+              - FASTEST
+              - CHEAPEST
+            type: string
+          in: query
+        - example: 0.005
+          name: slippage
+          description: >-
+            The maximum allowed slippage for the transaction as a decimal value.
+            0.005 represents 0.5%.
+          schema:
+            maximum: 1
+            minimum: 0
+            type: number
+          in: query
+        - example: route
+          name: slippageScope
+          description: >-
+            Scope of `slippage`. `step` (default, same as omitted): `slippage`
+            applies to every step and `toAmountMin` combines the steps'
+            minimums. `route`: `slippage` is the budget for the whole route,
+            `toAmountMin` is one floor, `ceil(expected output × (1 −
+            slippage))`, that the returned transaction enforces, and the
+            response carries a `routeSlippage` commitment. Supported for EVM
+            routes with at most one swap: a swap on one chain, or a bridge that
+            delivers to the recipient with or without one swap before it. Other
+            routes are refused with `ROUTE_SLIPPAGE_UNSUPPORTED` instead of
+            falling back to step scope. When `slippage` is omitted, the budget
+            is the default slippage. See [Route-wide
+            Slippage](/guides/route-wide-slippage).
+          schema:
+            enum:
+              - step
+              - route
+            type: string
+          in: query
+        - example: fee-demo
+          name: integrator
+          description: >-
+            A string containing tracking information about the integrator of the
+            API
+          schema:
+            type: string
+          in: query
+        - example: 0.02
+          name: fee
+          description: >-
+            The percent of the integrator's fee that is taken from every
+            transaction. 0.02 represents 2%. The maximum fee amount should be
+            less than 100%.
+          schema:
+            maximum: 1
+            exclusiveMaximum: true
+            minimum: 0
+            type: number
+          in: query
+        - name: distributionFees
+          description: >-
+            Optional array of partner-specified fee distributions. Each entry
+            transfers its `percentage` of the source `fromAmount` to the
+            `receiver` address in parallel with the integrator fee and any
+            intermediary carve-out. On GET quote endpoints, encode entries with
+            indexed query keys (`distributionFees[0][receiver]`,
+            `distributionFees[0][percentage]`); a JSON string in a single query
+            parameter is rejected with a validation error. OpenAPI 3.0 does not
+            define serialization for nested arrays of objects, so generated
+            clients and API consoles must construct these indexed keys
+            explicitly instead of using the default query serialization. On EVM
+            and Tron this requires FeeForwarder on the source chain (legacy
+            FeeCollector chains are rejected); on Solana each receiver is paid
+            with its own transfer instruction and at most 2 entries are
+            accepted. The `receiver` form must match the source chain:
+            0x-prefixed hex on EVM/Tron, base58 on Solana. Limits: 1..10
+            entries, each `percentage` in (0, 0.5); total of all distribution
+            percentages plus the integrator `fee` must be strictly less than 1.
+            Receivers are sanctions-screened at transaction-build time. On
+            Solana swap-and-bridge routes the percentages apply to the swap
+            output in the intermediate token.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 10
+            items:
+              $ref: '#/components/schemas/DistributionFeeEntry'
+          in: query
+        - name: referrer
+          description: >-
+            A string containing tracking information about the referrer of the
+            integrator
+          schema:
+            type: string
+          in: query
+          required: false
+        - example: hop,cbridge
+          name: allowBridges
+          description: >-
+            List of bridges that are allowed for this transaction. Retrieve the
+            current catalog from the `/v1/tools` endpoint. Also values `all`,
+            `none`, `default` and `[]` are acceptable and mean all tools of the
+            current type (`all`), no tools (for `none` and `[]` cases) and
+            default tool's settings on the current stage.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/QuoteBridgesEnum'
+          in: query
+        - name: allowExchanges
+          description: >-
+            List of exchanges that are allowed for this transaction. Retrieve
+            the current catalog from the `/v1/tools` endpoint. Also values
+            `all`, `none`, `default` and `[]` are acceptable and mean all tools
+            of the current type (`all`), no tools (for `none` and `[]` cases)
+            and default tool's settings on the current stage.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/QuoteExchangesEnum'
+          in: query
+        - example: relay
+          name: denyBridges
+          description: >-
+            List of bridges that are not allowed for this transaction. Retrieve
+            the current catalog from the `/v1/tools` endpoint. Also values
+            `all`, `none`, `default` and `[]` are acceptable and mean all tools
+            of the current type (`all`), no tools (for `none` and `[]` cases)
+            and default tool's settings on the current stage.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/QuoteBridgesEnum'
+          in: query
+        - name: denyExchanges
+          description: >-
+            List of exchanges that are not allowed for this transaction.
+            Retrieve the current catalog from the `/v1/tools` endpoint. Also
+            values `all`, `none`, `default` and `[]` are acceptable and mean all
+            tools of the current type (`all`), no tools (for `none` and `[]`
+            cases) and default tool's settings on the current stage.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/QuoteExchangesEnum'
+          in: query
+        - example: '0xd0b53D9277642d899DF5C87A3966A349A798F224'
+          name: denyPools
+          description: >-
+            One to 100 AMM pool or Solana venue identifiers to exclude from
+            routing. Repeat the query parameter for multiple entries. Each entry
+            is a non-zero Uniswap V2/V3 pool address (`0x` + 40 hex), a Uniswap
+            V4 composite `<poolManagerAddress>-<poolId>` where `poolId` is a
+            32-byte hex string (`0x` + 64 hex), or a Solana venue program ID
+            (base58), which excludes every pool of that venue. Identifiers of
+            other chains are rejected; individual Solana pool addresses are not
+            supported. Only some exchanges can exclude pools: EVM pool entries
+            restrict swaps on every chain except Solana to the `fly` exchange,
+            and Solana program IDs restrict swaps on Solana to `jupiter`,
+            `titan` and `okx`. Swaps on a chain with no matching entries are not
+            restricted.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items:
+              type: string
+          in: query
+        - name: preferBridges
+          description: >-
+            List of bridges that should be preferred for this transaction.
+            Retrieve the current catalog from the `/v1/tools` endpoint. Also
+            values `all`, `none`, `default` and `[]` are acceptable and mean all
+            tools of the current type (`all`), no tools (for `none` and `[]`
+            cases) and default tool's settings on the current stage.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/QuoteBridgesEnum'
+          in: query
+        - name: preferExchanges
+          description: >-
+            List of exchanges that should be preferred for this transaction.
+            Retrieve the current catalog from the `/v1/tools` endpoint. Also
+            values `all`, `none`, `default` and `[]` are acceptable and mean all
+            tools of the current type (`all`), no tools (for `none` and `[]`
+            cases) and default tool's settings on the current stage.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/QuoteExchangesEnum'
+          in: query
+        - name: allowDestinationCall
+          description: >-
+            Whether swaps or other contract calls should be allowed as part of
+            the destination transaction of a bridge transfer. Separate swap
+            transactions on the destination chain are not affected by this flag.
+            By default, parameter is `true`.
+          schema:
+            type: boolean
+          in: query
+        - name: fromAmountForGas
+          description: The amount of the token to convert to gas on the destination side.
+          schema:
+            type: string
+          in: query
+          required: false
+        - name: maxPriceImpact
+          description: >-
+            The price impact threshold above which routes are hidden. As an
+            example, one should specify 0.15 (15%) to hide routes with more than
+            15% price impact. The default is 10%.
+          schema:
+            type: number
+          in: query
+        - name: swapStepTimingStrategies
+          description: >-
+            Timing setting to wait for a certain amount of swap rates. In the
+            format
+            `minWaitTime-${minWaitTimeMs}-${startingExpectedResults}-${reduceEveryMs}`.
+            Please check [docs.li.fi](https://docs.li.fi) for more details.
+          schema:
+            type: array
+            items:
+              type: string
+              example: minWaitTime-600-4-300
+          in: query
+          required: false
+        - name: routeTimingStrategies
+          description: >-
+            Timing setting to wait for a certain amount of routes to be
+            generated before chosing the best one. In the format
+            `minWaitTime-${minWaitTimeMs}-${startingExpectedResults}-${reduceEveryMs}`.
+            Please check [docs.li.fi](https://docs.li.fi) for more details.
+          schema:
+            type: array
+            items:
+              type: string
+              example: minWaitTime-600-4-300
+          in: query
+          required: false
+        - name: skipSimulation
+          description: >-
+            Skips the EVM step simulation of the generated transaction. Honoured
+            only for integrators configured by LI.FI; for every other caller it
+            is accepted for backward compatibility and ignored (the transaction
+            is simulated as usual). When honoured, the gas limit comes from the
+            tool estimate, a transaction that would revert is not rejected, and
+            the step carries `stepSimulation.status: not-attempted` with
+            `disabledReason: skip_requested`.
+          deprecated: true
+          schema:
+            type: boolean
+          in: query
+          required: false
+        - name: preset
+          description: >-
+            Pre-configured routing optimization preset. The preset value
+            `stablecoin` is supported for requesting swap and/or bridging
+            operations involving stablecoin tokens. Each preset provides
+            optimized default settings for slippage, price impact, and tool
+            preferences that can be overridden by custom configuration
+            parameters set in the request.
+          schema:
+            type: string
+            pattern: ^[a-zA-Z0-9-_]+$
+            minLength: 1
+            maxLength: 50
+          in: query
+          required: false
+          example: stablecoin
+        - name: svmMaxSupportedTransactionVersion
+          description: >-
+            Maximum Solana transaction version the client can sign. Defaults to
+            0; omission or null uses v0. Set to 1 to allow V1 where enabled for
+            the environment. Jito requests always use v0. Size overflow may fall
+            back to v0. Read transactionRequest.svmTransactionVersion for the
+            version actually built. Ignored for source chains other than Solana.
+          schema:
+            type: number
+            enum:
+              - 0
+              - 1
+            default: 0
+            nullable: true
+          in: query
+          required: false
+        - name: svmPriorityFeeLevel
+          description: Priority fee level for Solana Virtual Machine (SVM) transactions.
+          schema:
+            enum:
+              - NORMAL
+              - FAST
+              - ULTRA
+            type: string
+          in: query
+          required: false
+        - name: x-lifi-api-key
+          description: >-
+            Authentication header, register in the LI.FI Partner Portal
+            (https://portal.li.fi/ ) to get your API Key.
+          schema:
+            type: string
+          in: header
+      responses:
+        '200':
+          $ref: '#/components/responses/StepResponse'
+        '400':
+          $ref: '#/components/responses/InvalidQuoteRequest'
+        '404':
+          $ref: '#/components/responses/QuoteNotFound'
+components:
+  schemas:
+    DistributionFeeEntry:
+      title: Root Type for DistributionFeeEntry
+      description: >-
+        Partner-specified fee distribution entry. The `percentage` of the
+        original `fromAmount` is transferred to `receiver` in parallel with the
+        integrator fee and any intermediary carve-out — via the FeeForwarder
+        contract on EVM/Tron, as a dedicated transfer instruction on Solana. On
+        Solana swap-and-bridge routes, the percentage applies to the swap output
+        in the intermediate token instead of fromAmount.
+      required:
+        - percentage
+        - receiver
+      type: object
+      properties:
+        percentage:
+          description: >-
+            Fraction of the source token's `fromAmount` to transfer to the
+            receiver (on Solana swap-and-bridge routes, use the swap output in
+            the intermediate token instead). Must be greater than 0 and strictly
+            less than 0.5 per entry; the total of all distributionFees
+            percentages plus the integrator `fee` must remain strictly less than
+            1.
+          format: double
+          maximum: 0.5
+          exclusiveMaximum: true
+          minimum: 0
+          exclusiveMinimum: true
+          type: number
+        receiver:
+          description: >-
+            Recipient address in the form of the source chain: 20-byte
+            0x-prefixed hex on EVM/Tron (all-lowercase or a valid EIP-55
+            checksum), base58 public key on Solana. A receiver whose form does
+            not match the source chain is rejected.
+          type: string
+          pattern: ^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$
+    QuoteBridgesEnum:
+      type: string
+      description: >-
+        Bridge tool identifier or keyword. Retrieve current bridge keys from the
+        `/v1/tools` endpoint. Supported keywords: `all`, `none`, `default`,
+        `[]`.
+    QuoteExchangesEnum:
+      type: string
+      description: >-
+        Exchange tool identifier or keyword. Retrieve current exchange keys from
+        the `/v1/tools` endpoint. Supported keywords: `all`, `none`, `default`,
+        `[]`.
+    Step:
+      title: Root Type for Step
+      description: Object that represents one step of a `Route`
+      required:
+        - id
+        - action
+        - tool
+        - type
+      type: object
+      properties:
+        id:
+          description: Unique identifier of the step
+          type: string
+        type:
+          description: >-
+            The type of the step. `swap` executes a DEX swap on a single chain,
+            `cross` bridges assets between chains, `lifi` runs LiFi's internal
+            multi-action logic, and `protocol` represents protocol-level actions
+            such as fee collection or vault interactions executed inside LiFi
+            managed contracts.
+          enum:
+            - swap
+            - cross
+            - lifi
+            - protocol
+          type: string
+        tool:
+          description: The tool used for this step. E.g. `relay`
+          type: string
+        toolDetails:
+          description: The details of the tool used for this step. E.g. `relay`
+          type: object
+          properties:
+            key:
+              description: The tool key
+              type: string
+            name:
+              description: The tool name
+              type: string
+            logoURI:
+              description: The tool logo URL
+              type: string
+        action:
+          $ref: '#/components/schemas/Action'
+          description: The action of the step
+        estimate:
+          $ref: '#/components/schemas/Estimate'
+          description: The estimation for the step
+        routeSlippage:
+          $ref: '#/components/schemas/RouteSlippageCommitment'
+          description: >-
+            Present only when the route was requested with
+            `slippageScope=route`. The route-wide slippage commitment: post it
+            back unchanged with the step to `/v1/advanced/stepTransaction`.
+        integrator:
+          description: >-
+            A string containing tracking information about the integrator of the
+            API
+          type: string
+        includedSteps:
+          type: array
+          items:
+            $ref: '#/components/schemas/IncludedStep'
+        referrer:
+          description: >-
+            A string containing tracking information about the referrer of the
+            integrator
+          type: string
+        execution:
+          description: An objection containing status information about the execution
+        transactionRequest:
+          description: >-
+            An ether.js TransactionRequest that can be triggered using a wallet
+            provider.
+            (https://docs.ethers.io/v5/api/providers/types/#providers-TransactionRequest)
+            Solana responses also include svmTransactionVersion (0 or 1), the
+            version actually built. This may be lower than the requested
+            maximum.
+          type: object
+          properties:
+            svmTransactionVersion:
+              description: Solana transaction version actually built; Jito always uses 0.
+              type: number
+              enum:
+                - 0
+                - 1
+        stepSimulation:
+          $ref: '#/components/schemas/StepSimulationMeta'
+          description: >-
+            Metadata about step-level transaction simulation during
+            stepTransaction. Present on EVM and Solana stepTransaction responses
+            when the simulation runs (on EVM, when gas limits are resolved).
+      example:
+        id: '0x48f0a2f93b0d0a9dab992d07c46bca38516c945101e8f8e08ca42af05b9e6aa9'
+        type: cross
+        tool: relay
+        action:
+          fromChainId: 100
+          toChainId: 137
+          fromToken:
+            address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+            symbol: MIVA
+            decimals: 18
+            chainId: 100
+            name: Minerva Wallet SuperToken
+            coinKey: MIVA
+            priceUSD: '0.04547537276751318'
+            logoURI: ''
+          toToken:
+            address: '0xc0b2983a17573660053beeed6fdb1053107cf387'
+            symbol: MIVA
+            decimals: 18
+            chainId: 137
+            name: Minerva Wallet SuperToken
+            coinKey: MIVA
+            priceUSD: '0'
+            logoURI: ''
+          fromAmount: '1000000000000000000'
+          slippage: 0.003
+        estimate:
+          fromAmount: '1000000000000000000'
+          toAmount: '999500000000000000'
+          toAmountMin: '999500000000000000'
+          approvalAddress: '0x115909BDcbaB21954bEb4ab65FC2aBEE9866fa93'
+          feeCosts:
+            - name: Gas Fee
+              description: Covers gas expense for sending funds to user on receiving chain.
+              percentage: '0'
+              token:
+                address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                symbol: MIVA
+                decimals: 18
+                chainId: 100
+                name: Minerva Wallet SuperToken
+                coinKey: MIVA
+                priceUSD: '0.04547537276751318'
+                logoURI: ''
+              amount: '0'
+              amountUSD: '0.00'
+              included: true
+            - name: Relay Fee
+              description: Covers gas expense for claiming user funds on receiving chain.
+              percentage: '0'
+              token:
+                address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                symbol: MIVA
+                decimals: 18
+                chainId: 100
+                name: Minerva Wallet SuperToken
+                coinKey: MIVA
+                priceUSD: '0.04547537276751318'
+                logoURI: ''
+              amount: '0'
+              amountUSD: '0.00'
+              included: true
+            - name: Router Fee
+              description: Router service fee.
+              percentage: '0.0005'
+              token:
+                address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                symbol: MIVA
+                decimals: 18
+                chainId: 100
+                name: Minerva Wallet SuperToken
+                coinKey: MIVA
+                priceUSD: '0.04547537276751318'
+                logoURI: ''
+              amount: '500000000000000'
+              amountUSD: '0.00'
+              included: true
+          gasCosts:
+            - type: SEND
+              price: '1260000000'
+              estimate: '140000'
+              limit: '175000'
+              amount: '176400000000000'
+              amountUSD: '0.00'
+              token:
+                address: '0x0000000000000000000000000000000000000000'
+                symbol: xDai
+                decimals: 18
+                chainId: 100
+                name: xDai
+                coinKey: xDai
+                priceUSD: '1'
+                logoURI: >-
+                  https://static.debank.com/image/xdai_token/logo_url/xdai/1207e67652b691ef3bfe04f89f4b5362.png
+          data:
+            bid:
+              user: '0x53F68B2186E4a4aB4dD976eD32de68db45BA360b'
+              router: '0xeE2Ef40F688607CB23618d9312d62392786d13EB'
+              initiator: '0x53F68B2186E4a4aB4dD976eD32de68db45BA360b'
+              sendingChainId: 100
+              sendingAssetId: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+              amount: '1000000000000000000'
+              receivingChainId: 137
+              receivingAssetId: '0xc0b2983a17573660053beeed6fdb1053107cf387'
+              amountReceived: '999500000000000000'
+              receivingAddress: '0x10fBFF9b9450D3A2d9d1612d6dE3726fACD8809E'
+              transactionId: >-
+                0x48f0a2f93b0d0a9dab992d07c46bca38516c945101e8f8e08ca42af05b9e6aa9
+              expiry: 1643364189
+              callDataHash: >-
+                0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470
+              callTo: '0x0000000000000000000000000000000000000000'
+              encryptedCallData: 0x
+              sendingChainTxManagerAddress: '0x115909BDcbaB21954bEb4ab65FC2aBEE9866fa93'
+              receivingChainTxManagerAddress: '0x6090De2EC76eb1Dc3B5d632734415c93c44Fd113'
+              bidExpiry: 1643105290
+            gasFeeInReceivingToken: '0'
+            totalFee: '500000000000000'
+            metaTxRelayerFee: '0'
+            routerFee: '500000000000000'
+        integrator: fee-demo
+    UnavailableRoutes:
+      type: object
+      properties:
+        filteredOut:
+          description: >-
+            An object containing information about routes that were
+            intentionally filtered out.
+          type: array
+          items:
+            properties:
+              overallPath:
+                description: The complete representation of the attempted route.
+                type: string
+                example: 100:USDC-hop-137:USDC-137:USDC~137:SUSHI
+              reason:
+                description: Out best attempt at describing the failure.
+                type: string
+        failed:
+          description: An object containing information about failed routes.
+          type: array
+          items:
+            properties:
+              overallPath:
+                description: The complete representation of the attempted route.
+                type: string
+                example: 100:USDC-hop-137:USDC-137:USDC~137:SUSHI
+              subpaths:
+                description: An object with all subpaths that generated one or more errors
+                type: object
+                additionalProperties:
+                  $ref: '#/components/schemas/ToolError'
+    Action:
+      title: Root Type for Action
+      description: Object describing what happens in a `Step`
+      required:
+        - fromToken
+        - fromAmount
+        - fromChainId
+        - toChainId
+        - toToken
+      type: object
+      properties:
+        fromChainId:
+          format: number
+          description: The id of the chain where the transfer should start
+          type: number
+        fromAmount:
+          description: The amount that should be transferred including all decimals
+          type: string
+        fromToken:
+          $ref: '#/components/schemas/Token'
+          description: The sending token
+        toChainId:
+          format: number
+          description: The id of the chain where the transfer should end
+          type: number
+        toToken:
+          $ref: '#/components/schemas/Token'
+          description: The token that should be transferred to
+        slippage:
+          format: double
+          description: The maximum allowed slippage
+          type: number
+        fromAddress:
+          description: The sending wallet address
+          type: string
+        toAddress:
+          description: The receiving wallet address
+          type: string
+      example:
+        fromChainId: 100
+        fromAmount: '1000000000000000000'
+        fromToken:
+          address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+          symbol: MIVA
+          decimals: 18
+          chainId: 100
+          name: Minerva Wallet SuperToken
+          coinKey: MIVA
+          priceUSD: '0.0455272371751059'
+          logoURI: ''
+        toChainId: 137
+        toToken:
+          address: '0xc0b2983a17573660053beeed6fdb1053107cf387'
+          symbol: MIVA
+          decimals: 18
+          chainId: 137
+          name: Minerva Wallet SuperToken
+          coinKey: MIVA
+          priceUSD: '0'
+          logoURI: ''
+        slippage: 0.003
+    Estimate:
+      title: Root Type for Estimate
+      description: An estimate for the current transfer
+      required:
+        - fromAmount
+        - approvalAddress
+        - toAmount
+        - toAmountMin
+        - tool
+        - executionDuration
+      type: object
+      properties:
+        tool:
+          description: The tools that is being used for this step
+          type: string
+        fromAmount:
+          description: The amount that should be transferred including all decimals
+          type: string
+        fromAmountUSD:
+          description: The amount that should be transferred in USD equivalent
+          type: string
+        toAmount:
+          description: >-
+            The estimated resulting amount of the `toToken` including all
+            decimals
+          type: string
+        toAmountMin:
+          description: >-
+            The minimal outcome of the transfer including all decimals. It may
+            reflect applicable slippage and known fee-on-transfer tax
+            adjustments.
+          type: string
+        toAmountUSD:
+          description: The estimated resulting amount of the `toToken` in USD equivalent
+          type: string
+        approvalAddress:
+          description: The contract address for the approval
+          type: string
+        skipApproval:
+          description: >-
+            Optional flag indicating that this step needs no token approval,
+            because the executing contract moves funds under the authorization
+            already carried by the signed transaction or message.
+          type: boolean
+        feeCosts:
+          description: >-
+            Fees charged on the transfer. On a `lifi` step this array is the
+            concatenation of the fee costs of every entry in `includedSteps`, so
+            it already contains them. Do not add both together.
+          type: array
+          items:
+            $ref: '#/components/schemas/FeeCost'
+        gasCosts:
+          description: >-
+            Estimated network gas for the transfer. On a `lifi` step this is a
+            single estimate for the transaction that is actually submitted. It
+            aggregates raw gas costs from source-chain entries in
+            `includedSteps` and, for EVM transactions, adds estimated LI.FI
+            contract overhead. It may differ from and often exceed the sum of
+            the source-chain per-step entries. Raw destination-chain gas costs
+            are not added directly. Do not add the top-level and included-step
+            arrays together.
+          type: array
+          items:
+            $ref: '#/components/schemas/GasCost'
+        executionDuration:
+          description: The time needed to complete the following step
+          type: number
+        hops:
+          description: >-
+            Per-hop breakdown of a swap step, when the tool returns one. A flat
+            list: hops with the same `path` belong to one split path and run in
+            order. The last-hop `toAmount` of every path adds up to the step's
+            `toAmount`. Only set on swap entries of `includedSteps`, never on
+            the top-level estimate of a `lifi` step. Today only Soroswap
+            (Stellar) steps carry it.
+          type: array
+          items:
+            $ref: '#/components/schemas/EstimateHop'
+        data:
+          description: Arbitrary data that depends on the the used tool
+          type: object
+          properties:
+            bid:
+              type: object
+              properties:
+                user:
+                  type: string
+                router:
+                  type: string
+                initiator:
+                  type: string
+                sendingChainId:
+                  format: number
+                  type: number
+                sendingAssetId:
+                  type: string
+                amount:
+                  type: string
+                receivingChainId:
+                  format: number
+                  type: number
+                receivingAssetId:
+                  type: string
+                amountReceived:
+                  type: string
+                receivingAddress:
+                  type: string
+                transactionId:
+                  type: string
+                expiry:
+                  format: number
+                  type: number
+                callDataHash:
+                  type: string
+                callTo:
+                  type: string
+                encryptedCallData:
+                  type: string
+                sendingChainTxManagerAddress:
+                  type: string
+                receivingChainTxManagerAddress:
+                  type: string
+                bidExpiry:
+                  format: number
+                  type: number
+            bidSignature:
+              type: string
+            gasFeeInReceivingToken:
+              type: string
+            totalFee:
+              type: string
+            metaTxRelayerFee:
+              type: string
+            routerFee:
+              type: string
+      example:
+        tool: relaydepository
+        fromAmount: '50000000'
+        fromAmountUSD: '49.9789'
+        toAmount: '76673'
+        toAmountMin: '76290'
+        toAmountUSD: '50.0577'
+        executionDuration: 2
+        approvalAddress: '0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE'
+        feeCosts:
+          - name: LIFI Fixed Fee
+            description: Fixed LIFI fee, independent of any other fee
+            percentage: '0.0025'
+            token:
+              address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'
+              symbol: USDC
+              decimals: 6
+              chainId: 1
+              name: USD Coin
+              coinKey: USDC
+              priceUSD: '0.999578177'
+              logoURI: >-
+                https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png
+            amount: '125000'
+            amountUSD: '0.1249'
+            included: true
+          - name: Relayer Gas fee
+            description: Relay bridge gas fee
+            percentage: '0.0000'
+            token:
+              address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'
+              symbol: USDC
+              decimals: 6
+              chainId: 1
+              name: USD Coin
+              coinKey: USDC
+              priceUSD: '0.999578177'
+              logoURI: >-
+                https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png
+            amount: '1116'
+            amountUSD: '0.0011'
+            included: true
+          - name: Relayer Service fee
+            description: Relay bridge service fee
+            percentage: '0.0011'
+            token:
+              address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'
+              symbol: USDC
+              decimals: 6
+              chainId: 1
+              name: USD Coin
+              coinKey: USDC
+              priceUSD: '0.999578177'
+              logoURI: >-
+                https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png
+            amount: '53822'
+            amountUSD: '0.0538'
+            included: true
+        gasCosts:
+          - type: SEND
+            price: '128468782'
+            estimate: '459000'
+            limit: '596700'
+            amount: '58967170938000'
+            amountUSD: '0.1156'
+            token:
+              address: '0x0000000000000000000000000000000000000000'
+              symbol: ETH
+              decimals: 18
+              chainId: 1
+              name: ETH
+              coinKey: ETH
+              priceUSD: '1959.83'
+              logoURI: >-
+                https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2/logo.png
+    RouteSlippageCommitment:
+      title: Root Type for RouteSlippageCommitment
+      description: >-
+        Route-wide slippage commitment attached to a route and its steps when
+        the request used `slippageScope=route`. `minimumToAmount` is
+        `ceil(referenceToAmount × (1 − slippage))` and doesn't change for the
+        life of the route: every build of the transaction enforces at least this
+        amount, or is refused.
+      required:
+        - scope
+        - slippage
+        - referenceToAmount
+        - minimumToAmount
+        - toChainId
+        - toTokenAddress
+        - settlement
+        - checkpoints
+      type: object
+      properties:
+        scope:
+          enum:
+            - route
+          type: string
+        slippage:
+          description: >-
+            The budget for the whole route, as a decimal string, for example
+            `0.01`
+          type: string
+        referenceToAmount:
+          description: >-
+            The expected output the floor was computed from, in base units of
+            the destination token
+          type: string
+        minimumToAmount:
+          description: >-
+            The floor, in base units of the destination token. Also returned as
+            `toAmountMin`.
+          type: string
+        toChainId:
+          description: The chain the floor applies to
+          type: integer
+        toTokenAddress:
+          description: The token the floor applies to
+          type: string
+        toAddress:
+          description: The recipient the delivery is measured at
+          type: string
+        settlement:
+          description: >-
+            `atomic`: a single transaction; a delivery below the floor reverts
+            it. `conditional`: a cross-chain transfer. The source transaction
+            enforces the source checkpoint, and the bridge holds the floor from
+            there: Mayan, Across and Stargate V2 carry it in their own order,
+            and other bridges are built only when their own minimum reaches it.
+            A bridge that can't deliver its minimum refunds or recovers instead,
+            which `/v1/status` reports as `NOT_FULFILLED`.
+          enum:
+            - atomic
+            - conditional
+          type: string
+        checkpoints:
+          description: >-
+            Amounts enforced along the way. `atomic`: one entry, the floor.
+            `conditional`: the source checkpoint (the minimum the source
+            transaction must hand to the bridge, in the bridged token) followed
+            by the floor.
+          type: array
+          items:
+            type: object
+            required:
+              - stepId
+              - chainId
+              - tokenAddress
+              - minimumAmount
+            properties:
+              stepId:
+                type: string
+              chainId:
+                type: integer
+              tokenAddress:
+                type: string
+              minimumAmount:
+                type: string
+      example:
+        scope: route
+        slippage: '0.01'
+        referenceToAmount: '400000000000000000'
+        minimumToAmount: '396000000000000000'
+        toChainId: 42161
+        toTokenAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'
+        toAddress: '0x552008c0f6870c2f77e5cC1d2eb9bdff03e30Ea0'
+        settlement: atomic
+        checkpoints:
+          - stepId: '0x48f0a2f93b0d0a9dab992d07c46bca38516c945101e8f8e08ca42af05b9e6aa9'
+            chainId: 42161
+            tokenAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'
+            minimumAmount: '396000000000000000'
+    IncludedStep:
+      title: Root Type for Internal Step
+      description: Object that represents one step of an `IncludedSteps` array in `Route`
+      required:
+        - id
+        - action
+        - estimate
+        - tool
+        - type
+        - toolDetails
+      type: object
+      properties:
+        id:
+          description: Unique identifier of the step
+          type: string
+        type:
+          description: >-
+            The type of the step. `swap` executes a DEX swap on a single chain,
+            `cross` bridges assets between chains, `lifi` runs LiFi's internal
+            multi-action logic, and `protocol` represents protocol-level actions
+            such as fee collection or vault interactions executed inside LiFi
+            managed contracts.
+          enum:
+            - swap
+            - cross
+            - lifi
+            - protocol
+          type: string
+        tool:
+          description: The tool used for this step. E.g. `allbridge`
+          type: string
+        toolDetails:
+          description: The details of the tool used for this step. E.g. `allbridge`
+          type: object
+          properties:
+            key:
+              description: The tool key
+              type: string
+            name:
+              description: The tool name
+              type: string
+            logoURI:
+              description: The tool logo URL
+              type: string
+        action:
+          $ref: '#/components/schemas/Action'
+        estimate:
+          $ref: '#/components/schemas/Estimate'
+    StepSimulationMeta:
+      title: Step simulation metadata
+      description: >-
+        Metadata about Composer simulation of generated EVM transactions,
+        independent of integrator. Successful simulation supplies execution gas
+        plus intrinsic transaction gas before the existing chain buffers, except
+        on MegaETH and Tempo, whose intrinsic gas differs and which keep tool
+        gas. Confirmed reverts reject unless dry-run mode is enabled;
+        unsupported chains and simulation service or setup failures retain tool
+        gas estimates. For a Solana source, the check runs RPC
+        `simulateTransaction`, or `simulateBundle` for a Jito bundle;
+        `gasSource` is always `tool`, and `skipReason` can be
+        `insufficient_balance`, `insufficient_funds`, `invalid_transaction`,
+        `jito_bundle` (a Jito bundle while bundle simulation is off),
+        `no_transaction`, `timeout`, `rpc_error` or `internal_error`.
+      required:
+        - status
+        - gasSource
+      type: object
+      properties:
+        status:
+          description: Whether and how step simulation was attempted
+          type: string
+          enum:
+            - success
+            - skipped
+            - not-attempted
+            - failure
+        gasSource:
+          description: Source used for the SEND gas limit on the returned transaction
+          type: string
+          enum:
+            - simulation
+            - tool
+        disabledReason:
+          description: Present when status is not-attempted
+          type: string
+          enum:
+            - globally_disabled
+            - skip_requested
+            - simulation_unavailable
+            - chain_not_supported
+        skipReason:
+          description: Present when status is skipped
+          type: string
+        revertReason:
+          description: Present when status is failure and dry-run mode is enabled
+          type: string
+    ToolError:
+      title: An error returned by a tool (Exchange or Bridge)
+      description: Describes why a certain operation (like a quote request) failed.
+      type: object
+      properties:
+        errorType:
+          description: The type of error that occurred.
+          enum:
+            - NO_QUOTE
+          type: string
+        code:
+          description: The error code.
+          enum:
+            - NO_POSSIBLE_ROUTE
+            - INSUFFICIENT_LIQUIDITY
+            - TOOL_TIMEOUT
+            - UNKNOWN_ERROR
+            - RPC_ERROR
+            - AMOUNT_TOO_LOW
+            - AMOUNT_TOO_HIGH
+            - FEES_HIGHER_THAN_AMOUNT
+            - DIFFERENT_RECIPIENT_NOT_SUPPORTED
+            - TOOL_SPECIFIC_ERROR
+            - CANNOT_GUARANTEE_MIN_AMOUNT
+            - RATE_LIMIT_EXCEEDED
+          type: string
+        action:
+          $ref: '#/components/schemas/Action'
+        tool:
+          description: The tool that emitted the error.
+          type: string
+        message:
+          description: A human-readable message describing the error.
+          type: string
+    Token:
+      title: Root Type for Token
+      description: Representation of a Token
+      required:
+        - address
+        - chainId
+        - decimals
+        - name
+        - symbol
+      type: object
+      properties:
+        address:
+          description: Address of the token
+          type: string
+        decimals:
+          format: number
+          description: Number of decimals the token uses
+          type: number
+        symbol:
+          description: Symbol of the token
+          type: string
+        chainId:
+          format: number
+          description: Id of the token's chain
+          type: number
+        coinKey:
+          description: Identifier for the token
+          type: string
+        name:
+          description: Name of the token
+          type: string
+        logoURI:
+          description: Logo of the token
+          type: string
+        priceUSD:
+          description: Token price in USD
+          type: string
+      example:
+        address: '0x8f3cf7ad23cd3cadbd9735aff958023239c6a063'
+        symbol: DAI
+        decimals: 18
+        chainId: 137
+        name: (PoS) Dai Stablecoin
+        coinKey: DAI
+        priceUSD: '1'
+        logoURI: >-
+          https://static.debank.com/image/matic_token/logo_url/0x8f3cf7ad23cd3cadbd9735aff958023239c6a063/549c4205dbb199f1b8b03af783f35e71.png
+    FeeCost:
+      title: Root Type for FeeCost
+      description: >-
+        A protocol, integrator, or execution fee charged on the transfer. Fee
+        costs cover everything that is charged as a fee rather than paid as
+        network gas by the sender, including destination execution costs that a
+        bridge or solver bills as a fee. See [Gas costs and fee
+        costs](https://docs.li.fi/guides/gas-and-fee-costs) for how to read and
+        display these values.
+      required:
+        - token
+        - percentage
+        - name
+        - amountUSD
+        - included
+      type: object
+      properties:
+        name:
+          description: >-
+            Human-readable name of the fee, for example `LIFI Fixed Fee` or
+            `Relayer Gas fee`. Names are tool-specific free text and are not a
+            stable enum. Do not branch on this value.
+          type: string
+        description:
+          description: Description of the fee costs
+          type: string
+        percentage:
+          description: >-
+            The fee expressed as a fraction of the transferred amount, for
+            example `0.0025` for 0.25%. A fee whose name contains `Fixed` may
+            still report a non-zero fraction; do not infer the fee model from
+            `name` or assume fixed-fee entries report `0`.
+          type: string
+        token:
+          $ref: '#/components/schemas/Token'
+          description: >-
+            The `Token` the fee is denominated in. `token.chainId` identifies
+            the chain of that token, not necessarily the chain where the
+            underlying work happens. A destination execution fee is commonly
+            denominated in the source-chain token the user is already sending.
+        amount:
+          description: >-
+            The fee amount in the smallest unit of `token`, before decimals are
+            applied. Divide by `10 ** token.decimals` for a human-readable
+            amount.
+          type: string
+        amountUSD:
+          description: The amount of fees in USD
+          type: string
+        included:
+          description: >-
+            `true` means the fee is already accounted for in the quoted amounts
+            and must not be added again as a separate user payment. `false`
+            means the user pays it on top of `fromAmount`.
+          type: boolean
+        feeSplit:
+          description: >-
+            Response-only breakdown of this fee entry's `amount` into the
+            parties that share it. Returned for the LI.FI/integrator fee entry
+            and for a separate `Distributions` entry when distributions are
+            present; omitted for fees such as a relayer or bridge gas fee.
+
+            For the LI.FI/integrator entry, `lifiFee`, `integratorFee`, and
+            `intermediaryFee` (when present) are disjoint slices of its
+            `amount`. For the `Distributions` entry, `lifiFee` and
+            `integratorFee` are both "0"; its `amount` is the sum of its
+            distribution recipients. `recipients[]` describes only the parent
+            fee entry. It is a breakdown of that entry's `amount`, not an
+            additional charge.
+
+            This field is returned, not accepted: the API ignores a `feeSplit`
+            posted in a request body, so integrations must read the split from
+            the response instead of echoing back a previously quoted one.
+          type: object
+          properties:
+            lifiFee:
+              description: LI.FI's slice of `amount`, in the smallest unit of `token`.
+              type: string
+            integratorFee:
+              description: >-
+                The integrator's slice of `amount`, in the smallest unit of
+                `token`. It excludes intermediary fees (reported separately as
+                `intermediaryFee`) and distributions (reported in a separate
+                `Distributions` fee entry). It is "0" on the `Distributions`
+                entry.
+              type: string
+            intermediaryFee:
+              description: >-
+                The intermediary's slice of `amount`, in the smallest unit of
+                `token`. Present only when an intermediary participates in the
+                split.
+              type: string
+            recipients:
+              description: >-
+                Per-recipient breakdown of this fee entry's `amount`. The
+                LI.FI/integrator entry lists its own recipients, excluding
+                partner-specified distributions. Those are listed in the
+                separate `Distributions` entry's own `feeSplit.recipients[]`,
+                with type `DISTRIBUTION` and one record per distribution.
+              type: array
+              items:
+                title: Root Type for FeeRecipient
+                description: One party receiving a share of this fee entry.
+                type: object
+                required:
+                  - name
+                  - fee
+                properties:
+                  name:
+                    description: >-
+                      Recipient identifier, to be read together with `type`:
+                      `lifi` for the LI.FI platform recipient, the integrator id
+                      for the integrator's own fee, the intermediary id for an
+                      `INTERMEDIARY` entry, or the recipient wallet address for
+                      a `DISTRIBUTION` entry. Do not render it directly in a
+                      user-facing UI without type-aware formatting.
+                    type: string
+                  fee:
+                    description: >-
+                      The amount credited to this recipient, in the smallest
+                      unit of this fee entry's `token`.
+                    type: string
+                  type:
+                    description: >-
+                      How this recipient's fee was calculated. Currently one of
+                      `FIXED`, `SHARED`, `DYNAMIC`, `INTERMEDIARY`, or
+                      `DISTRIBUTION`, and deliberately not modelled as an enum
+                      because the set can grow without a breaking change. May be
+                      absent when the calculation type cannot be determined
+                      statically, so null-check before reading and keep a
+                      default branch when matching on it.
+
+                      `FIXED` and `SHARED` are the standard fee models.
+                      `DYNAMIC` means LI.FI resolved its rate for this quote
+                      under approved Dynamic Pricing, so the same integration
+                      can report a different rate on another quote.
+                      `INTERMEDIARY` marks a third-party recipient carving a
+                      configured share, and `DISTRIBUTION` marks a
+                      partner-specified recipient within the separate
+                      `Distributions` fee entry's own `feeSplit.recipients[]`.
+
+                      To detect Dynamic Pricing on a quote, look for a recipient
+                      whose `type` is `DYNAMIC`.
+                    type: string
+                  walletAddress:
+                    description: The recipient's wallet address on the source chain.
+                    type: string
+      example:
+        name: Relayer Gas fee
+        description: Relay bridge gas fee
+        percentage: '0.0000'
+        token:
+          address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'
+          symbol: USDC
+          decimals: 6
+          chainId: 1
+          name: USD Coin
+          coinKey: USDC
+          priceUSD: '0.999578177'
+          logoURI: >-
+            https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png
+        amount: '1116'
+        amountUSD: '0.0011'
+        included: true
+    GasCost:
+      title: Root Type for GasCost
+      description: >-
+        An estimate of the network gas the sender pays for a transaction. Gas
+        costs are always denominated in the native gas token of the chain the
+        transaction is sent on. See [Gas costs and fee
+        costs](https://docs.li.fi/guides/gas-and-fee-costs) for how gas costs
+        relate to `feeCosts` and to destination-chain execution.
+      required:
+        - token
+        - type
+        - amount
+      type: object
+      properties:
+        type:
+          description: >-
+            The kind of gas cost this entry represents.
+
+
+            - `SEND`: estimated network gas for the transaction the sender
+            submits, normally on the source chain. This is the only value the
+            API currently returns.
+
+            - `APPROVE`: estimated network gas for a separate ERC-20 approval
+            transaction. Reserved; approval gas is not currently returned as its
+            own entry.
+
+            - `FEE`: an execution cost charged as a fee rather than as a
+            transaction the user signs. Reserved; such costs are currently
+            reported in `feeCosts` instead.
+
+            - `SUM`: an aggregate of the other entries. Reserved and not
+            currently returned.
+
+
+            Treat `APPROVE`, `FEE`, and `SUM` as forward-compatible values:
+            handle them if they appear, but do not build a flow that depends on
+            them.
+          type: string
+          enum:
+            - SUM
+            - APPROVE
+            - SEND
+            - FEE
+          example: SEND
+        price:
+          description: >-
+            Gas price used for the estimate, in the smallest unit of the gas
+            token per unit of gas (wei per gas on EVM chains).
+          type: string
+        estimate:
+          description: Estimated units of gas the transaction consumes
+          type: string
+        limit:
+          description: >-
+            Suggested gas limit: `estimate` plus a safety buffer. Use this value
+            when submitting the transaction, not `estimate`.
+          type: string
+        amount:
+          description: >-
+            The estimated total gas cost in the smallest unit of the gas token.
+            For EVM entries this is `estimate` multiplied by `price`. Other
+            ecosystems may use chain-specific units and rounding, so consumers
+            should treat `amount` as authoritative rather than reconstructing it
+            from the other fields. Divide by `10 ** token.decimals` for a
+            human-readable amount.
+          type: string
+        amountUSD:
+          description: Amount of the gas cost in USD
+          type: string
+        token:
+          $ref: '#/components/schemas/Token'
+          description: >-
+            The native gas token of the chain the transaction is sent on.
+            `token.chainId` is the chain that consumes the gas.
+      example:
+        type: SEND
+        price: '128468782'
+        estimate: '459000'
+        limit: '596700'
+        amount: '58967170938000'
+        amountUSD: '0.1156'
+        token:
+          address: '0x0000000000000000000000000000000000000000'
+          symbol: ETH
+          decimals: 18
+          chainId: 1
+          name: ETH
+          coinKey: ETH
+          priceUSD: '1959.83'
+          logoURI: >-
+            https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2/logo.png
+    EstimateHop:
+      title: Root Type for EstimateHop
+      description: One hop of a swap route, a trade through a single venue and pool
+      required:
+        - venue
+        - fromToken
+        - toToken
+        - fromAmount
+        - toAmount
+      type: object
+      properties:
+        venue:
+          description: Display name of the venue, e.g. `Aquarius`
+          type: string
+        pool:
+          description: Pool id or address, when the venue has one
+          type: string
+        path:
+          description: Split path index. Hops with the same index run in order.
+          type: number
+        fromToken:
+          $ref: '#/components/schemas/BaseToken'
+        toToken:
+          $ref: '#/components/schemas/BaseToken'
+        fromAmount:
+          description: >-
+            Input of the hop in the base units of `fromToken`. A quote-time
+            estimate; only the step's `toAmountMin` is enforced on chain.
+          type: string
+        toAmount:
+          description: >-
+            Output of the hop in the base units of `toToken`. A quote-time
+            estimate.
+          type: string
+      example:
+        venue: Aquarius
+        pool: CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE
+        path: 0
+        fromToken:
+          chainId: 1201081091099710
+          address: CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA
+        toToken:
+          chainId: 1201081091099710
+          address: CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75
+        fromAmount: '29925000000000'
+        toAmount: '4341653984083'
+    BaseToken:
+      title: Root Type for BaseToken
+      description: Minimal token representation returned by the connections endpoint
+      required:
+        - address
+        - chainId
+      type: object
+      properties:
+        address:
+          description: Address of the token
+          type: string
+        chainId:
+          format: number
+          description: Id of the token's chain
+          type: number
+      example:
+        address: '0x8f3cf7ad23cd3cadbd9735aff958023239c6a063'
+        chainId: 137
+  responses:
+    StepResponse:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Step'
+          examples:
+            StepResponseExample:
+              value:
+                id: a8dc011a-f52d-4492-9e99-21de64b5453a
+                type: lifi
+                tool: 1inch
+                toolDetails:
+                  key: 1inch
+                  logoURI: >-
+                    https://raw.githubusercontent.com/lifinance/types/main/src/assets/icons/exchanges/oneinch.svg
+                  name: 1inch
+                action:
+                  fromChainId: 100
+                  toChainId: 100
+                  fromToken:
+                    address: '0x0000000000000000000000000000000000000000'
+                    symbol: xDai
+                    decimals: 18
+                    chainId: 100
+                    name: xDai
+                    coinKey: xDai
+                    priceUSD: '1'
+                    logoURI: >-
+                      https://static.debank.com/image/xdai_token/logo_url/xdai/1207e67652b691ef3bfe04f89f4b5362.png
+                  toToken:
+                    name: Minerva Wallet SuperToken
+                    symbol: MIVA
+                    coinKey: MIVA
+                    decimals: 18
+                    chainId: 100
+                    logoURI: https://minerva.digital/i/MIVA-Token_200x200.png
+                    address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                  fromAmount: '1000000000000000000'
+                  slippage: 0.003
+                  fromAddress: '0x552008c0f6870c2f77e5cC1d2eb9bdff03e30Ea0'
+                  toAddress: '0x552008c0f6870c2f77e5cC1d2eb9bdff03e30Ea0'
+                estimate:
+                  fromAmount: '1000000000000000000'
+                  toAmount: '21922914496086353975'
+                  toAmountMin: '21265227061203763356'
+                  approvalAddress: '0x1111111254fb6c44bac0bed2854e76f90643097d'
+                  feeCosts: []
+                  gasCosts:
+                    - type: SEND
+                      price: '1000000000'
+                      estimate: '252364'
+                      limit: '315455'
+                      amount: '252364000000000'
+                      amountUSD: '0.00'
+                      token:
+                        address: '0x0000000000000000000000000000000000000000'
+                        symbol: xDai
+                        decimals: 18
+                        chainId: 100
+                        name: xDai
+                        coinKey: xDai
+                        priceUSD: '1'
+                        logoURI: >-
+                          https://static.debank.com/image/xdai_token/logo_url/xdai/1207e67652b691ef3bfe04f89f4b5362.png
+                  data:
+                    fromToken:
+                      name: xDAI
+                      address: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+                      symbol: xDAI
+                      decimals: 18
+                      logoURI: >-
+                        https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x6B175474E89094C44Da98b954EedeAC495271d0F/logo.png
+                    toToken:
+                      name: Minerva Wallet SuperToken
+                      address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                      symbol: MIVA
+                      decimals: 18
+                      logoURI: https://minerva.digital/i/MIVA-Token_200x200.png
+                    toTokenAmount: '21922914496086353975'
+                    fromTokenAmount: '1000000000000000000'
+                    protocols:
+                      - name: GNOSIS_HONEYSWAP
+                        part: 100
+                        fromTokenAddress: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+                        toTokenAddress: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                    estimatedGas: 252364
+                integrator: fee-demo
+                transactionRequest:
+                  from: '0x552008c0f6870c2f77e5cC1d2eb9bdff03e30Ea0'
+                  to: '0x1111111254fb6c44bac0bed2854e76f90643097d'
+                  chainId: 100
+                  data: 0x...
+                  value: '0x0de0b6b3a7640000'
+                  gasPrice: '0xb2d05e00'
+                  gasLimit: '0x0e9cb2'
+                includedSteps:
+                  - id: a8dc011a-f52d-4492-9e99-21de64b5453a
+                    type: swap
+                    tool: 1inch
+                    toolDetails:
+                      key: 1inch
+                      logoURI: >-
+                        https://raw.githubusercontent.com/lifinance/types/main/src/assets/icons/exchanges/oneinch.svg
+                      name: 1inch
+                    action:
+                      fromChainId: 100
+                      toChainId: 100
+                      fromToken:
+                        address: '0x0000000000000000000000000000000000000000'
+                        symbol: xDai
+                        decimals: 18
+                        chainId: 100
+                        name: xDai
+                        coinKey: xDai
+                        priceUSD: '1'
+                        logoURI: >-
+                          https://static.debank.com/image/xdai_token/logo_url/xdai/1207e67652b691ef3bfe04f89f4b5362.png
+                      toToken:
+                        name: Minerva Wallet SuperToken
+                        symbol: MIVA
+                        coinKey: MIVA
+                        decimals: 18
+                        chainId: 100
+                        logoURI: https://minerva.digital/i/MIVA-Token_200x200.png
+                        address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                      fromAmount: '1000000000000000000'
+                      slippage: 0.003
+                      fromAddress: '0x552008c0f6870c2f77e5cC1d2eb9bdff03e30Ea0'
+                      toAddress: '0x552008c0f6870c2f77e5cC1d2eb9bdff03e30Ea0'
+                    estimate:
+                      fromAmount: '1000000000000000000'
+                      toAmount: '21922914496086353975'
+                      toAmountMin: '21265227061203763356'
+                      approvalAddress: '0x1111111254fb6c44bac0bed2854e76f90643097d'
+                      feeCosts: []
+                      gasCosts:
+                        - type: SEND
+                          price: '1000000000'
+                          estimate: '252364'
+                          limit: '315455'
+                          amount: '252364000000000'
+                          amountUSD: '0.00'
+                          token:
+                            address: '0x0000000000000000000000000000000000000000'
+                            symbol: xDai
+                            decimals: 18
+                            chainId: 100
+                            name: xDai
+                            coinKey: xDai
+                            priceUSD: '1'
+                            logoURI: >-
+                              https://static.debank.com/image/xdai_token/logo_url/xdai/1207e67652b691ef3bfe04f89f4b5362.png
+                      data:
+                        fromToken:
+                          name: xDAI
+                          address: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+                          symbol: xDAI
+                          decimals: 18
+                          logoURI: >-
+                            https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0x6B175474E89094C44Da98b954EedeAC495271d0F/logo.png
+                        toToken:
+                          name: Minerva Wallet SuperToken
+                          address: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                          symbol: MIVA
+                          decimals: 18
+                          logoURI: https://minerva.digital/i/MIVA-Token_200x200.png
+                        toTokenAmount: '21922914496086353975'
+                        fromTokenAmount: '1000000000000000000'
+                        protocols:
+                          - name: GNOSIS_HONEYSWAP
+                            part: 100
+                            fromTokenAddress: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+                            toTokenAddress: '0x63e62989d9eb2d37dfdb1f93a22f063635b07d51'
+                        estimatedGas: 252364
+      description: The step populated with the transaction data
+    InvalidQuoteRequest:
+      description: Invalid quote request
+    QuoteNotFound:
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message:
+                description: The error message
+                type: string
+                example: Unable to find a quote for the requested transfer
+              errors:
+                type: object
+                items:
+                  $ref: '#/components/schemas/UnavailableRoutes'
+      description: Unable to find a quote for the requested transfer.

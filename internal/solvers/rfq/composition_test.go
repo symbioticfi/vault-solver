@@ -1,0 +1,135 @@
+package rfq
+
+import (
+	"context"
+	"math/big"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/go-errors/errors"
+
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute"
+)
+
+var (
+	testDestination = common.HexToAddress("0x0000000000000000000000000000000000000789")
+	testRouter      = common.HexToAddress("0x0000000000000000000000000000000000000987")
+)
+
+type fixtureRouting struct {
+	route lifiroute.Quote
+	err   error
+	sizes []*big.Int
+}
+
+func (*fixtureRouting) Settlement(in, out common.Address) (common.Address, bool) {
+	return tOut, in == tIn && out == testDestination
+}
+
+func (f *fixtureRouting) Quote(_ context.Context, from, to common.Address, amount *big.Int) (lifiroute.Quote, error) {
+	if from != tOut || to != testDestination {
+		return lifiroute.Quote{}, errors.Errorf("unexpected route %s -> %s", from, to)
+	}
+	f.sizes = append(f.sizes, new(big.Int).Set(amount))
+	return f.route, f.err
+}
+
+func (*fixtureRouting) OfferAmount(minimum *big.Int) *big.Int {
+	return new(big.Int).Sub(minimum, big.NewInt(100))
+}
+
+func TestComposedQuotePreservesFinalToken(t *testing.T) {
+	srv := testServer()
+	body := validQuoteBody()
+	body.TokenOut = testDestination.Hex()
+	routing := &fixtureRouting{route: lifiroute.Quote{Minimum: big.NewInt(998000)}}
+	srv.quotes.routing = routing
+	decision, err := srv.quotes.quote(t.Context(), &body)
+	if err != nil || decision.response == nil {
+		t.Fatalf("composed quote: response %v, reason %q, error %v", decision.response, decision.reason, err)
+	}
+	if len(routing.sizes) != 1 || routing.sizes[0].String() != "1000000" ||
+		decision.response.TokenOut != lowerAddr(testDestination) || decision.response.AmountOut != "997900" {
+		t.Fatalf("quote = %+v, settlement amounts = %v", decision.response, routing.sizes)
+	}
+
+	body.TokenOut = tOut.Hex()
+	decision, err = srv.quotes.quote(t.Context(), &body)
+	if err != nil || decision.response == nil || decision.response.AmountOut != "1000000" || len(routing.sizes) != 1 {
+		t.Fatalf("direct quote = %+v, error %v, settlement amounts = %v", decision.response, err, routing.sizes)
+	}
+}
+
+func TestComposedFillRequotesAndUsesFinalSignedAmount(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		minimum    int64
+		validUntil time.Time
+		err        error
+		send       bool
+		retry      bool
+	}{
+		{name: "accepted", minimum: 920000, validUntil: time.Unix(20, 0), send: true},
+		{name: "slippage", minimum: 899999, validUntil: time.Unix(20, 0), retry: true},
+		{name: "route expired", minimum: 920000, validUntil: time.Unix(-1, 0)},
+		{name: "no route", err: errors.New("LI.FI route returned 404")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, be := fillFixtures(t)
+			tx := &fakeTxm{result: confirmedTxResult()}
+			e := newExec(t, st, be, tx)
+			router := &fixtureRouting{route: lifiroute.Quote{Router: testRouter, Data: []byte{1, 2, 3, 4}, Minimum: big.NewInt(tc.minimum), ValidUntil: tc.validUntil}, err: tc.err}
+			e.routing = router
+			order := sampleOrder()
+			order.Outputs[0].Token = testDestination
+			order.Request.Outputs[0].Token = testDestination
+			raw, err := orderTupleArgs.Pack(order)
+			if err != nil {
+				t.Fatal(err)
+			}
+			be.executable.EncodedOrder = strPtr(hexutil.Encode(raw))
+			be.executable.Outputs[0].Token = testDestination.Hex()
+			syncCycle(t.Context(), e)
+
+			if len(router.sizes) != 1 || router.sizes[0].String() != "900000" {
+				t.Fatalf("route request sizes %v, want settlement 900000", router.sizes)
+			}
+			if !tc.send {
+				if tx.calls != 0 {
+					t.Fatalf("transaction sent despite %s", tc.name)
+				}
+				if !tc.retry {
+					return
+				}
+				if rec := st.order("o1"); rec.Status != statusSubmitting {
+					t.Fatalf("unfillable route ended the open order: %+v", rec)
+				}
+				router.route.Minimum = big.NewInt(920000)
+				syncCycle(t.Context(), e)
+				if len(router.sizes) != 2 {
+					t.Fatalf("retry did not refresh LI.FI route, got %d route calls", len(router.sizes))
+				}
+			}
+			if tx.calls != 1 || !tx.lastReq.Deadline.Equal(tc.validUntil) {
+				t.Fatalf("tx calls %d, deadline %v, want 1 and %v", tx.calls, tx.lastReq.Deadline, tc.validUntil)
+			}
+			args, err := executorABI.Methods["fill"].Inputs.Unpack(tx.lastReq.Data[4:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, ok := args[4].([]byte)
+			if !ok {
+				t.Fatalf("executorData is %T", args[4])
+			}
+			want, err := executorCallsArgs.Pack(conversionCalls(tOut, big.NewInt(900000), router.route))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hexutil.Encode(data) != hexutil.Encode(want) {
+				t.Fatal("composed fill did not append conversion calls to executorData")
+			}
+		})
+	}
+}

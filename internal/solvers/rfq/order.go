@@ -71,16 +71,16 @@ func decodeOrder(encoded []byte) (executor.IReactorOrder, error) {
 	return *out, nil
 }
 
-// Native Executors execute swapInputs and discountSwapInputs themselves. Extra calls
-// must stay empty: repeating those swaps in executorData spends the input twice.
-// Merkle RFQ builds explicit recipe calls in its separate execution path.
+// Native Executors execute swapInputs and discountSwapInputs before invoking these
+// post-swap calls. Only the composed conversion is encoded here.
 func encodeFill(
 	order executor.IReactorOrder,
 	protocolSig []byte,
 	swaps []executor.IReactorSwapInput,
 	discountSwaps []executor.IReactorDiscountSwapInput,
+	postSwapCalls ...executorCall,
 ) ([]byte, error) {
-	executorData, err := executorCallsArgs.Pack([]executorCall{})
+	executorData, err := executorCallsArgs.Pack(postSwapCalls)
 	if err != nil {
 		return nil, errors.Errorf("encode executor calls: %w", err)
 	}

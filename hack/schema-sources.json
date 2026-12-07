@@ -61,6 +61,15 @@
       "note": "Served inline in a Scalar HTML docs page; extracted by hack/scalar-openapi-extract.py."
     },
     {
+      "name": "LI.FI routing quote (OpenAPI)",
+      "vendored": "openapi/lifi-routing.openapi.yaml",
+      "mode": "auto",
+      "fetch": "mintlify-markdown",
+      "url": "https://docs.li.fi/api-reference/get-a-quote-for-a-token-transfer.md",
+      "refresh": "make refresh-lifi-routing-openapi && make refresh-lifi-routing-client",
+      "note": "The upstream endpoint page embeds a standalone OpenAPI document for GET /v1/quote."
+    },
+    {
       "name": "UniswapX order pool (OpenAPI)",
       "vendored": "openapi/uniswapx-service.openapi.json",
       "mode": "auto",

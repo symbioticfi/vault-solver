@@ -16,7 +16,8 @@ func (qs *quoteService) configuredPairInScope(q *quoteRequest) bool {
 	if q.TokenInChainID != qs.chainID || q.TokenOutChainID != qs.chainID {
 		return false
 	}
-	in, out := common.HexToAddress(q.TokenIn), common.HexToAddress(q.TokenOut)
+	in := common.HexToAddress(q.TokenIn)
+	out, _ := settlementToken(qs.routing, in, common.HexToAddress(q.TokenOut))
 	if in == (common.Address{}) || out == (common.Address{}) || in == out || !qs.tokenPolicy.Allows(in) {
 		return false
 	}

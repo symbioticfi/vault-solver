@@ -444,6 +444,34 @@ list serves two purposes:
 
 ---
 
+### Composed ERC-20 destinations
+
+The Ethereum native internal RFQ solver can opt in through `lifiRouting`. The
+backend supplies adapter inventory in its actual collateral units and retains
+the requested destination as the quote's `tokenOut`. The configured triple
+selects the collateral. The native strategy prices and reserves that collateral
+with full input coverage and an unchanged native adapter or discount leg. The
+solver returns the LI.FI atomic route floor minus a small configurable buffer as
+the final-token bid.
+
+Before filling, rebuild and resolve the Liquid Lane legs and obtain fresh
+calldata for their planned payout. The signed protocol and swapper terms retain
+the original final asset, recipient, and deadline. Allow only a same-chain
+ERC-20-to-ERC-20 LI.FI swap, optionally with one configured fee forwarder call
+ahead of the swap. Validate the route-wide slippage commitment along with the
+destination, input, minimum and configured call targets in the router calldata.
+The native Executor runs its adapter swaps and then grants the router exact
+settlement allowance, executes the route, and clears that allowance. Reactor
+transfers the signed final output after the callback. The transaction manager
+estimates gas over the complete fill before signing, and uses the earliest of
+the order deadline, discount expiry and local LI.FI route TTL. Route preparation
+failure is retried on later polls while the award remains open. Mined failures
+use the standard reconciliation and bounded retry rules.
+
+The Reactor needs prior ERC-20 approval from the swapper. The first configured
+pair uses the hosted KPK native solver's mF-ONE → USDC inventory and routes to
+USDT. Enabling it requires matching backend and solver configuration.
+
 ## 4. Build phases
 
 All phases below are committed scope. Phasing is about sequencing and reviewable increments, not
