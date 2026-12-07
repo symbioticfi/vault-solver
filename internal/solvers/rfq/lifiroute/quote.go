@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -14,12 +15,15 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/observability"
 )
 
+var slippageFraction = regexp.MustCompile(`^0(?:\.[0-9]{1,30})?$`)
+
 var tracer = observability.NewTracer("github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute", "rfq-filler")
 
 type Quote struct {
 	Router     common.Address
 	Data       []byte
 	Minimum    *big.Int
+	Slippage   string
 	ValidUntil time.Time
 }
 
@@ -30,11 +34,14 @@ type terms struct {
 	minimum     *big.Int
 }
 
-func (c *Client) Quote(ctx context.Context, from, to common.Address, amount *big.Int) (quote Quote, err error) {
+func (c *Client) Quote(ctx context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (quote Quote, err error) {
 	ctx, end := tracer.Start(ctx, "rfq.lifi.quote")
 	defer func() { end(err) }()
 	if amount == nil || amount.Sign() <= 0 || amount.BitLen() > 256 {
 		return Quote{}, errors.Errorf("LI.FI input amount %v is not a positive uint256", amount)
+	}
+	if err := ValidateMaxSlippageBps(maxSlippage); err != nil {
+		return Quote{}, err
 	}
 	requested := c.now()
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -43,7 +50,15 @@ func (c *Client) Quote(ctx context.Context, from, to common.Address, amount *big
 	req := c.api.DefaultAPI.V1QuoteGet(ctx).FromChain(chain).ToChain(chain).
 		FromToken(from.Hex()).ToToken(to.Hex()).FromAmount(amount.String()).
 		FromAddress(c.executor.Hex()).ToAddress(c.executor.Hex()).
-		Slippage(float32(c.slippageBps) / basisPoints).SlippageScope("route").AllowExchanges([]string{c.exchange})
+		SlippageScope("route").AllowExchanges([]string{c.exchange})
+	limit := int64(maxRouteSlippageBps)
+	if maxSlippage != nil {
+		limit = *maxSlippage
+		req = req.Slippage(float32(limit) / basisPoints)
+	}
+	if c.integrator != "" {
+		req = req.Integrator(c.integrator)
+	}
 	if c.apiKeyEnv != "" {
 		key := os.Getenv(c.apiKeyEnv)
 		if key == "" {
@@ -69,7 +84,7 @@ func (c *Client) Quote(ctx context.Context, from, to common.Address, amount *big
 		return Quote{}, errors.Errorf("LI.FI route expired at %s before validation at %s", deadline.UTC(), now.UTC())
 	}
 	route := terms{inputToken: from, outputToken: to, input: amount}
-	minimum, err := c.validateQuote(step, route)
+	minimum, err := c.validateQuote(step, route, limit)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -78,10 +93,10 @@ func (c *Client) Quote(ctx context.Context, from, to common.Address, amount *big
 	if err != nil {
 		return Quote{}, err
 	}
-	return Quote{Router: c.router, Data: data, Minimum: minimum, ValidUntil: deadline}, nil
+	return Quote{Router: c.router, Data: data, Minimum: minimum, Slippage: step.RouteSlippage.Slippage, ValidUntil: deadline}, nil
 }
 
-func (c *Client) validateQuote(step *lifirouting.Step, route terms) (*big.Int, error) {
+func (c *Client) validateQuote(step *lifirouting.Step, route terms, limit int64) (*big.Int, error) {
 	if step == nil || step.Type != "lifi" || step.Estimate == nil || step.RouteSlippage == nil {
 		return nil, errors.New("LI.FI response lacks a routing step, estimate or atomic slippage commitment")
 	}
@@ -107,10 +122,10 @@ func (c *Client) validateQuote(step *lifirouting.Step, route terms) (*big.Int, e
 		return nil, errors.Errorf("LI.FI approvalAddress %s and skipApproval %t must require approval for router %s",
 			step.Estimate.ApprovalAddress, step.Estimate.GetSkipApproval(), c.router.Hex())
 	}
-	return c.validateSlippage(step, route)
+	return c.validateSlippage(step, route, limit)
 }
 
-func (c *Client) validateSlippage(step *lifirouting.Step, route terms) (*big.Int, error) {
+func (c *Client) validateSlippage(step *lifirouting.Step, route terms, limit int64) (*big.Int, error) {
 	commitment := step.RouteSlippage
 	if commitment.Scope != "route" || commitment.Settlement != "atomic" {
 		return nil, errors.Errorf("LI.FI commitment scope %q and settlement %q must be route and atomic",
@@ -122,9 +137,11 @@ func (c *Client) validateSlippage(step *lifirouting.Step, route terms) (*big.Int
 			commitment.ToChainId, commitment.ToTokenAddress, commitment.GetToAddress(), route.outputToken.Hex(), c.executor.Hex())
 	}
 	slippage, valid := new(big.Rat).SetString(commitment.Slippage)
-	configured := big.NewRat(c.slippageBps, basisPoints)
-	if !valid || slippage.Sign() <= 0 || slippage.Cmp(configured) > 0 {
-		return nil, errors.Errorf("LI.FI slippage %q exceeds configured %d bps or is nonpositive", commitment.Slippage, c.slippageBps)
+	if !valid || !slippageFraction.MatchString(commitment.Slippage) {
+		return nil, errors.Errorf("LI.FI slippage %q is not a decimal fraction", commitment.Slippage)
+	}
+	if slippage.Cmp(big.NewRat(limit, basisPoints)) > 0 {
+		return nil, errors.Errorf("LI.FI slippage %q exceeds allowed slippage of %d bps", commitment.Slippage, limit)
 	}
 	expected, expectedOK := positiveAmount(step.Estimate.ToAmount)
 	minimum, minimumOK := positiveAmount(step.Estimate.ToAmountMin)

@@ -30,6 +30,7 @@ type backendOrder struct {
 	Nonce             string
 	Input             backendToken
 	Outputs           []backendOut
+	MaxSlippageBps    *int64
 	EncodedOrder      *string
 	ProtocolSignature *string
 	Deadline          *int64
@@ -164,6 +165,9 @@ func orderFromModel(o *rfqbackend.OrdersResponseOrdersInner) backendOrder {
 	}
 	// Executable-only optional fields: copy only when present so a non-executable row keeps them nil
 	// and executableFromBackend rejects it as incomplete.
+	if v, ok := o.GetMaxSlippageBpsOk(); ok {
+		bo.MaxSlippageBps = v
+	}
 	if v, ok := o.GetEncodedOrderOk(); ok {
 		bo.EncodedOrder = v
 	}

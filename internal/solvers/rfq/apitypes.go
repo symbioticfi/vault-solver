@@ -12,6 +12,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/internal/parse"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute"
 )
 
 // quoteRequest is the backend → filler RFQ quote request (POST /quote). The validation tags drive
@@ -28,6 +29,7 @@ type quoteRequest struct {
 	Type            string         `json:"type" enum:"EXACT_INPUT"`
 	Protocol        string         `json:"protocol" enum:"v1"`
 	NumOutputs      int            `json:"numOutputs" minimum:"1"`
+	MaxSlippageBps  *int64         `json:"maxSlippageBps,omitempty" minimum:"1" maximum:"500" doc:"Manual final-leg slippage cap in basis points. Omit for Auto."`
 	QuoteID         string         `json:"quoteId" format:"uuid"`
 	Adapters        []quoteAdapter `json:"adapters" maxItems:"256"`
 }
@@ -53,15 +55,22 @@ type quoteAdapter struct {
 
 // quoteResponse is the filler → backend quote (POST /quote 200).
 type quoteResponse struct {
-	ChainID   int64  `json:"chainId"`
-	AmountIn  string `json:"amountIn"`
-	AmountOut string `json:"amountOut"`
-	Filler    string `json:"filler"`
-	RequestID string `json:"requestId"`
-	Swapper   string `json:"swapper"`
-	TokenIn   string `json:"tokenIn"`
-	TokenOut  string `json:"tokenOut"`
-	QuoteID   string `json:"quoteId"`
+	ChainID    int64            `json:"chainId"`
+	AmountIn   string           `json:"amountIn"`
+	AmountOut  string           `json:"amountOut"`
+	Filler     string           `json:"filler"`
+	RequestID  string           `json:"requestId"`
+	Swapper    string           `json:"swapper"`
+	TokenIn    string           `json:"tokenIn"`
+	TokenOut   string           `json:"tokenOut"`
+	QuoteID    string           `json:"quoteId"`
+	Conversion *quoteConversion `json:"conversion,omitempty"`
+}
+
+type quoteConversion struct {
+	Provider        string `json:"provider" enum:"lifi"`
+	SettlementToken string `json:"settlementToken" pattern:"^0x[a-fA-F0-9]{40}$"`
+	Slippage        string `json:"slippage" pattern:"^0([.][0-9]{1,30})?$" doc:"Effective final-leg slippage from LI.FI as a decimal fraction."`
 }
 
 const (
@@ -90,6 +99,9 @@ func (q *quoteRequest) toStrategy(chainID int64, resolve quoteRouteResolver) (*p
 	}
 	if q.NumOutputs <= 0 {
 		return nil, errors.New("numOutputs must be positive")
+	}
+	if err := lifiroute.ValidateMaxSlippageBps(q.MaxSlippageBps); err != nil {
+		return nil, err
 	}
 	if q.QuoteID == "" || q.RequestID == "" {
 		return nil, errors.New("quoteId and requestId are required")

@@ -2,7 +2,6 @@
 package lifiroute
 
 import (
-	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,23 +16,23 @@ import (
 
 const ethereumMainnet = 1
 const basisPoints = 10_000
+const maxRouteSlippageBps = 500
 
 // Config is the opt-in LI.FI policy for a native internal RFQ solver. Addresses
 // and exchange calldata selectors are explicitly admitted before granting allowance.
 type Config struct {
-	URL            string `yaml:"url"`
-	APIKeyEnv      string `yaml:"apiKeyEnv"`
-	Router         string `yaml:"router"`
-	FeeForwarder   string `yaml:"feeForwarder"`
-	Exchange       string `yaml:"exchange"`
-	SwapTarget     string `yaml:"swapTarget"`
-	SwapSpender    string `yaml:"swapSpender"`
-	SwapSelector   string `yaml:"swapSelector"`
-	SlippageBps    int64  `yaml:"slippageBps"`
-	QuoteBufferBps int64  `yaml:"quoteBufferBps"`
-	RouteTTLMS     int64  `yaml:"routeTtlMs"`
-	TimeoutMS      int64  `yaml:"timeoutMs"`
-	Pairs          []Pair `yaml:"pairs"`
+	URL          string `yaml:"url"`
+	APIKeyEnv    string `yaml:"apiKeyEnv"`
+	Integrator   string `yaml:"integrator"`
+	Router       string `yaml:"router"`
+	FeeForwarder string `yaml:"feeForwarder"`
+	Exchange     string `yaml:"exchange"`
+	SwapTarget   string `yaml:"swapTarget"`
+	SwapSpender  string `yaml:"swapSpender"`
+	SwapSelector string `yaml:"swapSelector"`
+	RouteTTLMS   int64  `yaml:"routeTtlMs"`
+	TimeoutMS    int64  `yaml:"timeoutMs"`
+	Pairs        []Pair `yaml:"pairs"`
 }
 
 type Pair struct {
@@ -46,6 +45,7 @@ type Pair struct {
 type Client struct {
 	api          *lifirouting.APIClient
 	apiKeyEnv    string
+	integrator   string
 	executor     common.Address
 	router       common.Address
 	feeForwarder common.Address
@@ -53,8 +53,6 @@ type Client struct {
 	swapTarget   common.Address
 	swapSpender  common.Address
 	swapSelector []byte
-	slippageBps  int64
-	quoteBuffer  int64
 	routeTTL     time.Duration
 	timeout      time.Duration
 	pairs        map[[2]common.Address]common.Address
@@ -71,7 +69,7 @@ func New(config *Config, executor common.Address, chainID int64) (*Client, error
 	if executor == (common.Address{}) {
 		return nil, errors.New("LI.FI routing requires a nonzero executor")
 	}
-	client := &Client{executor: executor, now: time.Now, apiKeyEnv: config.APIKeyEnv}
+	client := &Client{executor: executor, now: time.Now, apiKeyEnv: config.APIKeyEnv, integrator: config.Integrator}
 	if err := client.parsePolicy(config); err != nil {
 		return nil, err
 	}
@@ -127,11 +125,6 @@ func (c *Client) parsePolicy(config *Config) error {
 		return errors.Errorf("lifiRouting.swapSelector %q is not a 4-byte selector", config.SwapSelector)
 	}
 	c.swapSelector = selector
-	if config.SlippageBps <= 0 || config.QuoteBufferBps <= 0 ||
-		config.SlippageBps >= basisPoints || config.QuoteBufferBps >= basisPoints {
-		return errors.Errorf("LI.FI slippage %d and quote buffer %d must be positive and below %d bps",
-			config.SlippageBps, config.QuoteBufferBps, basisPoints)
-	}
 	if config.RouteTTLMS <= 0 || config.RouteTTLMS > int64((time.Minute*5)/time.Millisecond) {
 		return errors.Errorf("LI.FI routeTtlMs %d must be positive and no more than 5 minutes", config.RouteTTLMS)
 	}
@@ -139,7 +132,6 @@ func (c *Client) parsePolicy(config *Config) error {
 		return errors.Errorf("LI.FI timeoutMs %d must be positive and below routeTtlMs %d", config.TimeoutMS, config.RouteTTLMS)
 	}
 	c.timeout = time.Duration(config.TimeoutMS) * time.Millisecond
-	c.slippageBps, c.quoteBuffer = config.SlippageBps, config.QuoteBufferBps
 	c.routeTTL = time.Duration(config.RouteTTLMS) * time.Millisecond
 	return c.parsePairs(config.Pairs)
 }
@@ -190,7 +182,10 @@ func (c *Client) Settlement(tokenIn, tokenOut common.Address) (common.Address, b
 	return settlement, ok
 }
 
-// OfferAmount leaves room for a fresh route to move down between quote and award.
-func (c *Client) OfferAmount(minimum *big.Int) *big.Int {
-	return new(big.Int).Div(new(big.Int).Mul(minimum, big.NewInt(basisPoints-c.quoteBuffer)), big.NewInt(basisPoints))
+// ValidateMaxSlippageBps checks the optional RFQ preference. An absent value selects Auto.
+func ValidateMaxSlippageBps(maxSlippage *int64) error {
+	if maxSlippage != nil && (*maxSlippage < 1 || *maxSlippage > maxRouteSlippageBps) {
+		return errors.Errorf("maxSlippageBps %d must be between 1 and %d", *maxSlippage, maxRouteSlippageBps)
+	}
+	return nil
 }

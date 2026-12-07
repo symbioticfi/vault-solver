@@ -32,8 +32,8 @@
       "fetch": "json",
       "url": "https://swap.symbiotic.fi/api/v1/openapi.json",
       "expectedDrift": {
-        "reason": "The solver uses the public quote and order contracts. Re-vendor the public publish and solver-discounts schemas from the live URL after rfq-backend promotion, then drop this entry.",
-        "liveDigest": "sha256:3f5af705643f96680a5d8672584d1edc639426e67883297efaef9781a9779f01"
+        "reason": "Vendored from the backend branch that adds composed quote metadata and persists manual route slippage for solver order execution. Re-vendor the public schema after rfq-backend promotion, then drop this entry.",
+        "liveDigest": "sha256:14bdf72d8236e54b95d1babec2926eb9a12d5f43cb622598d8fa2329331f0875"
       },
       "refresh": "make refresh-rfq-openapi && make refresh-rfq-client",
       "note": "Discount listing/resolution is NOT here \u2014 it lives on the internal surface (entry below). Generation passes `--type-mappings null=interface{}` because this spec has a property whose whole schema is `{type: null}`, which openapi-generator otherwise renders as the uncompilable Go type `nil`."

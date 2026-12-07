@@ -202,16 +202,14 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	}
 	traceAdapter(ctx, plan.Legs)
 	amountOut := out.QuotedAmountOut
+	var conversion *quoteConversion
 	if composed {
-		route, err := qs.routing.Quote(ctx, settlement, final, amountOut)
+		route, err := qs.routing.Quote(ctx, settlement, final, amountOut, q.MaxSlippageBps)
 		if err != nil {
 			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "no executable settlement conversion", err.Error()), nil
 		}
-		amountOut = qs.routing.OfferAmount(route.Minimum)
-		if amountOut.Sign() <= 0 {
-			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "settlement conversion below minimum",
-				fmt.Sprintf("LI.FI route minimum %s rounds to %s after the quote buffer", route.Minimum, amountOut)), nil
-		}
+		amountOut = route.Minimum
+		conversion = &quoteConversion{Provider: "lifi", SettlementToken: lowerAddr(settlement), Slippage: route.Slippage}
 	}
 	if !qs.canQuote() {
 		return declineQuote(ctx, q.QuoteID, quoteDecisionLaneUnavailable, "transaction nonce lane no longer available",
@@ -219,15 +217,16 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	}
 
 	response := &quoteResponse{
-		ChainID:   qs.chainID,
-		AmountIn:  req.Amount.String(),
-		AmountOut: amountOut.String(),
-		Filler:    lowerAddr(qs.executor),
-		RequestID: q.RequestID,
-		Swapper:   lowerAddr(common.HexToAddress(q.Swapper)), // backend payloads use lowercase addresses
-		TokenIn:   lowerAddr(req.TokenIn),
-		TokenOut:  lowerAddr(final),
-		QuoteID:   q.QuoteID,
+		ChainID:    qs.chainID,
+		AmountIn:   req.Amount.String(),
+		AmountOut:  amountOut.String(),
+		Filler:     lowerAddr(qs.executor),
+		RequestID:  q.RequestID,
+		Swapper:    lowerAddr(common.HexToAddress(q.Swapper)), // backend payloads use lowercase addresses
+		TokenIn:    lowerAddr(req.TokenIn),
+		TokenOut:   lowerAddr(final),
+		QuoteID:    q.QuoteID,
+		Conversion: conversion,
 	}
 	return quoteDecision{
 		response: response,

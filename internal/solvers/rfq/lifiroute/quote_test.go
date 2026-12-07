@@ -37,12 +37,21 @@ func TestExecutableQuote(t *testing.T) {
 		}}
 	}
 	for _, test := range []struct {
-		name   string
-		change change
-		delay  time.Duration
-		want   string
+		name          string
+		maxSlippage   *int64
+		querySlippage string
+		integrator    string
+		applied       string
+		change        change
+		delay         time.Duration
+		want          string
 	}{
-		{name: "mainnet"},
+		{name: "auto", applied: "0.005"},
+		{name: "auto preserves precision", applied: "0.005000001", change: change{[]string{"routeSlippage", "slippage"}, "0.005000001"}},
+		{name: "manual uses LI.FI effective value", maxSlippage: new(int64(100)), querySlippage: "0.01", applied: "0.005", integrator: "symbiotic-test"},
+		{name: "manual cap exceeded", maxSlippage: new(int64(49)), querySlippage: "0.0049", want: "exceeds allowed slippage of 49 bps"},
+		{name: "auto cap exceeded", change: change{[]string{"routeSlippage", "slippage"}, "0.05001"}, want: "exceeds allowed slippage of 500 bps"},
+		{name: "invalid decimal", change: change{[]string{"routeSlippage", "slippage"}, "1/200"}, want: "decimal fraction"},
 		{name: "wrong approval", change: change{[]string{"estimate", "approvalAddress"}, dexTest}, want: "approvalAddress"},
 		{name: "wrong receiver", change: change{[]string{"action", "toAddress"}, dexTest}, want: "toAddress"},
 		{name: "wrong chain", change: change{[]string{"transactionRequest", "chainId"}, 10}, want: "transaction chain"},
@@ -77,7 +86,7 @@ func TestExecutableQuote(t *testing.T) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				assertQuery(t, req)
+				assertQuery(t, req, test.querySlippage, test.integrator)
 				if err := json.NewEncoder(w).Encode(payload); err != nil {
 					t.Error(err)
 				}
@@ -87,7 +96,7 @@ func TestExecutableQuote(t *testing.T) {
 			client, err := New(&Config{
 				URL: server.URL, Router: routerTest, FeeForwarder: feeTest,
 				Exchange: "paraswap", SwapTarget: dexTest, SwapSpender: dexTest, SwapSelector: "0xe3ead59e",
-				SlippageBps: 50, QuoteBufferBps: 15, RouteTTLMS: 30000, TimeoutMS: 2500,
+				Integrator: test.integrator, RouteTTLMS: 30000, TimeoutMS: 2500,
 				Pairs: []Pair{{TokenIn: rwaTest, SettlementToken: settlementTest, TokenOut: destinationTest}},
 			}, common.HexToAddress(executorTest), 1)
 			mustNoError(t, err)
@@ -106,7 +115,7 @@ func TestExecutableQuote(t *testing.T) {
 				return now.Add(test.delay)
 			}
 
-			quote, err := client.Quote(t.Context(), settlement, common.HexToAddress(destinationTest), big.NewInt(5090000000))
+			quote, err := client.Quote(t.Context(), settlement, common.HexToAddress(destinationTest), big.NewInt(5090000000), test.maxSlippage)
 			if test.want != "" {
 				if err == nil || !strings.Contains(err.Error(), test.want) {
 					t.Fatalf("quote error = %v, want %q", err, test.want)
@@ -115,22 +124,22 @@ func TestExecutableQuote(t *testing.T) {
 			}
 			mustNoError(t, err)
 			mustEqual(t, "5054608483", quote.Minimum.String())
-			mustEqual(t, "5047026570", client.OfferAmount(quote.Minimum).String())
+			mustEqual(t, test.applied, quote.Slippage)
 			mustEqual(t, common.HexToAddress(routerTest), quote.Router)
 			mustEqual(t, now.Add(30*time.Second), quote.ValidUntil)
 		})
 	}
 }
 
-func assertQuery(t *testing.T, req *http.Request) {
+func assertQuery(t *testing.T, req *http.Request, slippage, integrator string) {
 	t.Helper()
 	query := req.URL.Query()
 	for key, value := range map[string]string{
 		"fromChain": "1", "toChain": "1", "fromToken": settlementTest, "toToken": destinationTest,
 		"fromAmount": "5090000000", "fromAddress": executorTest, "toAddress": executorTest,
-		"slippageScope": "route", "allowExchanges": "paraswap", "slippage": "0.005",
+		"slippageScope": "route", "allowExchanges": "paraswap", "slippage": slippage, "integrator": integrator,
 	} {
-		if !strings.EqualFold(query.Get(key), value) {
+		if !strings.EqualFold(query.Get(key), value) || query.Has(key) != (value != "") {
 			t.Errorf("%s = %q, want %q", key, query.Get(key), value)
 		}
 	}

@@ -26,14 +26,16 @@ type OrdersResponseOrdersInner struct {
 	Swapper     string         `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
 	TxHash      NullableString `json:"txHash" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
 	// Base-10 uint256 string from 0 through 115792089237316195423570985008687907853269984665640564039457584007913129639935; leading zeroes are accepted.
-	Nonce                string                                         `json:"nonce" validate:"regexp=^\\d+$"`
-	Input                CreateOrderRequestQuoteAggregatedOutputsInner  `json:"input"`
-	Outputs              []OrdersResponseOrdersInnerOutputsInner        `json:"outputs"`
-	SettledAmounts       []OrdersResponseOrdersInnerSettledAmountsInner `json:"settledAmounts"`
-	EncodedOrder         *string                                        `json:"encodedOrder,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	ProtocolSignature    *string                                        `json:"protocolSignature,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	Deadline             *int64                                         `json:"deadline,omitempty"`
-	Filler               *string                                        `json:"filler,omitempty" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	Nonce             string                                         `json:"nonce" validate:"regexp=^\\d+$"`
+	Input             CreateOrderRequestQuoteAggregatedOutputsInner  `json:"input"`
+	Outputs           []OrdersResponseOrdersInnerOutputsInner        `json:"outputs"`
+	SettledAmounts    []OrdersResponseOrdersInnerSettledAmountsInner `json:"settledAmounts"`
+	EncodedOrder      *string                                        `json:"encodedOrder,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
+	ProtocolSignature *string                                        `json:"protocolSignature,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
+	Deadline          *int64                                         `json:"deadline,omitempty"`
+	Filler            *string                                        `json:"filler,omitempty" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	// Manual conversion slippage cap in basis points for composed swaps. Omit for Auto.
+	MaxSlippageBps       *int64 `json:"maxSlippageBps,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -436,6 +438,38 @@ func (o *OrdersResponseOrdersInner) SetFiller(v string) {
 	o.Filler = &v
 }
 
+// GetMaxSlippageBps returns the MaxSlippageBps field value if set, zero value otherwise.
+func (o *OrdersResponseOrdersInner) GetMaxSlippageBps() int64 {
+	if o == nil || IsNil(o.MaxSlippageBps) {
+		var ret int64
+		return ret
+	}
+	return *o.MaxSlippageBps
+}
+
+// GetMaxSlippageBpsOk returns a tuple with the MaxSlippageBps field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *OrdersResponseOrdersInner) GetMaxSlippageBpsOk() (*int64, bool) {
+	if o == nil || IsNil(o.MaxSlippageBps) {
+		return nil, false
+	}
+	return o.MaxSlippageBps, true
+}
+
+// HasMaxSlippageBps returns a boolean if a field has been set.
+func (o *OrdersResponseOrdersInner) HasMaxSlippageBps() bool {
+	if o != nil && !IsNil(o.MaxSlippageBps) {
+		return true
+	}
+
+	return false
+}
+
+// SetMaxSlippageBps gets a reference to the given int64 and assigns it to the MaxSlippageBps field.
+func (o *OrdersResponseOrdersInner) SetMaxSlippageBps(v int64) {
+	o.MaxSlippageBps = &v
+}
+
 func (o OrdersResponseOrdersInner) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -467,6 +501,9 @@ func (o OrdersResponseOrdersInner) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.Filler) {
 		toSerialize["filler"] = o.Filler
+	}
+	if !IsNil(o.MaxSlippageBps) {
+		toSerialize["maxSlippageBps"] = o.MaxSlippageBps
 	}
 
 	for key, value := range o.AdditionalProperties {
@@ -508,6 +545,7 @@ func (o *OrdersResponseOrdersInner) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "protocolSignature")
 		delete(additionalProperties, "deadline")
 		delete(additionalProperties, "filler")
+		delete(additionalProperties, "maxSlippageBps")
 		o.AdditionalProperties = additionalProperties
 	}
 

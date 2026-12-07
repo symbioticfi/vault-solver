@@ -16,8 +16,7 @@ import (
 
 type settlementRouting interface {
 	Settlement(tokenIn, tokenOut common.Address) (common.Address, bool)
-	Quote(ctx context.Context, from, to common.Address, amount *big.Int) (lifiroute.Quote, error)
-	OfferAmount(minimum *big.Int) *big.Int
+	Quote(ctx context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (lifiroute.Quote, error)
 }
 
 func settlementToken(routing settlementRouting, in, out common.Address) (common.Address, bool) {
@@ -43,7 +42,7 @@ func conversionCalls(settlement common.Address, amount *big.Int, route lifiroute
 }
 
 func (e *executionService) fillConversion(
-	ctx context.Context, order executor.IReactorOrder, selected *fillPlan,
+	ctx context.Context, order executor.IReactorOrder, selected *fillPlan, maxSlippage *int64,
 ) ([]executorCall, time.Time, error) {
 	final := order.Outputs[0].Token // executableOrderTerms already verified the common output token.
 	settlement, composed := settlementToken(e.routing, order.Request.TokenIn, final)
@@ -65,7 +64,7 @@ func (e *executionService) fillConversion(
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	route, err := e.routing.Quote(ctx, settlement, final, total)
+	route, err := e.routing.Quote(ctx, settlement, final, total, maxSlippage)
 	if err != nil {
 		return nil, time.Time{}, err
 	}

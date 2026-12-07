@@ -19,46 +19,63 @@ var (
 )
 
 type fixtureRouting struct {
-	route lifiroute.Quote
-	err   error
-	sizes []*big.Int
+	route       lifiroute.Quote
+	err         error
+	sizes       []*big.Int
+	maxSlippage []*int64
 }
 
 func (*fixtureRouting) Settlement(in, out common.Address) (common.Address, bool) {
 	return tOut, in == tIn && out == testDestination
 }
 
-func (f *fixtureRouting) Quote(_ context.Context, from, to common.Address, amount *big.Int) (lifiroute.Quote, error) {
+func (f *fixtureRouting) Quote(_ context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (lifiroute.Quote, error) {
 	if from != tOut || to != testDestination {
 		return lifiroute.Quote{}, errors.Errorf("unexpected route %s -> %s", from, to)
 	}
 	f.sizes = append(f.sizes, new(big.Int).Set(amount))
+	f.maxSlippage = append(f.maxSlippage, maxSlippage)
 	return f.route, f.err
-}
-
-func (*fixtureRouting) OfferAmount(minimum *big.Int) *big.Int {
-	return new(big.Int).Sub(minimum, big.NewInt(100))
 }
 
 func TestComposedQuotePreservesFinalToken(t *testing.T) {
 	srv := testServer()
 	body := validQuoteBody()
 	body.TokenOut = testDestination.Hex()
-	routing := &fixtureRouting{route: lifiroute.Quote{Minimum: big.NewInt(998000)}}
+	body.MaxSlippageBps = i64Ptr(70)
+	routing := &fixtureRouting{route: lifiroute.Quote{Minimum: big.NewInt(998000), Slippage: "0.005000001"}}
 	srv.quotes.routing = routing
 	decision, err := srv.quotes.quote(t.Context(), &body)
 	if err != nil || decision.response == nil {
 		t.Fatalf("composed quote: response %v, reason %q, error %v", decision.response, decision.reason, err)
 	}
 	if len(routing.sizes) != 1 || routing.sizes[0].String() != "1000000" ||
-		decision.response.TokenOut != lowerAddr(testDestination) || decision.response.AmountOut != "997900" {
+		decision.response.TokenOut != lowerAddr(testDestination) || decision.response.AmountOut != "998000" ||
+		routing.maxSlippage[0] == nil || *routing.maxSlippage[0] != 70 ||
+		decision.response.Conversion == nil || decision.response.Conversion.Provider != "lifi" ||
+		decision.response.Conversion.SettlementToken != lowerAddr(tOut) || decision.response.Conversion.Slippage != "0.005000001" {
 		t.Fatalf("quote = %+v, settlement amounts = %v", decision.response, routing.sizes)
 	}
 
 	body.TokenOut = tOut.Hex()
 	decision, err = srv.quotes.quote(t.Context(), &body)
-	if err != nil || decision.response == nil || decision.response.AmountOut != "1000000" || len(routing.sizes) != 1 {
+	if err != nil || decision.response == nil || decision.response.AmountOut != "1000000" || decision.response.Conversion != nil || len(routing.sizes) != 1 {
 		t.Fatalf("direct quote = %+v, error %v, settlement amounts = %v", decision.response, err, routing.sizes)
+	}
+}
+
+func TestComposedQuoteRejectsInvalidSlippage(t *testing.T) {
+	for _, limit := range []int64{0, 501} {
+		srv := testServer()
+		routing := &fixtureRouting{}
+		srv.quotes.routing = routing
+		body := validQuoteBody()
+		body.TokenOut = testDestination.Hex()
+		body.MaxSlippageBps = i64Ptr(limit)
+		decision, err := srv.quotes.quote(t.Context(), &body)
+		if err == nil || decision.response != nil || len(routing.sizes) != 0 {
+			t.Fatalf("invalid cap %d produced quote %v, error %v and provider calls %v", limit, decision.response, err, routing.sizes)
+		}
 	}
 }
 
@@ -91,9 +108,10 @@ func TestComposedFillRequotesAndUsesFinalSignedAmount(t *testing.T) {
 			}
 			be.executable.EncodedOrder = strPtr(hexutil.Encode(raw))
 			be.executable.Outputs[0].Token = testDestination.Hex()
+			be.executable.MaxSlippageBps = i64Ptr(70)
 			syncCycle(t.Context(), e)
 
-			if len(router.sizes) != 1 || router.sizes[0].String() != "900000" {
+			if len(router.sizes) != 1 || router.sizes[0].String() != "900000" || router.maxSlippage[0] == nil || *router.maxSlippage[0] != 70 {
 				t.Fatalf("route request sizes %v, want settlement 900000", router.sizes)
 			}
 			if !tc.send {
@@ -108,7 +126,7 @@ func TestComposedFillRequotesAndUsesFinalSignedAmount(t *testing.T) {
 				}
 				router.route.Minimum = big.NewInt(920000)
 				syncCycle(t.Context(), e)
-				if len(router.sizes) != 2 {
+				if len(router.sizes) != 2 || router.maxSlippage[1] == nil || *router.maxSlippage[1] != 70 {
 					t.Fatalf("retry did not refresh LI.FI route, got %d route calls", len(router.sizes))
 				}
 			}

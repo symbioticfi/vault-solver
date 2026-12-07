@@ -451,12 +451,16 @@ backend supplies adapter inventory in its actual collateral units and retains
 the requested destination as the quote's `tokenOut`. The configured triple
 selects the collateral. The native strategy prices and reserves that collateral
 with full input coverage and an unchanged native adapter or discount leg. The
-solver returns the LI.FI atomic route floor minus a small configurable buffer as
-the final-token bid.
+solver returns LI.FI's exact atomic route floor as the final-token bid, plus
+the effective commitment slippage as a decimal string in `conversion` metadata.
+An absent `maxSlippageBps` selects Auto and omits `slippage` on the LI.FI request.
+A manual setting from 1 to 500 bps is sent as a decimal fraction and persisted
+by the backend on the award. Auto accepts a matching commitment up to 500 bps.
 
 Before filling, rebuild and resolve the Liquid Lane legs and obtain fresh
-calldata for their planned payout. The signed protocol and swapper terms retain
-the original final asset, recipient, and deadline. Allow only a same-chain
+calldata for their planned payout using the persisted manual setting or Auto.
+The signed protocol and swapper terms retain the original final asset,
+recipient, minimum, and deadline. Allow only a same-chain
 ERC-20-to-ERC-20 LI.FI swap, optionally with one configured fee forwarder call
 ahead of the swap. Validate the route-wide slippage commitment along with the
 destination, input, minimum and configured call targets in the router calldata.
@@ -465,7 +469,9 @@ settlement allowance, executes the route, and clears that allowance. Reactor
 transfers the signed final output after the callback. The transaction manager
 estimates gas over the complete fill before signing, and uses the earliest of
 the order deadline, discount expiry and local LI.FI route TTL. Route preparation
-failure is retried on later polls while the award remains open. Mined failures
+failure is retried on later polls while the award remains open. A market move
+between quoting and filling can make the fresh route fall below the signed
+floor even when Liquid Lane still has settlement capacity. Mined failures
 use the standard reconciliation and bounded retry rules.
 
 The Reactor needs prior ERC-20 approval from the swapper. The first configured
