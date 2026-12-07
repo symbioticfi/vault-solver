@@ -230,21 +230,16 @@ func TestOfferPassChecksAllCandidatesBeforePosting(t *testing.T) {
 	}
 }
 
-func TestOfferPassSkipsAuctionsAlreadyAnsweredByMaker(t *testing.T) {
+func TestOfferPassChecksAuctionsAnsweredOnlyByAnotherMaker(t *testing.T) {
 	w, c, data := offerPassFixture(t)
-	answered, unanswered := common.HexToAddress("0x101"), common.HexToAddress("0x102")
-	auctions := []threef.AuctionDto{testAuction(data.market, 1, answered), testAuction(data.market, 2, unanswered)}
-	own := testOffer(data.market, 1, "CANCELLED", "1")
-	own.RequestId = answered.Hex()
+	request := common.HexToAddress("0x102")
+	auctions := []threef.AuctionDto{testAuction(data.market, 2, request)}
 	foreign := testOffer(data.market, 2, "SUBMITTED", "1")
-	foreign.Maker, foreign.RequestId = common.HexToAddress("0x999").Hex(), unanswered.Hex()
-	c.offers = []threef.OfferDto{own, foreign}
+	foreign.Maker, foreign.RequestId = common.HexToAddress("0x999").Hex(), request.Hex()
+	c.offers = []threef.OfferDto{foreign}
 	calls := 0
-	chain := eligibilityReads(t, data.pin, data.recipe, data.tree, func(msg ethereum.CallMsg) error {
+	chain := eligibilityReads(t, data.pin, data.recipe, data.tree, func(ethereum.CallMsg) error {
 		calls++
-		if !bytes.Contains(msg.Data, common.LeftPadBytes(unanswered.Bytes(), 32)) {
-			t.Fatal("rechecked an auction already answered by this maker")
-		}
 		return policyRevertError{}
 	})
 	if err := w.evaluate(t.Context(), chain, data.pin, data.markets, auctions, c.offers, nil); err != nil {

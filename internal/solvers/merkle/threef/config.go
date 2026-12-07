@@ -13,12 +13,19 @@ import (
 )
 
 const pollInterval = 15 * time.Second
+
+// maxOfferPasses bounds the offer passes run back to back while each one changes an offer.
+const maxOfferPasses = 8
 const operationTimeout = 30 * time.Second
 
 // defaultOfferExpiryBuffer is added to an auction's solve start when offerExpiryBuffer is unset: two
 // hours of solve-window slack, as the non-Merkle 3F solver uses. An offer only has to outlast its
 // acceptance; the mint window is separate and starts then.
 const defaultOfferExpiryBuffer = 2 * time.Hour
+
+// defaultSolveStartLock leaves an unaccepted offer as it is in the last 5 minutes before its auction
+// solves: a re-post then could race the solve.
+const defaultSolveStartLock = 5 * time.Minute
 
 type config struct {
 	Mode      string             `yaml:"mode"`
@@ -30,13 +37,16 @@ type config struct {
 	Broker    string             `yaml:"broker"`
 	// OfferExpiryBuffer is added to an auction's solve start to set an offer's expiration.
 	OfferExpiryBuffer string `yaml:"offerExpiryBuffer"`
+	// SolveStartLock is how long before its auction's solve start an unaccepted offer stops being
+	// resized for other auctions.
+	SolveStartLock string `yaml:"solveStartLock"`
 	// Chains adds 3F auctions on other chains, one entry per chain ID; empty leaves the solver on
 	// Ethereum only.
 	Chains []chainConfig `yaml:"chains"`
 	// AttestationURL is the Circle attestation API origin; required with Chains.
 	AttestationURL string `yaml:"attestationUrl"`
 
-	offerExpiryBuffer time.Duration
+	offerExpiryBuffer, solveStartLock time.Duration
 }
 
 func (c config) apiConfig() apiConfig {
@@ -67,6 +77,9 @@ func parseConfig(node yaml.Node) (config, error) {
 	}
 	cfg.Broker = broker.Hex()
 	if cfg.offerExpiryBuffer, err = parse.Duration(cfg.OfferExpiryBuffer, defaultOfferExpiryBuffer, "offerExpiryBuffer"); err != nil {
+		return config{}, err
+	}
+	if cfg.solveStartLock, err = parse.Duration(cfg.SolveStartLock, defaultSolveStartLock, "solveStartLock"); err != nil {
 		return config{}, err
 	}
 	if err := permissions.ValidateURL(cfg.Curator.URL); err != nil {

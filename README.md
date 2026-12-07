@@ -753,6 +753,18 @@ For liquidity commitments, the built-in strategies apply these limits:
   independently and never split one auction between them. An adapter's own offer, while 3F has not
   accepted it, is re-posted when capacity freed since it was placed lets it cover more of the request
   or when the adapter's min yield changed so the live price no longer matches the floor.
+  Liquidity goes to the auction that solves first: each pass the default strategy sizes the
+  auctions by solve start, earliest first, from the adapter's liquidity and limits as if none of
+  its open offers were listed, then re-posts, cancels or creates offers to match. When the earlier
+  auction lacks liquidity, the adapter's open offer on the later one is re-posted with a smaller
+  principal, priced like a new offer of that size, and the earlier auction is bid on in the same
+  pass. The later offer is cancelled only when nothing the adapter may offer is left for it. An
+  open offer whose auction solves within `strategy.config.solveStartLock` (default `5m`), or has
+  started solving, is left as it is, and so is one 3F accepted. Auctions with the same solve start
+  go by auction ID, one with no solve start ranks after those that have one, and one already
+  solving is bid on only with what the others leave.
+  Webhook strategies receive each auction's `solveStart` (omitted when 3F gives none) and cannot
+  cancel offers.
   Expiration is at least `now + offerExpiryBuffer`. Webhook `liveOffers[]` entries carry decimal-string
   `principal` and `expectedReturn` plus `open` (true while 3F has not accepted the offer, so a returned
   offer on that pair replaces it); remote strategies must reserve the principal as well as the live
@@ -1240,7 +1252,20 @@ the recipe's funding steps in one `eth_call`, which needs the account's Curator 
 (fetched once per root) and an RPC that accepts `eth_call` code overrides. Offers do not depend on
 either: without them the figure is estimated from the recipe's limits. An offer expires at the auction's solve start plus
 `offerExpiryBuffer` (default `2h`), and an unaccepted offer is re-posted in place when
-more principal fits or its return is above the current price. Curator supplies permission data and proofs
+more principal fits or its return is above the current price. Cash goes to the auction that solves
+first: each pass sizes the auctions by solve start, earliest first, as if no unaccepted offer were
+open, and changes the offers to match. When an earlier auction wants more than is free, the
+unaccepted offer on the later auction is re-posted with a smaller principal, priced like a new bid
+of that size, and the earlier auction is bid on in the same pass, as soon as 3F confirms the
+smaller offer. An offer above the account's cash or the policy budget is reduced
+the same way. An offer is cancelled only when nothing is left for it, no valid price exists at the
+smaller size, or 3F refuses the re-post. A cancelled offer, including one cancelled in the curator
+UI, does not stop a new bid on its auction. An unaccepted offer whose auction solves within
+`solveStartLock` (default `5m`), or has started solving, is neither grown nor reduced for another
+auction, and an accepted offer is never touched. Auctions with the same solve start go by auction
+ID, one with no solve start ranks after those that have one, and one already solving is bid on
+only with what the others leave. With `chains`,
+Ethereum and the other chains' auctions funded by the same token rank in one list. Curator supplies permission data and proofs
 for mint execution and for that replay. The recipe caller may be the process signer or an
 AccessManager granting that signer immediate `RecipeExecutor.execute` permission.
 The solver rechecks this grant before submitting offers and uses the shared SDK

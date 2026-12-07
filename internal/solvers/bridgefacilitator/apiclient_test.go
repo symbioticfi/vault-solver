@@ -2,6 +2,7 @@ package bridgefacilitator
 
 import (
 	"context"
+	"encoding/json"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -55,5 +56,37 @@ func TestAPIClient_ListOffers_SignedPerAdapter(t *testing.T) {
 	if gotMaker != lowerAddr(adapter) || gotDeadline == "" || chainID != 11155111 ||
 		!strings.HasPrefix(gotAuth, "Bearer 0x") || gotKey != "" {
 		t.Fatalf("maker=%q chainId=%q deadline=%q auth=%q key=%q", gotMaker, gotChainID, gotDeadline, gotAuth, gotKey)
+	}
+}
+
+func TestAPIClient_CancelOffer_SignedPerAdapter(t *testing.T) {
+	var body map[string]any
+	status := "CANCELLED"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/offer/cancel" || r.Header.Get("x-api-key") != "" {
+			t.Errorf("path = %q key = %q, want a keyless /v1/offer/cancel", r.URL.Path, r.Header.Get("x-api-key"))
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":7,"status":"` + status + `"}`))
+	}))
+	defer srv.Close()
+
+	adapter := common.HexToAddress("0x00000000000000000000000000000000000000Aa")
+	ac := newAPIClient(srv.URL, fakeSigner{}, big.NewInt(11155111), 5*time.Second, logr.Discard())
+	if err := ac.cancelOffer(context.Background(), adapter, 7); err != nil {
+		t.Fatalf("cancelOffer: %v", err)
+	}
+	signature, _ := body["signature"].(string)
+	if body["offerId"] != float64(7) || body["maker"] != lowerAddr(adapter) || body["chainId"] != float64(11155111) ||
+		body["deadline"] == nil || len(signature) != 132 {
+		t.Fatalf("cancel body = %#v", body)
+	}
+	// Only a confirmed cancellation frees the offer's liquidity.
+	status = "ACCEPTED"
+	if err := ac.cancelOffer(context.Background(), adapter, 7); err == nil || !strings.Contains(err.Error(), "did not confirm cancellation") {
+		t.Fatalf("an offer left ACCEPTED must be an error, got %v", err)
 	}
 }

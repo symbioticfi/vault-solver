@@ -228,8 +228,40 @@ live offer's own nonce so `POST /v1/offer` updates that offer (3F confirmed an u
 `auctionId`, `maker` and `nonce`) and the Request contract, which consumes at most one offer per maker nonce,
 can never fund both the old and the new signature. Only a `SUBMITTED`
 offer's nonce is ever reused, and when 3F lists several unexpired offers on one auction the open one is
-the one kept, so a funded or minting sibling cannot hide it. It never shrinks an
-offer, and leaves accepted offers alone. The
+the one kept, so a funded or minting sibling cannot hide it. It shrinks an offer only
+for an auction that solves sooner (below), and leaves accepted offers alone. Liquidity goes to the auction that solves first (SYM-1022):
+the strategy is one plan per pass, worked out per adapter as if none of the adapter's open offers
+were listed. It sizes the auctions by `solve_start_time`, earliest first, then those with no solve
+start, then those already solving, and the adapter reserves each result before the next auction is
+sized. Equal solve starts go by auction ID: an order that never changes cannot move liquidity back
+and forth. An open offer whose auction solves within `solveStartLock` (default strategy config,
+default 5m) or is already solving is left as it is, its principal committed like an accepted
+one's: a re-post that close could race the solve. The lock replaced the minimum gap between solve
+starts the issue first asked for (2026-12-07): keeping an allocation inside a gap needs the plan
+to track what every open offer holds, and the gap was there to keep re-posts away from the solve,
+which the lock does directly. An offer is reduced only when an auction sized before it got a new
+or larger offer: liquidity reading short or a lowered limit never reduce it by themselves (a loan
+the chain already counts can still be listed live for a pass, which counts it twice). The plan is then compared with the open offers: more
+principal or a stale price is a re-post, a displaced offer is re-posted smaller. A shrunk offer
+is an ordinary re-post: the smaller principal, the return a new offer of that size would carry
+(floor plus partial-consumption margin inside the auction bounds, checked by `ValidateYield` in the
+strategy and again by the solver before signing), signed under the live offer's nonce so 3F
+replaces it and the Request contract can consume only one of the two signatures. This assumes 3F
+accepts a smaller principal in an update the way it accepts a larger one. The smaller principal is
+also capped at the adapter's current `maxAssetsPerRequest`, so every re-signed offer passes
+`onRequestConsumed` as a new one would (size limits, `minYieldPerRequest`, expiration). The chain
+does not revoke the larger signature: it stays consumable under the same nonce until it expires or
+one of the two is consumed, so 3F replacing it off chain is what frees the liquidity, as with a
+cancel. If it were consumed it is still bound by the adapter's own limits and allocation. The offer is cancelled
+instead only when nothing is left for it, the rest is under the adapter's `minAssets`, or no valid
+price exists at that size. The solver cancels through `POST /v1/offer/cancel`, signed per adapter
+with the `CancelOffer` EIP-712 type like the offer listing. A reallocation is one pass: the solver sends the plan's cancels, then
+its smaller re-posts, then every other offer. Nothing is promised twice because an adapter whose
+cancel or smaller re-post failed gets no further offers in that pass; they were sized on it.
+An accepted offer, or one whose auction
+solves within the lock, is never changed, an auction already solving is bid on only with what the
+others leave, and an auction with no solve start ranks after those that have one. The webhook strategy receives `solveStart` per
+auction and cannot return cancels. The
 1-2 minute poll is authoritative and always surfaces our own just-submitted offers, so any pair not in
 the fresh listing is gone and dropped (no local record is kept between passes). Funding headroom is the adapter's own
 `getMaxAssets()` (it folds in the delegator's per-adapter `limitOf`, the vault's `withdrawable`, and
@@ -436,7 +468,12 @@ Tracked TODOs and known gaps — each a scoped follow-up; none block release.
   risk-adjusted target rate, time-in-auction, or competing-offer logic should replace it with a local
   custom strategy or the built-in `webhook` strategy. The strategy returns principal and expected
   return; the solver only signs and submits the returned offer.
-- **Offer cancellation.** `OfferControllerCancelV1` not wired — needs offer-id↔auction state.
+- **Solve-order follow-ups (SYM-1022).** A reallocation is done in the discovery pass that sees
+  it, so `intervals.discover` only bounds how soon a new auction is noticed. No minimum amount is required before an offer is shrunk for an earlier
+  auction. Accepted on 2026-12-05 without a check against 3F: a signed offer re-posted with a
+  smaller principal replaces the larger one, and the larger signature staying consumable on chain
+  until then is not treated as a risk. A refused re-post is logged and the offer stays as it is.
+  Webhook strategies cannot return cancels.
 - **Chain transport** — HTTP(S) RPC only. The unused `chain.wsUrl` option and WebSocket/IPC RPC path were removed; reconcile/redeem remains poll-based.
 - **Resolved: pre-sign redeem estimation budget.** `redeem` still submits without a request
   deadline or supplied gas limit. The shared manager now bounds initial estimation and its fallback
