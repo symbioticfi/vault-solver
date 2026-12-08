@@ -457,8 +457,11 @@ route floor as the final-token bid in `amountOut`, its validated final-token
 estimate in `estimatedAmountOut`, and the numeric percent as `slippageTolerance`.
 Ranking and signing use the bid. Public quotes list the estimated `amount`,
 signed `minAmount`, and share in `bps` for each paid recipient in
-`aggregatedOutputs`. Direct quotes use the signed minimum as the estimate.
-Composed quotes also report `slippageTolerance`. The backend passes optional
+`aggregatedOutputs`. Public quote requests can specify `outputs[].portionBps`
+with up to two decimal places. The backend allocates these shares in whole
+base units and returns the remainder to the primary recipient. Direct quotes use
+the signed minimum as the estimate. Composed quotes also report
+`slippageTolerance`. The backend passes optional
 `maxSlippageBps` for initial manual quotes or `minimumAmountOut` when refreshing
 a composed quote for order creation. The latter is the sum of the originally
 signed final-token outputs.

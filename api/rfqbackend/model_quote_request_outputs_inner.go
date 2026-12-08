@@ -19,9 +19,10 @@ var _ MappedNullable = &QuoteRequestOutputsInner{}
 
 // QuoteRequestOutputsInner struct for QuoteRequestOutputsInner
 type QuoteRequestOutputsInner struct {
-	Token                string `json:"token" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	Recipient            string `json:"recipient" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	PortionBps           *int64 `json:"portionBps,omitempty"`
+	Token     string `json:"token" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	Recipient string `json:"recipient" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	// Share of the gross output in basis points, with up to two decimal places.
+	PortionBps           *float32 `json:"portionBps,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -95,9 +96,9 @@ func (o *QuoteRequestOutputsInner) SetRecipient(v string) {
 }
 
 // GetPortionBps returns the PortionBps field value if set, zero value otherwise.
-func (o *QuoteRequestOutputsInner) GetPortionBps() int64 {
+func (o *QuoteRequestOutputsInner) GetPortionBps() float32 {
 	if o == nil || IsNil(o.PortionBps) {
-		var ret int64
+		var ret float32
 		return ret
 	}
 	return *o.PortionBps
@@ -105,7 +106,7 @@ func (o *QuoteRequestOutputsInner) GetPortionBps() int64 {
 
 // GetPortionBpsOk returns a tuple with the PortionBps field value if set, nil otherwise
 // and a boolean to check if the value has been set.
-func (o *QuoteRequestOutputsInner) GetPortionBpsOk() (*int64, bool) {
+func (o *QuoteRequestOutputsInner) GetPortionBpsOk() (*float32, bool) {
 	if o == nil || IsNil(o.PortionBps) {
 		return nil, false
 	}
@@ -121,8 +122,8 @@ func (o *QuoteRequestOutputsInner) HasPortionBps() bool {
 	return false
 }
 
-// SetPortionBps gets a reference to the given int64 and assigns it to the PortionBps field.
-func (o *QuoteRequestOutputsInner) SetPortionBps(v int64) {
+// SetPortionBps gets a reference to the given float32 and assigns it to the PortionBps field.
+func (o *QuoteRequestOutputsInner) SetPortionBps(v float32) {
 	o.PortionBps = &v
 }
 

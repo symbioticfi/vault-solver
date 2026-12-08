@@ -2795,9 +2795,11 @@
                                 "pattern": "^\\d+$"
                               },
                               "portionBps": {
-                                "type": "integer",
+                                "type": "number",
                                 "minimum": 0,
-                                "maximum": 10000
+                                "maximum": 10000,
+                                "multipleOf": 0.01,
+                                "description": "Share of the gross output in basis points, with up to two decimal places."
                               }
                             },
                             "required": [
@@ -3217,9 +3219,11 @@
                   "pattern": "^0x[a-fA-F0-9]{40}$"
                 },
                 "portionBps": {
-                  "type": "integer",
+                  "type": "number",
                   "minimum": 0,
-                  "maximum": 10000
+                  "maximum": 10000,
+                  "multipleOf": 0.01,
+                  "description": "Share of the gross output in basis points, with up to two decimal places."
                 }
               },
               "required": [
