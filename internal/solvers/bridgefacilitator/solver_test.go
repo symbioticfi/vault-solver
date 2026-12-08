@@ -2,6 +2,7 @@ package bridgefacilitator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"net/http"
@@ -402,5 +403,48 @@ func TestDeclineSkipsLogsOnlyAtDebug(t *testing.T) {
 		case verbosity == 1 && (len(lines) != 1 || !strings.Contains(lines[0], `"3 more"`) || !strings.Contains(lines[0], `"auction #: maxRate is unresolved"=23`)):
 			t.Fatalf("debug on logged %q, want one capped summary", lines)
 		}
+	}
+}
+
+func TestCancelOfferOnlyWithdrawsListedOpenOffers(t *testing.T) {
+	t.Parallel()
+
+	var cancelled []float64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			OfferID float64 `json:"offerId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		cancelled = append(cancelled, body.OfferID)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":7,"status":"CANCELLED"}`))
+	}))
+	defer srv.Close()
+
+	adapter := common.HexToAddress("0x00000000000000000000000000000000000000A0")
+	s := &Solver{api: newAPIClient(srv.URL, fakeSigner{}, big.NewInt(1), time.Second, logr.Discard()), offers: newOfferTracker()}
+	s.offers.reconcileAdapter(adapter, map[int64]offerState{
+		1: {id: 7, principal: big.NewInt(600), open: true},
+		2: {id: 8, principal: big.NewInt(400)}, // accepted: 3F would refuse, so it is not asked
+	})
+	for _, auction := range []int64{1, 2, 3} {
+		s.cancelOffer(t.Context(), types.OfferCancel{AuctionID: auction, Maker: adapter})
+	}
+	if len(cancelled) != 1 || cancelled[0] != 7 {
+		t.Fatalf("cancelled offers = %v, want only the open offer 7", cancelled)
+	}
+}
+
+func TestBuildAuctionSnapshotCarriesSolveStart(t *testing.T) {
+	t.Parallel()
+
+	dto := testAuctionDto(1, common.HexToAddress("0x03"), "700")
+	start := "2026-02-16T12:00:00.000Z"
+	dto.SolveStartTime = *threef.NewNullableString(&start)
+	snapshot, err := buildAuctionSnapshot(auctionView{dto}, 0, newOfferTracker(), time.Unix(0, 0))
+	if err != nil || snapshot.SolveStart.Unix() != 1771243200 {
+		t.Fatalf("solve start = %v, err %v", snapshot.SolveStart, err)
 	}
 }

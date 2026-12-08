@@ -6,7 +6,6 @@ import (
 	"maps"
 	"math/big"
 	"sort"
-	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
@@ -72,6 +71,9 @@ type offerWorkflow struct {
 	// spend before its own reservations: the shared ledger's figure when several chains draw on
 	// the asset. errCashUnknown leaves the market's offers untouched for the pass.
 	cash func(market mintMarket, fundable *big.Int) (*big.Int, error)
+	// held, when set, returns the figure cash reads for this chain's reservations of an asset, nil
+	// when it reads none. A plan counts on it, so cash follows what the plan reserves.
+	held func(asset common.Address) *big.Int
 	// changed reports that the last evaluate mutated offers, so figures read before it are stale.
 	changed bool
 }
@@ -366,21 +368,70 @@ func authorizationChange(a, b recipes.Snapshot) string {
 // evaluate is owned by Run. Every membership result, including rejection,
 // belongs to this exact pin and is discarded after the pass.
 func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin provider.Snapshot, markets []mintMarket, auctions []threef.AuctionDto, offers []threef.OfferDto, validate func(context.Context) error) error {
+	w.changed = false
+	book, err := w.open(ctx, chain, pin, markets, auctions, offers, validate)
+	if err != nil {
+		return err
+	}
+	w.changed, err = runBooks(ctx, book)
+	return err
+}
+
+// openBook is a book whose markets are still being read: which requests each one takes.
+type openBook struct {
+	offerBook
+
+	// candidates checks the request of every unanswered auction against the markets that could bid
+	// on it.
+	candidates func(context.Context) error
+	// close reports the requests found ineligible.
+	close func()
+}
+
+// runBooks sizes the offers of every book in one plan. Existing commitments are maintained first,
+// on what is already known, so a failed read for an optional new bid cannot starve them. A change
+// there ends the pass: the inventory read is stale.
+func runBooks(ctx context.Context, books ...*openBook) (changed bool, err error) {
+	plan := make([]*offerBook, len(books))
+	for i, book := range books {
+		plan[i] = &book.offerBook
+	}
+	defer func() {
+		for _, book := range books {
+			book.close()
+		}
+	}()
+	if changed, err = runOffers(ctx, plan, false); err != nil || changed {
+		return changed, err
+	}
+	for _, book := range books {
+		if err := book.candidates(ctx); err != nil {
+			return false, err
+		}
+	}
+	return runOffers(ctx, plan, true)
+}
+
+// open reads the policy terms and cash of a chain's markets at pin and checks the requests the
+// maker already has offers or unresolved bids on.
+func (w *offerWorkflow) open(ctx context.Context, chain provider.Reader, pin provider.Snapshot, markets []mintMarket, auctions []threef.AuctionDto, offers []threef.OfferDto, validate func(context.Context) error) (*openBook, error) {
 	if len(offers) > maxRows || len(auctions) > maxRows {
-		return errors.Errorf("3F offer inventory of %d auctions and %d offers exceeds the %d-row bound", len(auctions), len(offers), maxRows)
+		return nil, errors.Errorf("3F offer inventory of %d auctions and %d offers exceeds the %d-row bound", len(auctions), len(offers), maxRows)
 	}
 	byID, err := indexAuctions(auctions)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	live, blocked, err := inventory(pin.Account, offers, byID, w.bot.cancelled)
+	live, blocked, err := inventory(pin.Account, offers, byID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	w.changed = false
 	observations := make([]observation, len(markets))
 	memberships := make([]map[common.Address]bool, len(markets))
-	skipped := make([]bool, len(markets))
+	// skipped markets bid on nothing this pass; one whose cash is unknown is left out of the plan.
+	skipped, unknown := make([]bool, len(markets)), make([]bool, len(markets))
+	// cashNow asks a market's cash hook again, for the figure as a plan stands.
+	cashNow := make([]func() *big.Int, len(markets))
 	isEligible := w.eligible
 	if isEligible == nil {
 		isEligible = eligible
@@ -391,11 +442,12 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 	}
 	// One debug line per pass names the ineligible requests and the policy's revert reasons.
 	ineligible := newSkipLog(ctx)
-	defer func() {
+	book := &openBook{bot: w.bot, account: pin.Account, chainID: pin.ChainID.Uint64(), auctions: auctions, offers: offers, held: w.held, validate: validate}
+	book.close = func() {
 		if summary := ineligible.flush("3F requests ineligible"); summary != "" {
 			observability.Decline(ctx, "request_ineligible", summary)
 		}
-	}()
+	}
 	check := func(i int, request common.Address) error {
 		if _, known := memberships[i][request]; known {
 			return nil
@@ -410,20 +462,10 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 		memberships[i][request] = err == nil
 		return nil
 	}
-	run := func(i int, create bool) (bool, error) {
-		if validate != nil {
-			if err := validate(ctx); err != nil {
-				return false, err
-			}
-		}
-		observed := observations[i]
-		market := offerMarket{ChainID: pin.ChainID.Uint64(), Account: pin.Account, Executor: pin.Executor, Policy: observed.Market.Policy, RecipeHash: pin.RecipeHash, Asset: observed.Market.Asset, UnderlyingAsset: observed.Market.UnderlyingAsset, Budget: observed.Budget, MinimumYield1e8: observed.MinimumYield, MaxPrincipal: observed.MaxPrincipal, AvailableCash: observed.AvailableCash, EligibleRequests: memberships[i], CapPerRequest: observed.Market.MaxPrincipal != nil, Unserved: observed.Market.Unserved}
-		changed, err := w.bot.tickInventory(ctx, market, auctions, offers, create)
-		w.changed = w.changed || changed
-		return changed, err
+	fail := func(err error) (*openBook, error) {
+		book.close()
+		return nil, err
 	}
-	// Existing commitments are maintained before any optional new-bid simulation.
-	// A mutation invalidates the shared inventory and ends this pass immediately.
 	for i, market := range markets {
 		if market.Unserved {
 			// An accepted offer on this pair could not be minted: withdraw its offers, bid nothing.
@@ -431,32 +473,31 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 			observations[i] = observation{Market: market, Budget: new(big.Int), MinimumYield: new(big.Int), AvailableCash: new(big.Int), MaxPrincipal: new(big.Int)}
 			memberships[i] = maps.Clone(market.Requests)
 			skipped[i] = true
-			if changed, err := run(i, false); err != nil || changed {
-				return err
-			}
 			continue
 		}
 		observed, err := observePolicy(ctx, chain, pin, market)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 		// Offers count what the recipe can fund, not only idle cash: the mint withdraws the rest
 		// from the recipe's committed sources.
 		if observed.AvailableCash, err = w.fundable(ctx, chain, pin, market.Asset, observed.AvailableCash); err != nil {
-			return err
+			return fail(err)
 		}
 		if w.cash != nil {
-			if observed.AvailableCash, err = w.cash(market, observed.AvailableCash); errors.Is(err, errCashUnknown) {
+			fundable := observed.AvailableCash
+			cashNow[i] = func() *big.Int {
+				cash, _ := w.cash(market, fundable) // known: the same call just answered
+				return cash
+			}
+			if observed.AvailableCash, err = w.cash(market, fundable); errors.Is(err, errCashUnknown) {
 				reason := fmt.Sprintf("market %s/%s left untouched: %v", market.Asset.Hex(), market.UnderlyingAsset.Hex(), err)
 				observability.Log(ctx).V(1).Info("3F market skipped", "account", pin.Account.Hex(), "reason", reason)
 				observability.Decline(ctx, "cash_unknown", reason)
-				// Zero budget and cash keep the market out of every later step of this pass.
-				observations[i] = observation{Market: market, Budget: new(big.Int), MinimumYield: new(big.Int), AvailableCash: new(big.Int), MaxPrincipal: new(big.Int)}
-				memberships[i] = make(map[common.Address]bool)
-				skipped[i] = true
+				skipped[i], unknown[i] = true, true
 				continue
 			} else if err != nil {
-				return err
+				return fail(err)
 			}
 		}
 		observations[i] = observed
@@ -465,7 +506,7 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 			for _, previous := range pending {
 				if previous.OfferID == 0 && previous.Policy == market.Policy && previous.Asset == market.Asset && previous.UnderlyingAsset == market.UnderlyingAsset {
 					if err := check(i, previous.Request); err != nil {
-						return err
+						return fail(err)
 					}
 				}
 			}
@@ -474,77 +515,65 @@ func (w *offerWorkflow) evaluate(ctx context.Context, chain provider.Reader, pin
 					continue
 				}
 				if err := check(i, common.HexToAddress(offer.dto.RequestId)); err != nil {
-					return err
+					return fail(err)
 				}
 			}
 		}
-		if changed, err := run(i, false); err != nil || changed {
-			return err
-		}
-	}
-	type candidate struct {
-		market  int
-		request common.Address
-	}
-	candidates := make([]candidate, 0)
-	queued := make([]map[common.Address]bool, len(markets))
-	for i := range queued {
-		queued[i] = make(map[common.Address]bool)
-	}
-	for _, auction := range auctions {
-		if !strings.EqualFold(auction.Status, "OPEN") && !strings.EqualFold(auction.Status, "SOLVABLE") {
-			continue
-		}
-		id, _ := dtoID(auction.Id)
-		if blocked[id] {
-			continue
-		}
-		asset, err := depositAsset(auction)
-		if err != nil {
-			return err
-		}
-		for i, observed := range observations {
-			request := common.HexToAddress(auction.RequestId)
-			if observed.Budget.Sign() > 0 && observed.AvailableCash.Sign() > 0 && observed.Market.Asset == asset && !queued[i][request] {
-				queued[i][request] = true
-				candidates = append(candidates, candidate{i, request})
-			}
-		}
-	}
-	for _, selected := range candidates {
-		if err := check(selected.market, selected.request); err != nil {
-			return err
-		}
-	}
-	// Complete eligibility for every unanswered auction before creating an offer.
-	// Each market needs one bidding pass over the complete membership inventory.
-	attempted := make([]bool, len(markets))
-	for _, selected := range candidates {
-		if attempted[selected.market] || !memberships[selected.market][selected.request] {
-			continue
-		}
-		attempted[selected.market] = true
-		if changed, err := run(selected.market, true); err != nil || changed {
-			return err
-		}
 	}
 	for i, observed := range observations {
-		if attempted[i] || skipped[i] {
+		if unknown[i] {
 			continue
 		}
-		var reason string
-		switch {
-		case observed.Budget.Sign() <= 0:
-			reason = "policy budget is 0"
-		case observed.AvailableCash.Sign() <= 0:
-			reason = "available cash is 0"
-		default:
-			reason = "no open, unblocked auction has an eligible request for this asset"
-		}
-		observability.Log(ctx).V(1).Info("3F market not bidding", "asset", observed.Market.Asset.Hex(),
-			"underlyingAsset", observed.Market.UnderlyingAsset.Hex(), "reason", reason)
-		observability.Decline(ctx, "market_skipped", fmt.Sprintf("market %s/%s: %s",
-			observed.Market.Asset.Hex(), observed.Market.UnderlyingAsset.Hex(), reason))
+		market := offerMarket{ChainID: book.chainID, Account: pin.Account, Executor: pin.Executor, Policy: observed.Market.Policy, RecipeHash: pin.RecipeHash, Asset: observed.Market.Asset, UnderlyingAsset: observed.Market.UnderlyingAsset, Budget: observed.Budget, MinimumYield1e8: observed.MinimumYield, MaxPrincipal: observed.MaxPrincipal, AvailableCash: observed.AvailableCash, EligibleRequests: memberships[i], CapPerRequest: observed.Market.MaxPrincipal != nil, Unserved: observed.Market.Unserved, LiveCash: cashNow[i]}
+		book.markets = append(book.markets, market)
 	}
-	return nil
+	book.candidates = func(ctx context.Context) error {
+		// Complete eligibility for every unanswered auction before creating an offer.
+		bidding := make([]bool, len(markets))
+		for _, auction := range auctions {
+			id, _ := dtoID(auction.Id)
+			if !biddable(auction) || blocked[id] {
+				continue
+			}
+			asset, err := depositAsset(auction)
+			if err != nil {
+				return err
+			}
+			request := common.HexToAddress(auction.RequestId)
+			for i, observed := range observations {
+				if skipped[i] || observed.Budget.Sign() <= 0 || observed.Market.Asset != asset {
+					continue
+				}
+				// Zero cash on a shared ledger does not rule a bid out: the plan may take it back
+				// from an offer on another chain whose auction solves later.
+				if observed.AvailableCash.Sign() <= 0 && cashNow[i] == nil {
+					continue
+				}
+				if err := check(i, request); err != nil {
+					return err
+				}
+				bidding[i] = bidding[i] || memberships[i][request]
+			}
+		}
+		for i, observed := range observations {
+			if bidding[i] || skipped[i] {
+				continue
+			}
+			var reason string
+			switch {
+			case observed.Budget.Sign() <= 0:
+				reason = "policy budget is 0"
+			case observed.AvailableCash.Sign() <= 0:
+				reason = "available cash is 0"
+			default:
+				reason = "no open, unblocked auction has an eligible request for this asset"
+			}
+			observability.Log(ctx).V(1).Info("3F market not bidding", "asset", observed.Market.Asset.Hex(),
+				"underlyingAsset", observed.Market.UnderlyingAsset.Hex(), "reason", reason)
+			observability.Decline(ctx, "market_skipped", fmt.Sprintf("market %s/%s: %s",
+				observed.Market.Asset.Hex(), observed.Market.UnderlyingAsset.Hex(), reason))
+		}
+		return nil
+	}
+	return book, nil
 }

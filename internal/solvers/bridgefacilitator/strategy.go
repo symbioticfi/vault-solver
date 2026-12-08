@@ -14,6 +14,7 @@ import (
 	_ "github.com/symbioticfi/vault-solver/internal/solvers/bridgefacilitator/strategies/default"
 	"github.com/symbioticfi/vault-solver/internal/solvers/bridgefacilitator/strategies/types"
 	_ "github.com/symbioticfi/vault-solver/internal/solvers/bridgefacilitator/strategies/webhook"
+	threefrates "github.com/symbioticfi/vault-solver/internal/threef"
 )
 
 func newStrategy(spec StrategyConfig) (types.Strategy, error) {
@@ -131,6 +132,7 @@ func buildAuctionSnapshot(
 		RemainingAmount:  remaining,
 		MaxRateBps:       rateBps,
 		RateBasisSeconds: basis,
+		SolveStart:       threefrates.SolveStart(av.dto.GetSolveStartTime()),
 	}, nil
 }
 

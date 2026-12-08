@@ -31,13 +31,13 @@ func (l *skipLog) addf(format string, args ...any) {
 
 // flush writes the bounded debug summary and returns "N skipped, first R" for a span decline, or ""
 // when nothing was skipped.
-func (l *skipLog) flush(msg string, keysAndValues ...any) string {
+func (l *skipLog) flush(msg string) string {
 	if l.count == 0 {
 		return ""
 	}
 	if l.verbose {
 		checks, examples := observability.SummarizeReasons(l.reasons, observability.MaxReasonExamples)
-		l.debug.Info(msg, append(keysAndValues, "skipped", l.count, "checks", checks, "examples", examples)...)
+		l.debug.Info(msg, "skipped", l.count, "checks", checks, "examples", examples)
 	}
 	return fmt.Sprintf("%d skipped, first %s", l.count, l.reasons[0])
 }

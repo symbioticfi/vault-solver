@@ -2,6 +2,7 @@
 package threef
 
 import (
+	"cmp"
 	"math/big"
 	"time"
 
@@ -112,4 +113,32 @@ func OfferExpiration(solveStart string, buffer time.Duration, now time.Time) tim
 		return start.Add(buffer)
 	}
 	return now.Add(buffer)
+}
+
+// SolveStart parses an auction's solve start. The zero time means it is missing or malformed.
+func SolveStart(text string) time.Time {
+	start, _ := time.Parse(time.RFC3339, text)
+	return start
+}
+
+// Locked reports whether an open offer on an auction solving at start is left as it is: the auction
+// solves within lock from now, or is already solving. One with no solve start is never locked.
+func Locked(start, now time.Time, lock time.Duration) bool {
+	return !start.IsZero() && !start.After(now.Add(lock))
+}
+
+// CompareSolve orders two auctions by solve start for sizing: those still ahead of now, earliest
+// first, then those with no solve start (the zero time), then those already solving, which get
+// only what the others leave.
+func CompareSolve(a, b, now time.Time) int {
+	rank := func(start time.Time) int {
+		switch {
+		case start.After(now):
+			return 0
+		case start.IsZero():
+			return 1
+		}
+		return 2
+	}
+	return cmp.Or(cmp.Compare(rank(a), rank(b)), a.Compare(b))
 }

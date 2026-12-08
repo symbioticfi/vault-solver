@@ -1,23 +1,37 @@
 package defaultstrategy
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/symbioticfi/vault-solver/internal/parse"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	"github.com/symbioticfi/vault-solver/internal/solvers/bridgefacilitator/strategies"
 	"github.com/symbioticfi/vault-solver/internal/solvers/bridgefacilitator/strategies/types"
+	threefrates "github.com/symbioticfi/vault-solver/internal/threef"
 )
 
 const Name = "default"
 
-type Config struct{}
+// defaultSolveStartLock leaves an open offer as it is in the last 5 minutes before its auction
+// solves: a re-post then could race the solve.
+const defaultSolveStartLock = 5 * time.Minute
 
-type Strategy struct{}
+type Config struct {
+	// SolveStartLock is how long before its auction's solve start an open offer stops being resized.
+	SolveStartLock string `yaml:"solveStartLock"`
+}
+
+type Strategy struct {
+	lock time.Duration
+}
 
 //nolint:gochecknoinits // solver-local strategy self-registration mirrors solver registration.
 func init() {
@@ -29,11 +43,15 @@ func NewFromConfig(raw yaml.Node, _ strategies.Deps) (types.Strategy, error) {
 	if err := decodeConfig(raw, &cfg); err != nil {
 		return nil, err
 	}
-	return New(), nil
+	lock, err := parse.Duration(cfg.SolveStartLock, defaultSolveStartLock, "solveStartLock")
+	if err != nil {
+		return nil, err
+	}
+	return &Strategy{lock: lock}, nil
 }
 
 func New() *Strategy {
-	return &Strategy{}
+	return &Strategy{lock: defaultSolveStartLock}
 }
 
 func decodeConfig(node yaml.Node, out any) error {
@@ -47,41 +65,82 @@ func (s *Strategy) DecideOffers(
 	_ context.Context,
 	input types.OfferInput,
 ) (types.OfferOutput, error) {
-	order := make([]*adapterState, 0, len(input.Adapters))
+	states := make([]*adapterState, 0, len(input.Adapters))
 	for i := range input.Adapters {
-		order = append(order, &adapterState{snapshot: input.Adapters[i], committed: new(big.Int)})
+		states = append(states, &adapterState{snapshot: input.Adapters[i], committed: new(big.Int)})
 	}
 
 	live := make(map[liveKey]liveOffer, len(input.LiveOffers))
 	for _, l := range input.LiveOffers {
 		live[liveKey{l.AdapterID, l.AuctionID}] = liveOffer{cloneBig(l.Principal), cloneBig(l.ExpectedReturn), l.Open}
-		for _, st := range order {
+		for _, st := range states {
 			if st.snapshot.ID != l.AdapterID {
 				continue
 			}
 			st.opened++
 			if l.Principal == nil || l.Principal.Sign() < 0 {
 				// Missing commitment size cannot authorize additional use of this adapter.
-				st.committed = cloneBig(st.snapshot.Fundable)
+				st.committed, st.unknown = cloneBig(st.snapshot.Fundable), true
 			} else if st.committed != nil {
 				st.committed.Add(st.committed, l.Principal)
 			}
 		}
 	}
 
+	now := input.Now
 	var out types.OfferOutput
+	order := make([]types.AuctionSnapshot, 0, len(input.Auctions))
 	for _, auction := range input.Auctions {
-		requested := auction.AmountRequested
-		if requested == nil || requested.Sign() <= 0 {
+		if requested := auction.AmountRequested; requested == nil || requested.Sign() <= 0 {
 			out.Skips = append(out.Skips, types.OfferSkip{AuctionID: auction.AuctionID,
 				Reason: fmt.Sprintf("amountRequested %v is not positive", requested)})
 			continue
 		}
+		order = append(order, auction)
+	}
+	// Auctions are sized by solve start, earliest first, as if no open offer were listed, and each
+	// adapter reserves what one gets before the next is sized. Equal solve starts go by auction ID:
+	// an order that never changes cannot move liquidity back and forth.
+	slices.SortStableFunc(order, func(a, b types.AuctionSnapshot) int {
+		return cmp.Or(threefrates.CompareSolve(a.SolveStart, b.SolveStart, now), cmp.Compare(a.AuctionID, b.AuctionID))
+	})
+	// An open offer about to solve is left as it is: it keeps what it holds, like an accepted one.
+	locked := func(auction types.AuctionSnapshot) bool {
+		return threefrates.Locked(auction.SolveStart, now, s.lock)
+	}
+	// movable is the principal of the adapter's open offer on the auction when the plan may resize
+	// it, nil otherwise.
+	movable := func(st *adapterState, auction types.AuctionSnapshot) *big.Int {
+		held := live[liveKey{st.snapshot.ID, auction.AuctionID}]
+		if !held.open || st.unknown || locked(auction) || auction.DepositAsset != st.snapshot.Collateral {
+			return nil
+		}
+		return held.principal
+	}
+	// Such an offer gives its liquidity and its request slot back until its auction is sized.
+	for _, auction := range order {
+		for _, st := range states {
+			if held := movable(st, auction); held != nil {
+				st.committed.Sub(st.committed, held)
+				st.opened--
+			}
+		}
+	}
+
+	// shrunk are the re-posts that give liquidity up, rest every other offer.
+	var shrunk, rest []types.OfferExecution
+	for _, auction := range order {
+		requested := auction.AmountRequested
 		// Adapters are independent makers: each offers the full request within its own capacity,
-		// regardless of what other adapters bid in this pass or already hold on the auction. An adapter
-		// whose open offer is stale (freed capacity lets it cover more, or its min-yield floor changed)
-		// re-posts it with the new terms; it never shrinks one.
-		ranked, skips := rankEligibleAdapters(auction, order, live)
+		// regardless of what other adapters bid in this pass or already hold on the auction. An
+		// adapter's open offer is re-posted when more fits or its price is stale, and gives
+		// liquidity up only to an auction sized before it.
+		for _, st := range states {
+			if movable(st, auction) != nil {
+				st.opened++ // its turn: the slot is its own again if one is left
+			}
+		}
+		ranked, skips := rankEligibleAdapters(auction, states, live)
 		out.Skips = append(out.Skips, skips...)
 		for _, c := range ranked {
 			st, held := c.st, c.held
@@ -89,44 +148,87 @@ func (s *Strategy) DecideOffers(
 				out.Skips = append(out.Skips, types.OfferSkip{AuctionID: auction.AuctionID, AdapterID: st.snapshot.ID,
 					Reason: fmt.Sprintf(format, args...)})
 			}
+			if held != nil && locked(auction) {
+				skip("open offer (principal %s) is left as it is: its auction solves within %s", held, s.lock)
+				continue
+			}
 			capacity, noCapacity := st.capacity(held)
+			// An offer gives liquidity or its slot up only when an auction sized before it took
+			// some: liquidity reading short or a lowered limit never reduces it by itself.
+			_, full := st.inFlight(held)
+			displaced := held != nil && (st.took && st.room().Cmp(held) < 0 || st.bid && full)
 			principal := minBig(capacity, requested)
-			if held != nil && principal.Cmp(held) < 0 {
+			if held != nil && !displaced && principal.Cmp(held) < 0 {
 				principal = cloneBig(held)
 			}
-			if principal.Sign() <= 0 {
-				skip("%s", noCapacity)
-				continue
+			var problem string
+			var expectedReturn *big.Int
+			switch {
+			case principal.Sign() <= 0:
+				problem = noCapacity
+			case st.belowMinAssets(principal):
+				problem = fmt.Sprintf("principal %s is below minAssets %s", principal, st.snapshot.MinAssets)
+			default:
+				var err error
+				if expectedReturn, err = offerReturn(principal, st.snapshot.MinYieldPpm, auction); err != nil {
+					problem = fmt.Sprintf("principal %s cannot be priced: %v", principal, err)
+				}
 			}
-			if st.belowMinAssets(principal) {
-				skip("principal %s is below minAssets %s", principal, st.snapshot.MinAssets)
+			switch {
+			case problem != "" && displaced:
+				out.Cancels = append(out.Cancels, types.OfferCancel{AuctionID: auction.AuctionID, Maker: st.snapshot.Adapter,
+					Reason: fmt.Sprintf("auctions solving earlier leave nothing to offer it: %s", problem)})
+				st.opened--
 				continue
-			}
-			expectedReturn, err := offerReturn(principal, st.snapshot.MinYieldPpm, auction)
-			if err != nil {
-				skip("principal %s cannot be priced: %v", principal, err)
-				continue
-			}
-			if held != nil && !c.stale(principal, expectedReturn, st.snapshot.MinYieldPpm, auction) {
+			case problem != "":
+				skip("%s", problem)
+			case held != nil && !c.stale(principal, expectedReturn, st.snapshot.MinYieldPpm, auction):
 				skip("open offer (principal %s, return %v) already matches target (principal %s, return %s)",
 					held, c.heldReturn, principal, expectedReturn)
+			default:
+				offer := types.OfferExecution{AuctionID: auction.AuctionID, Request: auction.Request,
+					Maker: st.snapshot.Adapter, Principal: principal, ExpectedReturn: expectedReturn}
+				st.took = st.took || held == nil || principal.Cmp(held) > 0
+				st.committed.Add(st.committed, principal)
+				switch {
+				case held == nil:
+					st.opened++
+					st.bid = true
+					rest = append(rest, offer)
+				case displaced:
+					offer.Reason = fmt.Sprintf("auctions solving earlier take %s of the %s it holds", new(big.Int).Sub(held, principal), held)
+					shrunk = append(shrunk, offer)
+				default:
+					rest = append(rest, offer)
+				}
 				continue
 			}
-			out.Offers = append(out.Offers, types.OfferExecution{
-				AuctionID:      auction.AuctionID,
-				Request:        auction.Request,
-				Maker:          st.snapshot.Adapter,
-				Principal:      principal,
-				ExpectedReturn: expectedReturn,
-			})
-			st.committed.Add(st.committed, principal)
-			if held != nil {
-				st.committed.Sub(st.committed, held) // the replaced offer's principal and slot return
-			} else {
-				st.opened++
+			if held != nil && !st.unknown {
+				st.committed.Add(st.committed, held) // the open offer stays as listed
 			}
 		}
 	}
+	// The plan lists what gives liquidity up first, the auction solving last leading and one with
+	// no solve start before all, then every other offer in API order.
+	position := make(map[int64]int, len(input.Auctions))
+	gives := slices.Clone(input.Auctions)
+	slices.SortStableFunc(gives, func(a, b types.AuctionSnapshot) int {
+		if a.SolveStart.IsZero() != b.SolveStart.IsZero() {
+			if a.SolveStart.IsZero() {
+				return -1
+			}
+			return 1
+		}
+		return b.SolveStart.Compare(a.SolveStart)
+	})
+	giving := make(map[int64]int, len(gives))
+	for i := range gives {
+		position[input.Auctions[i].AuctionID], giving[gives[i].AuctionID] = i, i
+	}
+	slices.SortStableFunc(out.Cancels, func(a, b types.OfferCancel) int { return cmp.Compare(giving[a.AuctionID], giving[b.AuctionID]) })
+	slices.SortStableFunc(shrunk, func(a, b types.OfferExecution) int { return cmp.Compare(giving[a.AuctionID], giving[b.AuctionID]) })
+	slices.SortStableFunc(rest, func(a, b types.OfferExecution) int { return cmp.Compare(position[a.AuctionID], position[b.AuctionID]) })
+	out.Offers = append(shrunk, rest...)
 	return out, nil
 }
 
@@ -150,10 +252,10 @@ type candidate struct {
 	held, heldReturn *big.Int
 }
 
-// stale reports whether the adapter would post different terms now: a larger principal fits, or the
-// open offer's price fails the current adapter/auction bounds or sits above the current target.
+// stale reports whether the adapter would post different terms now: another principal, or the open
+// offer's price fails the current adapter/auction bounds or sits above the current target.
 func (c candidate) stale(principal, target, floor *big.Int, auction types.AuctionSnapshot) bool {
-	if principal.Cmp(c.held) > 0 {
+	if principal.Cmp(c.held) != 0 {
 		return true
 	}
 	return c.heldReturn != nil && (types.ValidateYield(c.heldReturn, c.held, floor, auction.MaxRateBps, auction.RateBasisSeconds) != nil || c.heldReturn.Cmp(target) > 0)
@@ -209,40 +311,64 @@ type adapterState struct {
 	snapshot  types.AdapterSnapshot
 	committed *big.Int
 	opened    int
+	// unknown marks a live offer of unknown size: the adapter's budget cannot be worked out.
+	unknown bool
+	// took reports that an auction sized so far got a new or larger offer, bid that one got a new
+	// offer, which takes a request slot.
+	took, bid bool
 }
 
-// capacity is the max principal this adapter can fund for one more request: the smaller of its
-// per-request ceiling (min(fundable, maxAssets); maxAssets 0 ⇒ reject-all) and its remaining budget
-// (fundable minus this pass's commitments), gated by the concurrency and min-request-size limits.
-// held is the live offer the request would replace: its principal and slot count as available.
-// A zero capacity comes with the reason naming the limit that produced it.
-func (s *adapterState) capacity(held *big.Int) (*big.Int, string) {
-	inFlight := s.snapshot.OpenCount + s.opened
+// room is the adapter's uncommitted liquidity. An open offer being sized is not committed.
+func (s *adapterState) room() *big.Int {
+	return new(big.Int).Sub(s.snapshot.Fundable, s.committed)
+}
+
+// inFlight counts the adapter's requests and offers other than held, the live offer being sized,
+// and reports whether they reach maxConcurrent.
+func (s *adapterState) inFlight(held *big.Int) (count int, full bool) {
+	count = s.snapshot.OpenCount + s.opened
 	if held != nil {
-		inFlight--
+		count--
 	}
-	if s.snapshot.MaxConcurrent > 0 && inFlight >= s.snapshot.MaxConcurrent {
-		return new(big.Int), fmt.Sprintf("%d offers in flight reach maxConcurrent %d", inFlight, s.snapshot.MaxConcurrent)
+	return count, s.snapshot.MaxConcurrent > 0 && count >= s.snapshot.MaxConcurrent
+}
+
+// unsizable names why the adapter cannot size an offer at all right now, as opposed to its liquidity
+// and limits leaving nothing. held is the live offer being sized; its slot counts as available.
+func (s *adapterState) unsizable(held *big.Int) string {
+	inFlight, full := s.inFlight(held)
+	switch {
+	case full:
+		return fmt.Sprintf("%d offers in flight reach maxConcurrent %d", inFlight, s.snapshot.MaxConcurrent)
+	case s.snapshot.Fundable == nil:
+		return "fundable liquidity is unknown"
+	case s.unknown:
+		return "a live offer of the adapter has unknown principal"
 	}
-	if s.snapshot.Fundable == nil {
-		return new(big.Int), "fundable liquidity is unknown"
+	return ""
+}
+
+// capacity is the max principal this adapter can fund for one request: the smaller of its
+// per-request ceiling (min(fundable, maxAssets); maxAssets 0 ⇒ reject-all) and its uncommitted
+// liquidity, gated by the concurrency and min-request-size limits. held is the open offer the
+// request would replace: its slot counts as available. A zero capacity comes with the reason
+// naming the limit that produced it.
+func (s *adapterState) capacity(held *big.Int) (capacity *big.Int, reason string) {
+	if reason = s.unsizable(held); reason != "" {
+		return new(big.Int), reason
 	}
+	budget := s.room()
 	ceiling := new(big.Int).Set(s.snapshot.Fundable)
 	if s.snapshot.MaxAssets != nil {
 		ceiling = minBig(ceiling, s.snapshot.MaxAssets) // always-active ceiling; 0 ⇒ no bid
 	}
-	if ceiling.Sign() <= 0 {
+	switch {
+	case ceiling.Sign() <= 0:
 		return new(big.Int), fmt.Sprintf("per-request ceiling is %s (fundable %s, maxAssets %v)", ceiling, s.snapshot.Fundable, s.snapshot.MaxAssets)
-	}
-	if s.snapshot.MinAssets != nil && ceiling.Cmp(s.snapshot.MinAssets) < 0 {
+	case s.snapshot.MinAssets != nil && ceiling.Cmp(s.snapshot.MinAssets) < 0:
 		return new(big.Int), fmt.Sprintf("per-request ceiling %s is below minAssets %s", ceiling, s.snapshot.MinAssets)
-	}
-	budget := new(big.Int).Sub(s.snapshot.Fundable, s.committed)
-	if held != nil {
-		budget.Add(budget, held)
-	}
-	if budget.Sign() <= 0 {
-		return new(big.Int), fmt.Sprintf("budget exhausted: fundable %s, committed %s, replaced %v", s.snapshot.Fundable, s.committed, held)
+	case budget.Sign() <= 0:
+		return new(big.Int), fmt.Sprintf("budget exhausted: fundable %s, committed %s", s.snapshot.Fundable, s.committed)
 	}
 	return minBig(ceiling, budget), ""
 }

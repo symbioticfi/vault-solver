@@ -47,6 +47,8 @@ type auctionSnapshotJSON struct {
 	RemainingAmount  string  `json:"remainingAmount"`
 	MaxRateBps       float64 `json:"maxRateBps"`
 	RateBasisSeconds int64   `json:"rateBasisSeconds"`
+	// SolveStart is omitted when the auction has none.
+	SolveStart *time.Time `json:"solveStart,omitempty"`
 }
 
 type liveOfferJSON struct {
@@ -85,8 +87,13 @@ func (in OfferInput) MarshalJSON() ([]byte, error) {
 	}
 	auctions := make([]auctionSnapshotJSON, 0, len(in.Auctions))
 	for _, a := range in.Auctions {
+		var solveStart *time.Time
+		if !a.SolveStart.IsZero() {
+			solveStart = &a.SolveStart
+		}
 		auctions = append(auctions, auctionSnapshotJSON{
-			ID: a.ID, AuctionID: a.AuctionID, OriginalIndex: a.OriginalIndex,
+			SolveStart: solveStart,
+			ID:         a.ID, AuctionID: a.AuctionID, OriginalIndex: a.OriginalIndex,
 			Request: a.Request, Status: a.Status, DepositAsset: a.DepositAsset,
 			AmountRequested:  bigString(a.AmountRequested),
 			RemainingAmount:  bigString(a.RemainingAmount),

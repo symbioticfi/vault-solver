@@ -385,6 +385,7 @@ quote; see §6.
 | `3f.offer.decide` | strategy call | batch stage under `3f.sync`, tagged `strategy.name` |
 | `3f.auction` | per offer the strategy returns | `auction.id`, `adapter.address`, `request.address` |
 | `3f.offer.build` / `3f.offer.submit` | `buildSignedOffer` / `submitOfferIfLaneReady` | under `3f.auction` |
+| `3f.offer.cancel` | `cancelOffer`, per open offer the strategy withdraws | under `3f.sync`, `auction.id`, `adapter.address` |
 | `3f.redeem` | `redeemAll` | root |
 | `3f.redeem.read` | `readyToRedeem` | per adapter scan, `adapter.address` |
 | `3f.redeem.submit` | batched finalize `Send` | one link per matched offer, plus `offer.linked_count` (§6) |

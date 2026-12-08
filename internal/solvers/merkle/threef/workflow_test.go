@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -230,21 +231,16 @@ func TestOfferPassChecksAllCandidatesBeforePosting(t *testing.T) {
 	}
 }
 
-func TestOfferPassSkipsAuctionsAlreadyAnsweredByMaker(t *testing.T) {
+func TestOfferPassChecksAuctionsAnsweredOnlyByAnotherMaker(t *testing.T) {
 	w, c, data := offerPassFixture(t)
-	answered, unanswered := common.HexToAddress("0x101"), common.HexToAddress("0x102")
-	auctions := []threef.AuctionDto{testAuction(data.market, 1, answered), testAuction(data.market, 2, unanswered)}
-	own := testOffer(data.market, 1, "CANCELLED", "1")
-	own.RequestId = answered.Hex()
+	request := common.HexToAddress("0x102")
+	auctions := []threef.AuctionDto{testAuction(data.market, 2, request)}
 	foreign := testOffer(data.market, 2, "SUBMITTED", "1")
-	foreign.Maker, foreign.RequestId = common.HexToAddress("0x999").Hex(), unanswered.Hex()
-	c.offers = []threef.OfferDto{own, foreign}
+	foreign.Maker, foreign.RequestId = common.HexToAddress("0x999").Hex(), request.Hex()
+	c.offers = []threef.OfferDto{foreign}
 	calls := 0
-	chain := eligibilityReads(t, data.pin, data.recipe, data.tree, func(msg ethereum.CallMsg) error {
+	chain := eligibilityReads(t, data.pin, data.recipe, data.tree, func(ethereum.CallMsg) error {
 		calls++
-		if !bytes.Contains(msg.Data, common.LeftPadBytes(unanswered.Bytes(), 32)) {
-			t.Fatal("rechecked an auction already answered by this maker")
-		}
 		return policyRevertError{}
 	})
 	if err := w.evaluate(t.Context(), chain, data.pin, data.markets, auctions, c.offers, nil); err != nil {
@@ -772,6 +768,44 @@ func TestOfferPassUsesSharedCashAndOwnEligibility(t *testing.T) {
 		}
 		if checked == 0 || len(client.created) != 1 || client.created[0].Amount != "6000" || !w.changed {
 			t.Fatalf("checked %d, offers %+v, changed %t; want one offer of 6000", checked, client.created, w.changed)
+		}
+	})
+	t.Run("an earlier auction is bid on with cash an offer on another chain holds", func(t *testing.T) {
+		w, client, data := offerPassFixture(t)
+		w.eligible = func(context.Context, provider.Reader, provider.Snapshot, mintMarket, common.Address, *big.Int) error {
+			return nil
+		}
+		// The account's 10000 is all held by an offer on another chain whose auction solves in 6h.
+		bot, remoteClient, remoteMarket := solveOrderFixture(t, auctionSpec{"10000", "6h"})
+		remoteMarket.ChainID, remoteMarket.Policy, remoteMarket.Asset = 8453, common.HexToAddress("0x51"), common.HexToAddress("0x8335")
+		deposit := threef.AuctionDepositAssetDto{Address: strings.ToLower(remoteMarket.Asset.Hex())}
+		remoteClient.auctions[0].DepositAsset = *threef.NewNullableAuctionDepositAssetDto(&deposit)
+		remoteClient.hold(remoteMarket, 1, "10000")
+		token := data.markets[0].Asset
+		reserved := map[common.Address]*big.Int{token: new(big.Int)}
+		chain := chainCash{token: token, asset: remoteMarket.Asset, cash: remoteCash{Manager: new(big.Int), Transit: new(big.Int), Committed: big.NewInt(10000)}, fundable: big.NewInt(10000)}
+		var remote []cashHook
+		w.cash, remote = sharedCash(reserved, []chainCash{chain})
+		w.held = func(asset common.Address) *big.Int { return reserved[asset] }
+		remoteMarket.LiveCash = func() *big.Int {
+			cash, _ := remote[0](mintMarket{Asset: remoteMarket.Asset}, new(big.Int))
+			return cash
+		}
+		auction := testAuction(data.market, 1, request)
+		auction.AdditionalProperties[exactMaxRateKey] = "1000"
+		requested, start := "4000", w.bot.Now().Add(30*time.Minute).UTC().Format(time.RFC3339)
+		auction.AmountRequested, auction.SolveStartTime = *threef.NewNullableString(&requested), *threef.NewNullableString(&start)
+		book, err := w.open(t.Context(), chainFor(data), data.pin, data.markets, []threef.AuctionDto{auction}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := &openBook{offerBook: offerBook{bot: bot, account: remoteMarket.Account, chainID: remoteMarket.ChainID, markets: []offerMarket{remoteMarket}, auctions: remoteClient.auctions, offers: remoteClient.offers,
+			held: func(common.Address) *big.Int { return chain.cash.Committed }}, candidates: func(context.Context) error { return nil }, close: func() {}}
+		if _, err := runBooks(t.Context(), book, other); err != nil {
+			t.Fatal(err)
+		}
+		if len(client.created) != 1 || client.created[0].Amount != "4000" || len(remoteClient.created) != 1 || remoteClient.created[0].Amount != "6000" {
+			t.Fatalf("bid %+v, other chain re-posted %+v; want a bid of 4000 and the later offer cut to 6000", client.created, remoteClient.created)
 		}
 	})
 	t.Run("unknown cash leaves the market untouched", func(t *testing.T) {
