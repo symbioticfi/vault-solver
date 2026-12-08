@@ -309,7 +309,9 @@ re-posts away from the solve, which the lock does directly.
 Markets that draw on the same cash (two pairs funded by one token, or Ethereum and
 another chain) are sized in the same plan. With chains, the plan counts each chain's
 reservations on the figures the shared ledger reads (`sharedCash`), so a reservation the
-plan moves on one chain changes the cash of the other at once.
+plan moves on one chain changes the cash of the other at once. For the same reason a
+market on a shared ledger checks the requests of unanswered auctions even when its cash
+reads zero: an offer on another chain whose auction solves later may be holding it.
 
 An offer that gives up all its cash is cancelled, and a restart does not change
 when its auction is bid on again. Shrinking and cancelling cover every unaccepted
@@ -317,7 +319,8 @@ offer on an eligible request with this market's funding asset, including ones ma
 in the curator UI, because after a restart the bot cannot tell them apart.
 The re-post is retained in RAM before the POST. A confirmed update replaces the
 intent's terms. While the outcome is unknown the larger principal stays reserved, the
-API row may carry either set of terms, and the same re-post is retried. A refusal
+API row may carry either set of terms, and the same re-post is retried, unless cash or
+budget no longer covers it: the offer is then withdrawn instead. A refusal
 (4xx, including 409) or a response naming another offer stops further re-posts of
 that offer and leaves it at its listed terms. Unaccepted commitments within authenticated cancellation scope that exceed
 cash/budget, or whose terms no re-post can fix, are cancelled before new offers are created.

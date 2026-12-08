@@ -1118,6 +1118,54 @@ func TestTickUnresolvedUpdateKeepsLargerReservationAndRetries(t *testing.T) {
 	}
 }
 
+// An unresolved increase is not sent again once cash or budget no longer covers it.
+func TestTickUnresolvedIncreaseIsNotReplayedPastLimits(t *testing.T) {
+	for _, limit := range []string{"cash", "budget"} {
+		t.Run(limit, func(t *testing.T) {
+			bot, client, market := testBot(t)
+			row := testOffer(market, 1, "SUBMITTED", "600000")
+			row.ExpectedReturn = "116"
+			client.offers = []threef.OfferDto{row}
+			client.createErr = &apiStatusError{status: 500, operation: "create offer"}
+			if err := bot.Tick(t.Context(), market, client.auctions); err == nil {
+				t.Fatal("missing unresolved update")
+			}
+			client.createErr = nil
+			if limit == "cash" {
+				market.AvailableCash = big.NewInt(700000)
+			} else {
+				market.Budget = big.NewInt(700000)
+			}
+			if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.created) != 1 || len(client.cancelled) != 1 {
+				t.Fatalf("created %+v cancelled %v; want the 800001 re-post not sent again and the offer withdrawn", client.created, client.cancelled)
+			}
+		})
+	}
+}
+
+// An unresolved smaller re-post is sent again: it fits the cash that made it necessary.
+func TestTickUnresolvedShrinkIsRetried(t *testing.T) {
+	bot, client, market := testBot(t)
+	row := testOffer(market, 1, "SUBMITTED", "600000")
+	row.ExpectedReturn = "116"
+	client.offers = []threef.OfferDto{row}
+	market.AvailableCash = big.NewInt(400000)
+	client.createErr = &apiStatusError{status: 500, operation: "create offer"}
+	if err := bot.Tick(t.Context(), market, client.auctions); err == nil {
+		t.Fatal("missing unresolved update")
+	}
+	client.createErr = nil
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.created) != 2 || client.created[0].Amount != "400000" || !sameOffer(t, client.created[0], client.created[1]) || len(client.cancelled) != 0 {
+		t.Fatalf("created %+v cancelled %v; want the 400000 re-post sent twice and no withdrawal", client.created, client.cancelled)
+	}
+}
+
 func TestTickStopsResizingAfterRefusal(t *testing.T) {
 	for _, status := range []int{400, 409} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {

@@ -541,7 +541,12 @@ func (w *offerWorkflow) open(ctx context.Context, chain provider.Reader, pin pro
 			}
 			request := common.HexToAddress(auction.RequestId)
 			for i, observed := range observations {
-				if skipped[i] || observed.Budget.Sign() <= 0 || observed.AvailableCash.Sign() <= 0 || observed.Market.Asset != asset {
+				if skipped[i] || observed.Budget.Sign() <= 0 || observed.Market.Asset != asset {
+					continue
+				}
+				// Zero cash on a shared ledger does not rule a bid out: the plan may take it back
+				// from an offer on another chain whose auction solves later.
+				if observed.AvailableCash.Sign() <= 0 && cashNow[i] == nil {
 					continue
 				}
 				if err := check(i, request); err != nil {

@@ -159,8 +159,11 @@ func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auct
 	}
 	if previous != nil && previous.Update != nil {
 		amount, _ := uintAmount(previous.Update.Amount)
-		if amount.Cmp(m.MaxPrincipal) > 0 {
+		switch {
+		case amount.Cmp(m.MaxPrincipal) > 0:
 			return "pending update exceeds remaining mint capacity", nil, nil
+		case amount.Cmp(new(big.Int).Add(spare, offer.reservedPrincipal(previous))) > 0:
+			return withdraw, nil, nil // the re-post no longer fits: it is not sent again
 		}
 		return "", previous.Update, nil // outcome unknown: retry the same re-post
 	}
