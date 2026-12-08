@@ -32,22 +32,15 @@ type terms struct {
 }
 
 // Quotes returns all validated routes in descending minimum order, breaking ties by configuration.
-func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (quotes []Quote, err error) {
+func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int) (quotes []Quote, err error) {
 	ctx, end := tracer.Start(ctx, "rfq.lifi.quote")
 	defer func() { end(err) }()
 	if amount == nil || amount.Sign() <= 0 || amount.BitLen() > 256 {
 		return nil, errors.Errorf("LI.FI input amount %v is not a positive uint256", amount)
 	}
-	if err := settlementroute.ValidateMaxSlippageBps(maxSlippage); err != nil {
-		return nil, err
-	}
 	deadline := c.now().Add(c.routeTTL)
 	requests, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	limit := int64(settlementroute.MaxSlippageBps)
-	if maxSlippage != nil {
-		limit = *maxSlippage
-	}
 	var apiKey string
 	if c.apiKeyEnv != "" {
 		apiKey = os.Getenv(c.apiKeyEnv)
@@ -59,9 +52,6 @@ func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *bi
 	req := c.api.DefaultAPI.V1QuoteGet(requests).FromChain(chain).ToChain(chain).
 		FromToken(from.Hex()).ToToken(to.Hex()).FromAmount(amount.String()).
 		FromAddress(c.executor.Hex()).ToAddress(c.executor.Hex()).SlippageScope("route")
-	if maxSlippage != nil {
-		req = req.Slippage(float32(limit) / basisPoints)
-	}
 	if c.integrator != "" {
 		req = req.Integrator(c.integrator)
 	}
@@ -69,7 +59,7 @@ func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *bi
 		req = req.XLifiApiKey(apiKey)
 	}
 	route := terms{inputToken: from, outputToken: to, input: amount}
-	quotes, err = c.quoteExchanges(requests, req, route, limit)
+	quotes, err = c.quoteExchanges(requests, req, route)
 	if ctx.Err() != nil {
 		return nil, errors.Errorf("LI.FI quote canceled: %w", ctx.Err())
 	}
@@ -85,7 +75,7 @@ func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *bi
 	return quotes, nil
 }
 
-func (c *Client) quoteExchanges(ctx context.Context, req lifirouting.ApiV1QuoteGetRequest, route terms, limit int64) ([]Quote, error) {
+func (c *Client) quoteExchanges(ctx context.Context, req lifirouting.ApiV1QuoteGetRequest, route terms) ([]Quote, error) {
 	type result struct {
 		quote Quote
 		err   error
@@ -96,7 +86,7 @@ func (c *Client) quoteExchanges(ctx context.Context, req lifirouting.ApiV1QuoteG
 		group.Go(func() {
 			candidate := route
 			candidate.exchange = policy
-			quote, err := c.quoteExchange(ctx, req.AllowExchanges([]string{policy.name}), candidate, limit)
+			quote, err := c.quoteExchange(ctx, req.AllowExchanges([]string{policy.name}), candidate)
 			results[i] = result{quote: quote, err: err}
 		})
 	}
@@ -120,7 +110,7 @@ func (c *Client) quoteExchanges(ctx context.Context, req lifirouting.ApiV1QuoteG
 	return quotes, nil
 }
 
-func (c *Client) quoteExchange(ctx context.Context, req lifirouting.ApiV1QuoteGetRequest, route terms, limit int64) (Quote, error) {
+func (c *Client) quoteExchange(ctx context.Context, req lifirouting.ApiV1QuoteGetRequest, route terms) (Quote, error) {
 	step, resp, err := req.Execute()
 	if resp != nil && resp.Body != nil {
 		defer func() { _ = resp.Body.Close() }()
@@ -134,7 +124,7 @@ func (c *Client) quoteExchange(ctx context.Context, req lifirouting.ApiV1QuoteGe
 		}
 		return Quote{}, errors.Errorf("LI.FI route request: %w", err)
 	}
-	minimum, err := c.validateQuote(step, route, limit)
+	minimum, err := c.validateQuote(step, route)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -147,13 +137,12 @@ func (c *Client) quoteExchange(ctx context.Context, req lifirouting.ApiV1QuoteGe
 		Router:             c.router,
 		Data:               data,
 		Minimum:            minimum,
-		Slippage:           step.RouteSlippage.Slippage,
 		Exchange:           route.exchange.name,
 		EstimatedAmountOut: step.Estimate.ToAmount,
 	}, nil
 }
 
-func (c *Client) validateQuote(step *lifirouting.Step, route terms, limit int64) (*big.Int, error) {
+func (c *Client) validateQuote(step *lifirouting.Step, route terms) (*big.Int, error) {
 	if step == nil || step.Type != "lifi" || step.Estimate == nil || step.RouteSlippage == nil {
 		return nil, errors.New("LI.FI response lacks a routing step, estimate or atomic slippage commitment")
 	}
@@ -179,10 +168,10 @@ func (c *Client) validateQuote(step *lifirouting.Step, route terms, limit int64)
 		return nil, errors.Errorf("LI.FI approvalAddress %s and skipApproval %t must require approval for router %s",
 			step.Estimate.ApprovalAddress, step.Estimate.GetSkipApproval(), c.router.Hex())
 	}
-	return c.validateSlippage(step, route, limit)
+	return c.validateSlippage(step, route)
 }
 
-func (c *Client) validateSlippage(step *lifirouting.Step, route terms, limit int64) (*big.Int, error) {
+func (c *Client) validateSlippage(step *lifirouting.Step, route terms) (*big.Int, error) {
 	commitment := step.RouteSlippage
 	if commitment.Scope != "route" || commitment.Settlement != "atomic" {
 		return nil, errors.Errorf("LI.FI commitment scope %q and settlement %q must be route and atomic",
@@ -197,8 +186,8 @@ func (c *Client) validateSlippage(step *lifirouting.Step, route terms, limit int
 	if !valid || !slippageFraction.MatchString(commitment.Slippage) {
 		return nil, errors.Errorf("LI.FI slippage %q is not a decimal fraction", commitment.Slippage)
 	}
-	if slippage.Cmp(big.NewRat(limit, basisPoints)) > 0 {
-		return nil, errors.Errorf("LI.FI slippage %q exceeds allowed slippage of %d bps", commitment.Slippage, limit)
+	if slippage.Cmp(big.NewRat(settlementroute.MaxSlippageBps, basisPoints)) > 0 {
+		return nil, errors.Errorf("LI.FI slippage %q exceeds allowed slippage of %d bps", commitment.Slippage, settlementroute.MaxSlippageBps)
 	}
 	expected, expectedOK := positiveAmount(step.Estimate.ToAmount)
 	minimum, minimumOK := positiveAmount(step.Estimate.ToAmountMin)

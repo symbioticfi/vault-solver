@@ -18,7 +18,6 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/settlementroute"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 
@@ -42,13 +41,12 @@ type orderBackend interface {
 
 // executable is the resolved, typed payload needed to build a fill (from the backend executable view).
 type executable struct {
-	quoteID        string
-	encodedOrder   []byte
-	signature      []byte
-	deadline       int64
-	filler         common.Address
-	outputs        []backendOut
-	maxSlippageBps *int64
+	quoteID      string
+	encodedOrder []byte
+	signature    []byte
+	deadline     int64
+	filler       common.Address
+	outputs      []backendOut
 	// pairInScope is passive proof from this attempt's already-read candidates.
 	pairInScope bool
 }
@@ -658,7 +656,7 @@ func (e *executionService) buildFillCalldata(
 	var calldata []byte
 	var routeValidUntil time.Time
 	if settlement, composed := settlementToken(e.routing, order.Request.TokenIn, order.Outputs[0].Token); composed {
-		calldata, routeValidUntil, err = e.fillConversion(buildCtx, order, selected, settlement, exec.maxSlippageBps, encode)
+		calldata, routeValidUntil, err = e.fillConversion(buildCtx, order, selected, settlement, encode)
 		if err != nil {
 			logConversionRetry(ctx, err)
 			err = nil // a fresh route can still satisfy the signed terms on a later poll
@@ -1149,9 +1147,6 @@ func executableFromBackend(bo *backendOrder) (*executable, error) {
 		return nil, errors.Errorf("executable order payload incomplete: encodedOrder=%t protocolSignature=%t deadline=%t filler=%t",
 			bo.EncodedOrder != nil, bo.ProtocolSignature != nil, bo.Deadline != nil, bo.Filler != nil)
 	}
-	if err := settlementroute.ValidateMaxSlippageBps(bo.MaxSlippageBps); err != nil {
-		return nil, errors.Errorf("executable order: %w", err)
-	}
 	if !common.IsHexAddress(*bo.Filler) {
 		return nil, errors.Errorf("invalid filler %q", *bo.Filler)
 	}
@@ -1164,13 +1159,12 @@ func executableFromBackend(bo *backendOrder) (*executable, error) {
 		return nil, errors.Errorf("decode protocolSignature: %w", err)
 	}
 	return &executable{
-		quoteID:        bo.QuoteID,
-		encodedOrder:   encoded,
-		signature:      sig,
-		deadline:       *bo.Deadline,
-		filler:         common.HexToAddress(*bo.Filler),
-		outputs:        bo.Outputs,
-		maxSlippageBps: bo.MaxSlippageBps,
+		quoteID:      bo.QuoteID,
+		encodedOrder: encoded,
+		signature:    sig,
+		deadline:     *bo.Deadline,
+		filler:       common.HexToAddress(*bo.Filler),
+		outputs:      bo.Outputs,
 	}, nil
 }
 

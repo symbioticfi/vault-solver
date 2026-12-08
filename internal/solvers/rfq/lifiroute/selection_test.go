@@ -77,7 +77,7 @@ func TestSelectExchange(t *testing.T) {
 			}
 			client, err := New(cfg, common.HexToAddress(executorTest), 1)
 			mustNoError(t, err)
-			routes, err := client.Quotes(t.Context(), common.HexToAddress(settlementTest), common.HexToAddress(destinationTest), big.NewInt(5090000000), nil)
+			routes, err := client.Quotes(t.Context(), common.HexToAddress(settlementTest), common.HexToAddress(destinationTest), big.NewInt(5090000000))
 			if tc.want == "" {
 				if err == nil || !strings.Contains(err.Error(), "paraswap") ||
 					!strings.Contains(err.Error(), "nordstern") || !strings.Contains(err.Error(), "atomic") {

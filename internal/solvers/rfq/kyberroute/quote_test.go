@@ -88,13 +88,12 @@ func TestQuotesPreservesRouteSummaryAndSelectsSlippage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name   string
-		manual bool
-		bps    int64
+		name string
+		bps  int64
 	}{
-		{name: "auto", bps: 5},
-		{name: "manual", manual: true, bps: 37},
-		{name: "captured live payload", manual: true, bps: 50},
+		{name: "stable pair tolerance", bps: 5},
+		{name: "operator configured tolerance", bps: 37},
+		{name: "captured live payload", bps: 50},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			build := fixtureBuild(t)
@@ -134,13 +133,14 @@ func TestQuotesPreservesRouteSummaryAndSelectsSlippage(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			client := testClient(t, server.URL+"/swap/")
-			client.now = func() time.Time { return now }
-			var manual *int64
-			if tc.manual {
-				manual = &tc.bps
+			config := testConfig(server.URL + "/swap/")
+			config.Pairs[0].AutoSlippageBps = tc.bps
+			client, err := New(config, common.HexToAddress(executorTest), ethereumMainnet)
+			if err != nil {
+				t.Fatal(err)
 			}
-			quotes, err := client.Quotes(t.Context(), common.HexToAddress(usdcTest), common.HexToAddress(usdtTest), big.NewInt(5090000000), manual)
+			client.now = func() time.Time { return now }
+			quotes, err := client.Quotes(t.Context(), common.HexToAddress(usdcTest), common.HexToAddress(usdtTest), big.NewInt(5090000000))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -259,7 +259,12 @@ func TestQuoteDeclinesMalformedOrExpiredRoutes(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			client := testClient(t, server.URL)
+			config := testConfig(server.URL)
+			config.Pairs[0].AutoSlippageBps = 50
+			client, err := New(config, common.HexToAddress(executorTest), ethereumMainnet)
+			if err != nil {
+				t.Fatal(err)
+			}
 			now := time.Unix(1796653312, 0)
 			var clockReads atomic.Int64
 			client.now = func() time.Time {
@@ -268,8 +273,7 @@ func TestQuoteDeclinesMalformedOrExpiredRoutes(t *testing.T) {
 				}
 				return now
 			}
-			bps := int64(50)
-			quotes, err := client.Quotes(t.Context(), common.HexToAddress(usdcTest), common.HexToAddress(usdtTest), big.NewInt(5090000000), &bps)
+			quotes, err := client.Quotes(t.Context(), common.HexToAddress(usdcTest), common.HexToAddress(usdtTest), big.NewInt(5090000000))
 			if len(quotes) != 0 || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("quotes = %v, error = %v, want %s", quotes, err, tc.want)
 			}

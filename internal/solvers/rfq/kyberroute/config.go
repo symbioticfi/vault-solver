@@ -166,7 +166,7 @@ func (c *Client) addPair(pair Pair) error {
 	if in == settlement || in == out || settlement == out {
 		return errors.Errorf("pair aliases tokenIn %s, settlementToken %s or tokenOut %s", in.Hex(), settlement.Hex(), out.Hex())
 	}
-	if err := settlementroute.ValidateMaxSlippageBps(&pair.AutoSlippageBps); err != nil {
+	if pair.AutoSlippageBps < 1 || pair.AutoSlippageBps > settlementroute.MaxSlippageBps {
 		return errors.Errorf("autoSlippageBps %d must be between 1 and %d", pair.AutoSlippageBps, settlementroute.MaxSlippageBps)
 	}
 	key := [2]common.Address{in, out}

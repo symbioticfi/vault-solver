@@ -19,9 +19,11 @@ var _ MappedNullable = &PublicQuoteResponseQuotesInnerQuote{}
 
 // PublicQuoteResponseQuotesInnerQuote struct for PublicQuoteResponseQuotesInnerQuote
 type PublicQuoteResponseQuotesInnerQuote struct {
-	QuoteId              string                                          `json:"quoteId" validate:"regexp=^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"`
-	AggregatedOutputs    []CreateOrderRequestQuoteAggregatedOutputsInner `json:"aggregatedOutputs"`
-	OrderInfo            PublicQuoteResponseQuotesInnerQuoteOrderInfo    `json:"orderInfo"`
+	QuoteId           string                                          `json:"quoteId" validate:"regexp=^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"`
+	AggregatedOutputs []CreateOrderRequestQuoteAggregatedOutputsInner `json:"aggregatedOutputs"`
+	// Estimated final output in token base units for a composed quote.
+	EstimatedAmountOut   *string                                      `json:"estimatedAmountOut,omitempty" validate:"regexp=^\\d+$"`
+	OrderInfo            PublicQuoteResponseQuotesInnerQuoteOrderInfo `json:"orderInfo"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -95,6 +97,38 @@ func (o *PublicQuoteResponseQuotesInnerQuote) SetAggregatedOutputs(v []CreateOrd
 	o.AggregatedOutputs = v
 }
 
+// GetEstimatedAmountOut returns the EstimatedAmountOut field value if set, zero value otherwise.
+func (o *PublicQuoteResponseQuotesInnerQuote) GetEstimatedAmountOut() string {
+	if o == nil || IsNil(o.EstimatedAmountOut) {
+		var ret string
+		return ret
+	}
+	return *o.EstimatedAmountOut
+}
+
+// GetEstimatedAmountOutOk returns a tuple with the EstimatedAmountOut field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *PublicQuoteResponseQuotesInnerQuote) GetEstimatedAmountOutOk() (*string, bool) {
+	if o == nil || IsNil(o.EstimatedAmountOut) {
+		return nil, false
+	}
+	return o.EstimatedAmountOut, true
+}
+
+// HasEstimatedAmountOut returns a boolean if a field has been set.
+func (o *PublicQuoteResponseQuotesInnerQuote) HasEstimatedAmountOut() bool {
+	if o != nil && !IsNil(o.EstimatedAmountOut) {
+		return true
+	}
+
+	return false
+}
+
+// SetEstimatedAmountOut gets a reference to the given string and assigns it to the EstimatedAmountOut field.
+func (o *PublicQuoteResponseQuotesInnerQuote) SetEstimatedAmountOut(v string) {
+	o.EstimatedAmountOut = &v
+}
+
 // GetOrderInfo returns the OrderInfo field value
 func (o *PublicQuoteResponseQuotesInnerQuote) GetOrderInfo() PublicQuoteResponseQuotesInnerQuoteOrderInfo {
 	if o == nil {
@@ -131,6 +165,9 @@ func (o PublicQuoteResponseQuotesInnerQuote) ToMap() (map[string]interface{}, er
 	toSerialize := map[string]interface{}{}
 	toSerialize["quoteId"] = o.QuoteId
 	toSerialize["aggregatedOutputs"] = o.AggregatedOutputs
+	if !IsNil(o.EstimatedAmountOut) {
+		toSerialize["estimatedAmountOut"] = o.EstimatedAmountOut
+	}
 	toSerialize["orderInfo"] = o.OrderInfo
 
 	for key, value := range o.AdditionalProperties {
@@ -160,6 +197,7 @@ func (o *PublicQuoteResponseQuotesInnerQuote) UnmarshalJSON(data []byte) (err er
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "quoteId")
 		delete(additionalProperties, "aggregatedOutputs")
+		delete(additionalProperties, "estimatedAmountOut")
 		delete(additionalProperties, "orderInfo")
 		o.AdditionalProperties = additionalProperties
 	}

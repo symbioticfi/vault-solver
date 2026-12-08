@@ -37,20 +37,16 @@ func TestExecutableQuote(t *testing.T) {
 		}}
 	}
 	for _, test := range []struct {
-		name          string
-		maxSlippage   *int64
-		querySlippage string
-		integrator    string
-		applied       string
-		change        change
-		delay         time.Duration
-		want          string
+		name       string
+		integrator string
+		change     change
+		delay      time.Duration
+		want       string
 	}{
-		{name: "auto", applied: "0.005"},
-		{name: "auto preserves precision", applied: "0.005000001", change: change{[]string{"routeSlippage", "slippage"}, "0.005000001"}},
-		{name: "manual uses LI.FI effective value", maxSlippage: new(int64(100)), querySlippage: "0.01", applied: "0.005", integrator: "symbiotic-test"},
-		{name: "manual cap exceeded", maxSlippage: new(int64(49)), querySlippage: "0.0049", want: "exceeds allowed slippage of 49 bps"},
-		{name: "auto cap exceeded", change: change{[]string{"routeSlippage", "slippage"}, "0.05001"}, want: "exceeds allowed slippage of 500 bps"},
+		{name: "auto"},
+		{name: "auto accepts precise provider slippage", change: change{[]string{"routeSlippage", "slippage"}, "0.005000001"}},
+		{name: "auto with configured integrator", integrator: "symbiotic-test"},
+		{name: "auto cap exceeded by fractional basis point", change: change{[]string{"routeSlippage", "slippage"}, "0.050000001"}, want: "exceeds allowed slippage of 500 bps"},
 		{name: "invalid decimal", change: change{[]string{"routeSlippage", "slippage"}, "1/200"}, want: "decimal fraction"},
 		{name: "wrong approval", change: change{[]string{"estimate", "approvalAddress"}, dexTest}, want: "approvalAddress"},
 		{name: "wrong receiver", change: change{[]string{"action", "toAddress"}, dexTest}, want: "toAddress"},
@@ -87,7 +83,7 @@ func TestExecutableQuote(t *testing.T) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				assertQuery(t, req, test.querySlippage, test.integrator)
+				assertQuery(t, req, test.integrator)
 				if err := json.NewEncoder(w).Encode(payload); err != nil {
 					t.Error(err)
 				}
@@ -116,7 +112,7 @@ func TestExecutableQuote(t *testing.T) {
 				return now.Add(test.delay)
 			}
 
-			routes, err := client.Quotes(t.Context(), settlement, common.HexToAddress(destinationTest), big.NewInt(5090000000), test.maxSlippage)
+			routes, err := client.Quotes(t.Context(), settlement, common.HexToAddress(destinationTest), big.NewInt(5090000000))
 			if test.want != "" {
 				if err == nil || !strings.Contains(err.Error(), test.want) {
 					t.Fatalf("quote error = %v, want %q", err, test.want)
@@ -129,20 +125,19 @@ func TestExecutableQuote(t *testing.T) {
 			mustEqual(t, "paraswap", quote.Exchange)
 			mustEqual(t, "5054608483", quote.Minimum.String())
 			mustEqual(t, "5080008525", quote.EstimatedAmountOut)
-			mustEqual(t, test.applied, quote.Slippage)
 			mustEqual(t, common.HexToAddress(routerTest), quote.Router)
 			mustEqual(t, now.Add(30*time.Second), quote.ValidUntil)
 		})
 	}
 }
 
-func assertQuery(t *testing.T, req *http.Request, slippage, integrator string) {
+func assertQuery(t *testing.T, req *http.Request, integrator string) {
 	t.Helper()
 	query := req.URL.Query()
 	for key, value := range map[string]string{
 		"fromChain": "1", "toChain": "1", "fromToken": settlementTest, "toToken": destinationTest,
 		"fromAmount": "5090000000", "fromAddress": executorTest, "toAddress": executorTest,
-		"slippageScope": "route", "allowExchanges": "paraswap", "slippage": slippage, "integrator": integrator,
+		"slippageScope": "route", "allowExchanges": "paraswap", "slippage": "", "integrator": integrator,
 	} {
 		if !strings.EqualFold(query.Get(key), value) || query.Has(key) != (value != "") {
 			t.Errorf("%s = %q, want %q", key, query.Get(key), value)

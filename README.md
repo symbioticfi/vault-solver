@@ -135,16 +135,15 @@ rate-limited endpoint is available for local fork tests. [KyberSwap EVM API](htt
 
 For a composed quote, the solver returns the executable final-token minimum as
 `amountOut` and the route estimate as `estimatedAmountOut`, both in token base
-units. The `conversion` object reports the provider, settlement token and
-applied slippage as a decimal fraction. Auto uses the configured
-`autoSlippageBps` for the selected KyberSwap pair. The USDC → USDT example uses
-KyberSwap's recommended 5 bps for stablecoin pairs. A manual quote can supply
-`maxSlippageBps` from 1 to 500. [KyberSwap slippage guidance](https://github.com/KyberNetwork/kyberswap-mcp/blob/main/src/utils/slippage.ts)
+units. KyberSwap uses the pair's configured `autoSlippageBps` for each quote
+and fill. The USDC → USDT example uses KyberSwap's recommended 5 bps for
+stablecoin pairs. A stricter limit in the Swap UI can block signing based on the
+estimate and the minimum. [KyberSwap slippage guidance](https://github.com/KyberNetwork/kyberswap-mcp/blob/main/src/utils/slippage.ts)
 
 The Executor receives the settlement token and uses an exact router allowance.
 The Reactor delivers the signed final output in the same transaction. The user
 needs sell-token approval to the Reactor before signing. The solver gets a
-fresh route with the original slippage mode on every fill attempt, including
+fresh route at the configured tolerance on every fill attempt, including
 after a restart. It retries unavailable, expired or underpriced routes while
 the signed order remains open. A revert rolls back the redemption and conversion.
 

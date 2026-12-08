@@ -11,6 +11,7 @@ API version: 1.0.0
 package rfqbackend
 
 import (
+	"bytes"
 	"encoding/json"
 )
 
@@ -22,8 +23,7 @@ type PublicQuoteResponse struct {
 	RequestId string `json:"requestId"`
 	Routing   string `json:"routing"`
 	// Quote options sorted by best price. Permissioned assets return selectable per-solver options; other assets return one best quote. Sign the selected option's signatureData and submit its quote with the signature to POST /order.
-	Quotes               []PublicQuoteResponseQuotesInner `json:"quotes"`
-	AdditionalProperties map[string]interface{}
+	Quotes []PublicQuoteResponseQuotesInner `json:"quotes"`
 }
 
 type _PublicQuoteResponse PublicQuoteResponse
@@ -133,11 +133,6 @@ func (o PublicQuoteResponse) ToMap() (map[string]interface{}, error) {
 	toSerialize["requestId"] = o.RequestId
 	toSerialize["routing"] = o.Routing
 	toSerialize["quotes"] = o.Quotes
-
-	for key, value := range o.AdditionalProperties {
-		toSerialize[key] = value
-	}
-
 	return toSerialize, nil
 }
 
@@ -148,22 +143,16 @@ func (o *PublicQuoteResponse) UnmarshalJSON(data []byte) (err error) {
 
 	varPublicQuoteResponse := _PublicQuoteResponse{}
 
-	err = json.Unmarshal(data, &varPublicQuoteResponse)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	// Unknown fields tolerated (hack/openapi-relax-client.py): the schema declares
+	// additionalProperties: false, but upstream may add fields at any time.
+	err = decoder.Decode(&varPublicQuoteResponse)
 
 	if err != nil {
 		return err
 	}
 
 	*o = PublicQuoteResponse(varPublicQuoteResponse)
-
-	additionalProperties := make(map[string]interface{})
-
-	if err = json.Unmarshal(data, &additionalProperties); err == nil {
-		delete(additionalProperties, "requestId")
-		delete(additionalProperties, "routing")
-		delete(additionalProperties, "quotes")
-		o.AdditionalProperties = additionalProperties
-	}
 
 	return err
 }

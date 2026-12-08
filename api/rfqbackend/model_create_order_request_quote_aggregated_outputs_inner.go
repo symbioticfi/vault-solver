@@ -19,11 +19,8 @@ var _ MappedNullable = &CreateOrderRequestQuoteAggregatedOutputsInner{}
 
 // CreateOrderRequestQuoteAggregatedOutputsInner struct for CreateOrderRequestQuoteAggregatedOutputsInner
 type CreateOrderRequestQuoteAggregatedOutputsInner struct {
-	Token string `json:"token" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	// Total output in token base units. When minAmount is present, this is the composed route estimate.
-	Amount string `json:"amount" validate:"regexp=^\\d+$"`
-	// Signed minimum total output in token base units for a composed route estimate.
-	MinAmount            *string `json:"minAmount,omitempty" validate:"regexp=^\\d+$"`
+	Token                string `json:"token" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	Amount               string `json:"amount" validate:"regexp=^\\d+$"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -96,38 +93,6 @@ func (o *CreateOrderRequestQuoteAggregatedOutputsInner) SetAmount(v string) {
 	o.Amount = v
 }
 
-// GetMinAmount returns the MinAmount field value if set, zero value otherwise.
-func (o *CreateOrderRequestQuoteAggregatedOutputsInner) GetMinAmount() string {
-	if o == nil || IsNil(o.MinAmount) {
-		var ret string
-		return ret
-	}
-	return *o.MinAmount
-}
-
-// GetMinAmountOk returns a tuple with the MinAmount field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *CreateOrderRequestQuoteAggregatedOutputsInner) GetMinAmountOk() (*string, bool) {
-	if o == nil || IsNil(o.MinAmount) {
-		return nil, false
-	}
-	return o.MinAmount, true
-}
-
-// HasMinAmount returns a boolean if a field has been set.
-func (o *CreateOrderRequestQuoteAggregatedOutputsInner) HasMinAmount() bool {
-	if o != nil && !IsNil(o.MinAmount) {
-		return true
-	}
-
-	return false
-}
-
-// SetMinAmount gets a reference to the given string and assigns it to the MinAmount field.
-func (o *CreateOrderRequestQuoteAggregatedOutputsInner) SetMinAmount(v string) {
-	o.MinAmount = &v
-}
-
 func (o CreateOrderRequestQuoteAggregatedOutputsInner) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -140,9 +105,6 @@ func (o CreateOrderRequestQuoteAggregatedOutputsInner) ToMap() (map[string]inter
 	toSerialize := map[string]interface{}{}
 	toSerialize["token"] = o.Token
 	toSerialize["amount"] = o.Amount
-	if !IsNil(o.MinAmount) {
-		toSerialize["minAmount"] = o.MinAmount
-	}
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -171,7 +133,6 @@ func (o *CreateOrderRequestQuoteAggregatedOutputsInner) UnmarshalJSON(data []byt
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "token")
 		delete(additionalProperties, "amount")
-		delete(additionalProperties, "minAmount")
 		o.AdditionalProperties = additionalProperties
 	}
 

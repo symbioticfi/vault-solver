@@ -19,17 +19,15 @@ var _ MappedNullable = &QuoteRequest{}
 
 // QuoteRequest struct for QuoteRequest
 type QuoteRequest struct {
-	TokenInChainId    int64   `json:"tokenInChainId"`
-	TokenOutChainId   int64   `json:"tokenOutChainId"`
-	TokenIn           string  `json:"tokenIn" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	TokenOut          string  `json:"tokenOut" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	Type              string  `json:"type"`
-	Amount            string  `json:"amount" validate:"regexp=^\\d+$"`
-	Swapper           string  `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	RoutingPreference *string `json:"routingPreference,omitempty"`
-	PermitAmount      *string `json:"permitAmount,omitempty"`
-	// Manual conversion slippage cap in basis points for composed swaps. Omit for Auto.
-	MaxSlippageBps       *int64                     `json:"maxSlippageBps,omitempty"`
+	TokenInChainId       int64                      `json:"tokenInChainId"`
+	TokenOutChainId      int64                      `json:"tokenOutChainId"`
+	TokenIn              string                     `json:"tokenIn" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	TokenOut             string                     `json:"tokenOut" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	Type                 string                     `json:"type"`
+	Amount               string                     `json:"amount" validate:"regexp=^\\d+$"`
+	Swapper              string                     `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	RoutingPreference    *string                    `json:"routingPreference,omitempty"`
+	PermitAmount         *string                    `json:"permitAmount,omitempty"`
 	SolverIds            []string                   `json:"solverIds,omitempty"`
 	Outputs              []QuoteRequestOutputsInner `json:"outputs"`
 	AdditionalProperties map[string]interface{}
@@ -298,38 +296,6 @@ func (o *QuoteRequest) SetPermitAmount(v string) {
 	o.PermitAmount = &v
 }
 
-// GetMaxSlippageBps returns the MaxSlippageBps field value if set, zero value otherwise.
-func (o *QuoteRequest) GetMaxSlippageBps() int64 {
-	if o == nil || IsNil(o.MaxSlippageBps) {
-		var ret int64
-		return ret
-	}
-	return *o.MaxSlippageBps
-}
-
-// GetMaxSlippageBpsOk returns a tuple with the MaxSlippageBps field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *QuoteRequest) GetMaxSlippageBpsOk() (*int64, bool) {
-	if o == nil || IsNil(o.MaxSlippageBps) {
-		return nil, false
-	}
-	return o.MaxSlippageBps, true
-}
-
-// HasMaxSlippageBps returns a boolean if a field has been set.
-func (o *QuoteRequest) HasMaxSlippageBps() bool {
-	if o != nil && !IsNil(o.MaxSlippageBps) {
-		return true
-	}
-
-	return false
-}
-
-// SetMaxSlippageBps gets a reference to the given int64 and assigns it to the MaxSlippageBps field.
-func (o *QuoteRequest) SetMaxSlippageBps(v int64) {
-	o.MaxSlippageBps = &v
-}
-
 // GetSolverIds returns the SolverIds field value if set, zero value otherwise.
 func (o *QuoteRequest) GetSolverIds() []string {
 	if o == nil || IsNil(o.SolverIds) {
@@ -409,9 +375,6 @@ func (o QuoteRequest) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.PermitAmount) {
 		toSerialize["permitAmount"] = o.PermitAmount
 	}
-	if !IsNil(o.MaxSlippageBps) {
-		toSerialize["maxSlippageBps"] = o.MaxSlippageBps
-	}
 	if !IsNil(o.SolverIds) {
 		toSerialize["solverIds"] = o.SolverIds
 	}
@@ -451,7 +414,6 @@ func (o *QuoteRequest) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "swapper")
 		delete(additionalProperties, "routingPreference")
 		delete(additionalProperties, "permitAmount")
-		delete(additionalProperties, "maxSlippageBps")
 		delete(additionalProperties, "solverIds")
 		delete(additionalProperties, "outputs")
 		o.AdditionalProperties = additionalProperties

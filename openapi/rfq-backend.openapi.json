@@ -981,76 +981,6 @@
         }
       }
     },
-    "/api/v1/composed-destinations": {
-      "get": {
-        "tags": [
-          "RFQ"
-        ],
-        "summary": "List composed destinations for an input token",
-        "description": "Returns additional supported tokens for an enabled input. The configured direct payout is omitted.",
-        "parameters": [
-          {
-            "name": "tokenIn",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^0x[a-fA-F0-9]{40}$"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "headers": {
-              "X-Request-Id": {
-                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-Trace-Id": {
-                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ComposedDestinationsResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Error",
-            "headers": {
-              "X-Request-Id": {
-                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-Trace-Id": {
-                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/liquidity": {
       "post": {
         "tags": [
@@ -1913,48 +1843,6 @@
           "cancel"
         ]
       },
-      "ComposedDestinationsResponse": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "tokens": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "address": {
-                  "type": "string",
-                  "pattern": "^0x[a-fA-F0-9]{40}$"
-                },
-                "symbol": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "decimals": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 255
-                },
-                "logoURI": {
-                  "type": "string",
-                  "format": "uri"
-                }
-              },
-              "required": [
-                "address",
-                "symbol",
-                "name",
-                "decimals"
-              ]
-            }
-          }
-        },
-        "required": [
-          "tokens"
-        ]
-      },
       "CreateOrderRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1977,12 +1865,6 @@
                       "pattern": "^0x[a-fA-F0-9]{40}$"
                     },
                     "amount": {
-                      "type": "string",
-                      "pattern": "^\\d+$",
-                      "description": "Total output in token base units. When minAmount is present, this is the composed route estimate."
-                    },
-                    "minAmount": {
-                      "description": "Signed minimum total output in token base units for a composed route estimate.",
                       "type": "string",
                       "pattern": "^\\d+$"
                     }
@@ -2744,12 +2626,6 @@
                 "filler": {
                   "type": "string",
                   "pattern": "^0x[a-fA-F0-9]{40}$"
-                },
-                "maxSlippageBps": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 500,
-                  "description": "Manual conversion slippage cap in basis points for composed swaps. Omit for Auto."
                 }
               },
               "required": [
@@ -2848,12 +2724,6 @@
                           },
                           "amount": {
                             "type": "string",
-                            "pattern": "^\\d+$",
-                            "description": "Total output in token base units. When minAmount is present, this is the composed route estimate."
-                          },
-                          "minAmount": {
-                            "description": "Signed minimum total output in token base units for a composed route estimate.",
-                            "type": "string",
                             "pattern": "^\\d+$"
                           }
                         },
@@ -2862,6 +2732,11 @@
                           "amount"
                         ]
                       }
+                    },
+                    "estimatedAmountOut": {
+                      "description": "Estimated final output in token base units for a composed quote.",
+                      "type": "string",
+                      "pattern": "^\\d+$"
                     },
                     "orderInfo": {
                       "type": "object",
@@ -2975,33 +2850,6 @@
                     "primaryType",
                     "value"
                   ]
-                },
-                "conversion": {
-                  "type": "object",
-                  "properties": {
-                    "provider": {
-                      "type": "string",
-                      "enum": [
-                        "lifi",
-                        "kyberswap"
-                      ]
-                    },
-                    "settlementToken": {
-                      "type": "string",
-                      "pattern": "^0x[a-fA-F0-9]{40}$"
-                    },
-                    "slippage": {
-                      "type": "string",
-                      "pattern": "^0(?:\\.\\d{1,30})?$",
-                      "description": "Applied final-leg slippage as a decimal fraction."
-                    }
-                  },
-                  "required": [
-                    "provider",
-                    "settlementToken",
-                    "slippage"
-                  ],
-                  "additionalProperties": false
                 }
               },
               "required": [
@@ -3301,12 +3149,6 @@
           "permitAmount": {
             "type": "string",
             "const": "EXACT"
-          },
-          "maxSlippageBps": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 500,
-            "description": "Manual conversion slippage cap in basis points for composed swaps. Omit for Auto."
           },
           "solverIds": {
             "minItems": 1,

@@ -22,7 +22,6 @@ type PublicQuoteResponseQuotesInner struct {
 	Solver               PublicQuoteResponseQuotesInnerSolver        `json:"solver"`
 	Quote                PublicQuoteResponseQuotesInnerQuote         `json:"quote"`
 	SignatureData        PublicQuoteResponseQuotesInnerSignatureData `json:"signatureData"`
-	Conversion           *PublicQuoteResponseQuotesInnerConversion   `json:"conversion,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -120,38 +119,6 @@ func (o *PublicQuoteResponseQuotesInner) SetSignatureData(v PublicQuoteResponseQ
 	o.SignatureData = v
 }
 
-// GetConversion returns the Conversion field value if set, zero value otherwise.
-func (o *PublicQuoteResponseQuotesInner) GetConversion() PublicQuoteResponseQuotesInnerConversion {
-	if o == nil || IsNil(o.Conversion) {
-		var ret PublicQuoteResponseQuotesInnerConversion
-		return ret
-	}
-	return *o.Conversion
-}
-
-// GetConversionOk returns a tuple with the Conversion field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *PublicQuoteResponseQuotesInner) GetConversionOk() (*PublicQuoteResponseQuotesInnerConversion, bool) {
-	if o == nil || IsNil(o.Conversion) {
-		return nil, false
-	}
-	return o.Conversion, true
-}
-
-// HasConversion returns a boolean if a field has been set.
-func (o *PublicQuoteResponseQuotesInner) HasConversion() bool {
-	if o != nil && !IsNil(o.Conversion) {
-		return true
-	}
-
-	return false
-}
-
-// SetConversion gets a reference to the given PublicQuoteResponseQuotesInnerConversion and assigns it to the Conversion field.
-func (o *PublicQuoteResponseQuotesInner) SetConversion(v PublicQuoteResponseQuotesInnerConversion) {
-	o.Conversion = &v
-}
-
 func (o PublicQuoteResponseQuotesInner) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -165,9 +132,6 @@ func (o PublicQuoteResponseQuotesInner) ToMap() (map[string]interface{}, error) 
 	toSerialize["solver"] = o.Solver
 	toSerialize["quote"] = o.Quote
 	toSerialize["signatureData"] = o.SignatureData
-	if !IsNil(o.Conversion) {
-		toSerialize["conversion"] = o.Conversion
-	}
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -197,7 +161,6 @@ func (o *PublicQuoteResponseQuotesInner) UnmarshalJSON(data []byte) (err error) 
 		delete(additionalProperties, "solver")
 		delete(additionalProperties, "quote")
 		delete(additionalProperties, "signatureData")
-		delete(additionalProperties, "conversion")
 		o.AdditionalProperties = additionalProperties
 	}
 

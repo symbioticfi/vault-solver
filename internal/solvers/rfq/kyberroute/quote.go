@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"math/big"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -25,7 +24,7 @@ type terms struct {
 	deadline time.Time
 }
 
-func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int, maxSlippage *int64) (_ []settlementroute.Quote, err error) {
+func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int) (_ []settlementroute.Quote, err error) {
 	ctx, end := tracer.Start(ctx, "rfq.kyberswap.quote")
 	defer func() { end(err) }()
 	if amount == nil || amount.Sign() <= 0 || amount.BitLen() > 256 {
@@ -34,12 +33,6 @@ func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *bi
 	bps, enabled := c.autoSlippage[[2]common.Address{from, to}]
 	if !enabled {
 		return nil, errors.Errorf("KyberSwap conversion %s -> %s is not configured", from.Hex(), to.Hex())
-	}
-	if err := settlementroute.ValidateMaxSlippageBps(maxSlippage); err != nil {
-		return nil, err
-	}
-	if maxSlippage != nil {
-		bps = *maxSlippage
 	}
 	trade := terms{from: from, to: to, amount: amount, bps: bps, deadline: c.now().Add(c.routeTTL).Truncate(time.Second)}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -139,7 +132,6 @@ func (c *Client) validateBuild(build *kyberswap.BuildRouteSuccessData, trade ter
 	}
 	return settlementroute.Quote{
 		Router: c.router, Data: data, Minimum: minimum, ValidUntil: trade.deadline,
-		Slippage:           strconv.FormatFloat(float64(trade.bps)/basisPoints, 'f', -1, 64),
 		EstimatedAmountOut: estimate.String(),
 	}, nil
 }

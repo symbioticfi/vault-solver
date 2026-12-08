@@ -26,7 +26,7 @@ func TestBackendClient_ListOpenOrders(t *testing.T) {
 			`"quoteId":"00000000-0000-0000-0000-0000000000b1",` +
 			`"swapper":"0x0000000000000000000000000000000000000099","txHash":null,"nonce":"1",` +
 			`"input":{"token":"0x0000000000000000000000000000000000000001","amount":"1000"},` +
-			`"outputs":[],"settledAmounts":[],"maxSlippageBps":70}],"cursor":null}`))
+			`"outputs":[],"settledAmounts":[]}],"cursor":null}`))
 	}))
 	defer srv.Close()
 
@@ -42,7 +42,7 @@ func TestBackendClient_ListOpenOrders(t *testing.T) {
 	if len(orders) != 1 ||
 		orders[0].OrderID != "00000000-0000-0000-0000-0000000000a1" ||
 		orders[0].QuoteID != "00000000-0000-0000-0000-0000000000b1" ||
-		orders[0].Nonce != "1" || orders[0].MaxSlippageBps == nil || *orders[0].MaxSlippageBps != 70 {
+		orders[0].Nonce != "1" {
 		t.Fatalf("orders = %+v", orders)
 	}
 	// txHash was an explicit null; it must round-trip as a nil pointer, not a garbage string.

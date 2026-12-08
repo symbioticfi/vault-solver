@@ -203,9 +203,8 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	traceAdapter(ctx, plan.Legs)
 	amountOut := out.QuotedAmountOut
 	var estimatedAmountOut string
-	var conversion *quoteConversion
 	if composed {
-		routes, err := qs.routing.Quotes(ctx, settlement, final, amountOut, q.MaxSlippageBps)
+		routes, err := qs.routing.Quotes(ctx, settlement, final, amountOut)
 		if err != nil {
 			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "no executable settlement conversion", err.Error()), nil
 		}
@@ -219,7 +218,6 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 			"settlementToken", settlement.Hex(), "settlementAmount", amountOut.String(), "minimumAmountOut", route.Minimum.String())
 		amountOut = route.Minimum
 		estimatedAmountOut = route.EstimatedAmountOut
-		conversion = &quoteConversion{Provider: provider, SettlementToken: lowerAddr(settlement), Slippage: route.Slippage}
 	}
 	if !qs.canQuote() {
 		return declineQuote(ctx, q.QuoteID, quoteDecisionLaneUnavailable, "transaction nonce lane no longer available",
@@ -236,7 +234,6 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 		TokenIn:            lowerAddr(req.TokenIn),
 		TokenOut:           lowerAddr(final),
 		QuoteID:            q.QuoteID,
-		Conversion:         conversion,
 		EstimatedAmountOut: estimatedAmountOut,
 	}
 	return quoteDecision{

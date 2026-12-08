@@ -228,8 +228,16 @@ func TestServer_ServesOpenAPISpec(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("/openapi.json = %d, want 200", rr.Code)
 	}
-	if body := rr.Body.String(); !strings.Contains(body, "\"openapi\"") || !strings.Contains(body, "/quote") {
-		t.Fatalf("/openapi.json missing expected content")
+	spec := rr.Body.String()
+	for _, required := range []string{`"openapi"`, "/quote", `"amountOut"`, `"estimatedAmountOut"`} {
+		if !strings.Contains(spec, required) {
+			t.Fatalf("solver OpenAPI missing %s", required)
+		}
+	}
+	for _, removed := range []string{`"conversion"`, `"maxSlippageBps"`} {
+		if strings.Contains(spec, removed) {
+			t.Fatalf("solver OpenAPI still exposes %s", removed)
+		}
 	}
 }
 
