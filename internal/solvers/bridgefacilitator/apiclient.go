@@ -69,6 +69,10 @@ func (ac *apiClient) createOffer(ctx context.Context, dto threef.CreateOfferDto)
 // cancelOffer withdraws the adapter's unaccepted offer, authenticated like listOffers by a
 // per-adapter EIP-712 signature.
 func (ac *apiClient) cancelOffer(ctx context.Context, adapter common.Address, offerID int64) error {
+	// 3F carries IDs as float32, exact only below 2^24: a larger one may be another offer's.
+	if offerID <= 0 || offerID >= 1<<24 {
+		return errors.Errorf("3f api: offer ID %d is not an exact positive integer below 16777216; not cancelled", offerID)
+	}
 	deadline := big.NewInt(time.Now().Add(getOffersDeadlineWindow).Unix())
 	sig, err := ac.sgnr.SignHash(CancelOfferDigest(adapter, big.NewInt(offerID), deadline, ac.chainID))
 	if err != nil {
@@ -85,6 +89,9 @@ func (ac *apiClient) cancelOffer(ctx context.Context, adapter common.Address, of
 	}
 	if result == nil || !strings.EqualFold(result.Status, "CANCELLED") && !strings.EqualFold(result.Status, "CANCELED") {
 		return errors.Errorf("3f api: cancel of offer %d did not confirm cancellation: %+v", offerID, result)
+	}
+	if result.Id != float32(offerID) {
+		return errors.Errorf("3f api: cancel of offer %d returned offer %v", offerID, result.Id)
 	}
 	return nil
 }

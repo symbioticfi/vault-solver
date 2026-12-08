@@ -171,6 +171,9 @@ func TestLocked(t *testing.T) {
 	if !SolveStart("").IsZero() || !SolveStart("soon").IsZero() {
 		t.Error("a missing or malformed solve start must be the zero time")
 	}
+	if SolveStartMalformed("") || SolveStartMalformed("2026-02-16T12:00:00.000Z") || !SolveStartMalformed("soon") {
+		t.Error("only a solve start that is set and unreadable is malformed")
+	}
 }
 
 func TestCompareSolve(t *testing.T) {

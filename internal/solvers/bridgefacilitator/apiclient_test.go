@@ -89,4 +89,15 @@ func TestAPIClient_CancelOffer_SignedPerAdapter(t *testing.T) {
 	if err := ac.cancelOffer(context.Background(), adapter, 7); err == nil || !strings.Contains(err.Error(), "did not confirm cancellation") {
 		t.Fatalf("an offer left ACCEPTED must be an error, got %v", err)
 	}
+	status = "CANCELLED"
+	if err := ac.cancelOffer(context.Background(), adapter, 8); err == nil || !strings.Contains(err.Error(), "returned offer 7") {
+		t.Fatalf("a response naming another offer must be an error, got %v", err)
+	}
+	// An ID float32 cannot hold exactly is never signed or sent.
+	body = nil
+	for _, id := range []int64{0, 1 << 24} {
+		if err := ac.cancelOffer(context.Background(), adapter, id); err == nil || body != nil {
+			t.Fatalf("offer ID %d: err %v, sent %v", id, err, body)
+		}
+	}
 }

@@ -121,6 +121,13 @@ func SolveStart(text string) time.Time {
 	return start
 }
 
+// SolveStartMalformed reports a solve start that is set but is not an RFC 3339 time. Such an auction
+// is ignored: nothing can tell when it solves, so it is not bid on and an offer on it is left as listed.
+func SolveStartMalformed(text string) bool {
+	_, err := time.Parse(time.RFC3339, text)
+	return text != "" && err != nil
+}
+
 // Locked reports whether an open offer on an auction solving at start is left as it is: the auction
 // solves within lock from now, or is already solving. One with no solve start is never locked.
 func Locked(start, now time.Time, lock time.Duration) bool {

@@ -763,7 +763,8 @@ For liquidity commitments, the built-in strategies apply these limits:
   open offer whose auction solves within `strategy.config.solveStartLock` (default `5m`), or has
   started solving, is left as it is, and so is one 3F accepted. Auctions with the same solve start
   go by auction ID, one with no solve start ranks after those that have one, and one already
-  solving is bid on only with what the others leave.
+  solving is bid on only with what the others leave. An auction whose solve start is set but
+  unreadable is ignored: no bid, and an open offer on it is left as it is.
   Webhook strategies receive each auction's `solveStart` (omitted when 3F gives none) and cannot
   cancel offers.
   Expiration is at least `now + offerExpiryBuffer`. Webhook `liveOffers[]` entries carry decimal-string
@@ -1228,7 +1229,7 @@ The SDK reads `recipeHash` and `recipeBlock` at a pinned block and retrieves the
 the current commitment without scanning historical block ranges. Merkle hosts use their existing
 chain connection and require no separate recipe indexer URL.
 
-Polling is fixed at 15 seconds and operation timeout at 30 seconds. `pollInterval` and
+Polling is fixed at 15 seconds and operation timeout at 30 seconds. An offer pass that changed an offer is followed at once by another, up to 8 in a row. `pollInterval` and
 `operationTimeout` are not configuration fields. Curator settings accept only `url`; its HTTP timeout and response limit are fixed at 10 seconds and 2 MiB.
 
 For generic recipe execution, the authenticated recipe supplies on-chain readiness and completion checks. Successful
@@ -1265,7 +1266,8 @@ UI, does not stop a new bid on its auction. An unaccepted offer whose auction so
 `solveStartLock` (default `5m`), or has started solving, is neither grown nor reduced for another
 auction, and an accepted offer is never touched. Auctions with the same solve start go by auction
 ID, one with no solve start ranks after those that have one, and one already solving is bid on
-only with what the others leave. With `chains`,
+only with what the others leave. An auction whose solve start is set but unreadable is ignored:
+no bid, and an open offer on it is left as it is. With `chains`,
 Ethereum and the other chains' auctions funded by the same token rank in one list. Curator supplies permission data and proofs
 for mint execution and for that replay. The recipe caller may be the process signer or an
 AccessManager granting that signer immediate `RecipeExecutor.execute` permission.

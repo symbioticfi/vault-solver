@@ -116,7 +116,8 @@ func (b *offerBot) expiration(auction threef.AuctionDto) (string, error) {
 // offer; below zero the offer holds that much too much, for the market's cash or budget or for an
 // auction that solves sooner, and is re-posted smaller under its nonce at the price a new bid of
 // that size would carry. It is withdrawn only when nothing is left for it or no re-post can fit.
-func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auction threef.AuctionDto, cash, pair, spare *big.Int) (withdraw string, update *threef.CreateOfferDto, err error) {
+// limit names the budget or cash figure that spare came from, for the reason.
+func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auction threef.AuctionDto, cash, pair, spare *big.Int, limit string) (withdraw string, update *threef.CreateOfferDto, err error) {
 	request := common.HexToAddress(offer.dto.RequestId)
 	owned := previous != nil && previous.Executor == m.Executor && previous.Policy == m.Policy && previous.Asset == m.Asset && previous.UnderlyingAsset == m.UnderlyingAsset
 	eligibleRequest := m.EligibleRequests[request]
@@ -151,7 +152,11 @@ func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auct
 	case pair.Cmp(m.Budget) > 0:
 		withdraw = fmt.Sprintf("reserved budget %s exceeds policy budget %s", pair, m.Budget)
 	default:
-		withdraw = fmt.Sprintf("auctions solving earlier want %s more than is free", new(big.Int).Neg(spare))
+		held := offer.reservedPrincipal(previous)
+		withdraw = fmt.Sprintf("auctions solving earlier leave %s of the %s it holds: %s", nonNegative(new(big.Int).Add(held, spare)), held, limit)
+	}
+	if stale != "" && spare.Sign() < 0 {
+		withdraw += "; terms no longer fit: " + stale
 	}
 	// A re-post needs an open auction and an intent this market may rewrite.
 	if !biddable(auction) || previous != nil && (previous.updateRejected || !previous.matchesMarket(m)) {
@@ -176,6 +181,7 @@ func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auct
 	if spare.Sign() < 0 {
 		principals = principals[:1] // the held principal is what no longer fits
 	}
+	var unfit string
 	for _, principal := range principals {
 		// An offer is only shrunk when it would otherwise be withdrawn.
 		if principal.Sign() <= 0 || principal.Cmp(offer.amount) < 0 && withdraw == "" {
@@ -194,7 +200,13 @@ func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auct
 		if err != nil {
 			return "", nil, err
 		}
-		if problem != "" || unsignedOfferProblem(candidate, b.Client.Broker()) != "" {
+		if problem == "" {
+			problem = unsignedOfferProblem(candidate, b.Client.Broker())
+		}
+		if problem != "" {
+			if withdraw != "" && problem != stale {
+				unfit = fmt.Sprintf("; a re-post of %s does not fit: %s", principal, problem)
+			}
 			continue
 		}
 		if stale == "" && principal.Cmp(offer.amount) == 0 && (locked || offer.expectedReturn.Cmp(target) <= 0) {
@@ -202,7 +214,7 @@ func (b *offerBot) review(m offerMarket, offer liveOffer, previous *intent, auct
 		}
 		return "", &candidate, nil
 	}
-	return withdraw, nil, nil
+	return withdraw + unfit, nil, nil
 }
 
 // repost sends update for offer under the offer's own nonce: 3F keys an update on the auction, maker

@@ -151,14 +151,14 @@ func planOffers(ctx context.Context, books []*offerBook, create bool) (*offerPla
 			offer := &k.live[i]
 			previous := findIntent(k.pending, offer.id)
 			market := k.manager(offer, previous)
-			if offer.dto.Status != "SUBMITTED" || market < 0 {
+			if offer.dto.Status != "SUBMITTED" || market < 0 || startUnreadable(ctx, k.byID[offer.auctionID]) {
 				continue
 			}
 			entries = append(entries, &offerEntry{book: k, market: market, auction: k.byID[offer.auctionID], id: offer.auctionID, request: common.HexToAddress(offer.dto.RequestId),
 				offer: offer, previous: previous, amount: offer.reservedPrincipal(previous), fixed: previous != nil && previous.Update != nil})
 		}
 		if create {
-			entries = append(entries, k.unanswered(skips)...)
+			entries = append(entries, k.unanswered(ctx, skips)...)
 		}
 	}
 	for _, e := range entries {
@@ -197,11 +197,8 @@ func planOffers(ctx context.Context, books []*offerBook, create bool) (*offerPla
 			p.ops = append(p.ops, offerOp{book: k, class: opFail, run: func(context.Context) error { return failed }})
 		}
 	}
-	// A pass that changes nothing says why; one that does logs each change.
-	if len(p.ops) == 0 {
-		if summary := skips.flush("3F auctions skipped"); summary != "" {
-			observability.Decline(ctx, "auction_skipped", summary)
-		}
+	if summary := skips.flush("3F auctions skipped"); summary != "" {
+		observability.Decline(ctx, "auction_skipped", summary)
 	}
 	return p, nil
 }
@@ -273,7 +270,7 @@ func (k *offerBook) manager(offer *liveOffer, previous *intent) int {
 }
 
 // unanswered lists the open auctions the book has no offer on, each with the market that bids on it.
-func (k *offerBook) unanswered(skips *skipLog) []*offerEntry {
+func (k *offerBook) unanswered(ctx context.Context, skips *skipLog) []*offerEntry {
 	var entries []*offerEntry
 	for _, auction := range k.auctions {
 		id, _ := dtoID(auction.Id) // indexAuctions already validated every ID.
@@ -284,6 +281,10 @@ func (k *offerBook) unanswered(skips *skipLog) []*offerEntry {
 		}
 		if k.blocked[id] {
 			skips.addf("auction %d: account already has a live or pending offer on it", id)
+			continue
+		}
+		if startUnreadable(ctx, auction) {
+			skips.addf("auction %d: solve start %q is not an RFC 3339 time", id, auction.GetSolveStartTime())
 			continue
 		}
 		asset, err := depositAsset(auction)
@@ -313,6 +314,18 @@ func (k *offerBook) unanswered(skips *skipLog) []*offerEntry {
 	return entries
 }
 
+// startUnreadable reports, and logs, an auction whose solve start is set but cannot be read. The
+// plan ignores it: it cannot tell when the auction solves.
+func startUnreadable(ctx context.Context, auction threef.AuctionDto) bool {
+	text := auction.GetSolveStartTime()
+	if !threefrates.SolveStartMalformed(text) {
+		return false
+	}
+	observability.Log(ctx).Error(errors.Errorf("solve start %q is not an RFC 3339 time", text),
+		"3F auction ignored: no bid, and an offer on it is left as listed", "auctionId", auction.Id)
+	return true
+}
+
 // kept reports whether an entry is sized ahead of the solve order: an open offer about to solve or
 // already solving, or one whose re-post is unresolved.
 func (p *offerPlan) kept(e *offerEntry) bool {
@@ -322,12 +335,30 @@ func (p *offerPlan) kept(e *offerEntry) bool {
 // capacity is what a market can still promise: the lesser of its budget and its cash, less what
 // is reserved. Below zero, that much is promised beyond them.
 func (k *offerBook) capacity(market int) *big.Int {
+	budget, cash := k.left(market)
+	return minInt(budget, cash)
+}
+
+// left is what a market's budget and its cash each leave after what is reserved.
+func (k *offerBook) left(market int) (budget, cash *big.Int) {
 	m := k.markets[market]
-	cash := m.AvailableCash
-	if m.LiveCash != nil {
-		cash = m.LiveCash()
+	return new(big.Int).Sub(m.Budget, k.pair[market]), new(big.Int).Sub(k.cashNow(market), k.cashHeld[market])
+}
+
+func (k *offerBook) cashNow(market int) *big.Int {
+	if m := k.markets[market]; m.LiveCash != nil {
+		return m.LiveCash()
 	}
-	return minInt(new(big.Int).Sub(m.Budget, k.pair[market]), new(big.Int).Sub(cash, k.cashHeld[market]))
+	return k.markets[market].AvailableCash
+}
+
+// limit names the tighter of a market's budget and cash, and what other offers reserve of it, own
+// being the reservation of the offer asking.
+func (k *offerBook) limit(market int, own *big.Int) string {
+	if budget, cash := k.left(market); budget.Cmp(cash) < 0 {
+		return fmt.Sprintf("policy budget %s, %s reserved by other offers", k.markets[market].Budget, new(big.Int).Sub(k.pair[market], own))
+	}
+	return fmt.Sprintf("cash %s, %s reserved by other offers", k.cashNow(market), new(big.Int).Sub(k.cashHeld[market], own))
 }
 
 // reserve moves what a market's offers hold on a request by delta.
@@ -380,7 +411,7 @@ func (p *offerPlan) review(e *offerEntry, create bool) error {
 	market := k.markets[e.market]
 	market.MaxPrincipal = k.requestCap(e.market, e.request, e.amount)
 	var err error
-	if e.reason, e.update, err = k.bot.review(market, *e.offer, e.previous, e.auction, k.cash[e.market], k.budget[e.market], spare); err != nil {
+	if e.reason, e.update, err = k.bot.review(market, *e.offer, e.previous, e.auction, k.cash[e.market], k.budget[e.market], spare, k.limit(e.market, e.amount)); err != nil {
 		return err
 	}
 	switch {

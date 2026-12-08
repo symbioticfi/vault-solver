@@ -5,6 +5,7 @@
 package bridgefacilitator
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/big"
@@ -22,6 +23,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	"github.com/symbioticfi/vault-solver/internal/solvers/bridgefacilitator/strategies/types"
+	threefrates "github.com/symbioticfi/vault-solver/internal/threef"
 )
 
 var errRequiredFieldMissing = errors.New("required field missing from API response")
@@ -429,10 +431,10 @@ func (s *Solver) discoverAndOffer(ctx context.Context) {
 	// Liquidity comes back before it is given out, in this one pass. The strategy sized an adapter's
 	// other offers as if its cancels and smaller re-posts succeed, so when one fails that adapter
 	// gets nothing more this pass.
-	failed := make(map[common.Address]bool)
+	failed := make(map[common.Address]string)
 	for _, cancel := range out.Cancels {
-		if !s.cancelOffer(ctx, cancel) {
-			failed[cancel.Maker] = true
+		if err := s.cancelOffer(ctx, cancel); err != nil {
+			failed[cancel.Maker] = cmp.Or(failed[cancel.Maker], fmt.Sprintf("cancel on auction %d failed: %v", cancel.AuctionID, err))
 		}
 	}
 	shrinks := func(offer types.OfferExecution) bool {
@@ -451,8 +453,8 @@ func (s *Solver) discoverAndOffer(ctx context.Context) {
 	auctionByID := auctionViewsByID(auctions)
 	for _, offer := range out.Offers {
 		smaller := shrinks(offer)
-		if failed[offer.Maker] && !smaller {
-			reason := fmt.Sprintf("auction %d: adapter %s could not take liquidity back from another offer this pass", offer.AuctionID, offer.Maker.Hex())
+		if why := failed[offer.Maker]; why != "" && !smaller {
+			reason := fmt.Sprintf("auction %d: adapter %s was sized on liquidity it did not get back: %s", offer.AuctionID, offer.Maker.Hex(), why)
 			observability.Log(ctx).Info("offer skipped", "auctionId", offer.AuctionID, "adapter", offer.Maker.Hex(), "reason", reason)
 			observability.Decline(ctx, "offer_skipped", reason)
 			continue
@@ -463,7 +465,7 @@ func (s *Solver) discoverAndOffer(ctx context.Context) {
 			return
 		}
 		if smaller && !submitted {
-			failed[offer.Maker] = true
+			failed[offer.Maker] = cmp.Or(failed[offer.Maker], fmt.Sprintf("smaller re-post on auction %d was not submitted", offer.AuctionID))
 		}
 	}
 }
@@ -584,8 +586,7 @@ func (s *Solver) offerOnAuction(
 
 // cancelOffer withdraws the open offer a strategy gave up and reports whether 3F confirmed it. The
 // offer cache is left as it is: the next reconcile lists the offer cancelled.
-func (s *Solver) cancelOffer(ctx context.Context, cancel types.OfferCancel) (cancelled bool) {
-	var err error
+func (s *Solver) cancelOffer(ctx context.Context, cancel types.OfferCancel) (err error) {
 	ctx, end := tracer.Start(ctx, "3f.offer.cancel",
 		observability.AttrAuctionID.Int64(cancel.AuctionID),
 		observability.AttrAdapter.String(cancel.Maker.Hex()),
@@ -596,15 +597,15 @@ func (s *Solver) cancelOffer(ctx context.Context, cancel types.OfferCancel) (can
 	if !ok || !held.open || held.id <= 0 {
 		err = errors.Errorf("no open offer of adapter %s on auction %d to cancel", cancel.Maker.Hex(), cancel.AuctionID)
 		observability.Log(ctx).Error(err, "offer: cancel")
-		return false
+		return err
 	}
 	if err = s.api.cancelOffer(ctx, cancel.Maker, held.id); err != nil {
 		observability.Log(ctx).Error(err, "offer: cancel", "auctionId", cancel.AuctionID, "adapter", cancel.Maker.Hex(), "offerId", held.id)
-		return false
+		return err
 	}
 	observability.Log(ctx).Info("offer cancelled", "auctionId", cancel.AuctionID, "adapter", cancel.Maker.Hex(),
 		"offerId", held.id, "principal", held.principal.String(), "reason", cancel.Reason)
-	return true
+	return nil
 }
 
 // rememberOffer keeps this auction's span reachable from the two places the offer resurfaces: the
@@ -797,6 +798,10 @@ func (s *Solver) validAuctions(ctx context.Context, auctions []threef.AuctionDto
 			missing = "status"
 		case !common.IsHexAddress(a.RequestId):
 			missing = "requestId"
+		case threefrates.SolveStartMalformed(a.GetSolveStartTime()):
+			log.Error(errors.Errorf("solve start %q is not an RFC 3339 time", a.GetSolveStartTime()),
+				"discover: skipping auction; an open offer on it is left as listed", "auctionId", a.Id)
+			continue
 		default:
 			kept = append(kept, a)
 			continue

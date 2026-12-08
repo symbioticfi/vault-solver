@@ -118,6 +118,34 @@ func TestOfferPassSkipsHistoricalAndForeignFundingAuctions(t *testing.T) {
 	}
 }
 
+// A chain's book is opened under a span that has ended by the time the plan runs: its ineligible
+// requests are reported on the pass's span.
+func TestBookOpenedUnderAnEndedSpanReportsIneligibleRequests(t *testing.T) {
+	w, c, data := offerPassFixture(t)
+	auctions := []threef.AuctionDto{testAuction(data.market, 1, common.HexToAddress("0x101"))}
+	chain := eligibilityReads(t, data.pin, data.recipe, data.tree, func(ethereum.CallMsg) error { return policyRevertError{} })
+	rec := tracetest.Install(t)
+	ctx, end := tracer.Start(t.Context(), "threef-merkle.offers.tick")
+	opening, opened := tracer.Start(ctx, "threef-merkle.chain.offers.tick")
+	book, err := w.open(opening, chain, data.pin, data.markets, auctions, c.offers, nil)
+	opened(err)
+	if err == nil {
+		_, err = runBooks(ctx, book)
+	}
+	end(err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range tracetest.Ended(t, rec, "threef-merkle.offers.tick").Events() {
+		for _, attribute := range event.Attributes {
+			if event.Name == "declined" && attribute.Key == "reason" && strings.Contains(attribute.Value.AsString(), "policy consume") {
+				return
+			}
+		}
+	}
+	t.Fatal("the pass's span omitted the policy rejection")
+}
+
 func TestOfferPassMemoizesNegativeMembershipPerPin(t *testing.T) {
 	w, c, data := offerPassFixture(t)
 	pin, recipe, tree, markets, m := data.pin, data.recipe, data.tree, data.markets, data.market
@@ -800,7 +828,7 @@ func TestOfferPassUsesSharedCashAndOwnEligibility(t *testing.T) {
 			t.Fatal(err)
 		}
 		other := &openBook{offerBook: offerBook{bot: bot, account: remoteMarket.Account, chainID: remoteMarket.ChainID, markets: []offerMarket{remoteMarket}, auctions: remoteClient.auctions, offers: remoteClient.offers,
-			held: func(common.Address) *big.Int { return chain.cash.Committed }}, candidates: func(context.Context) error { return nil }, close: func() {}}
+			held: func(common.Address) *big.Int { return chain.cash.Committed }}, candidates: func(context.Context) error { return nil }, close: func(context.Context) {}}
 		if _, err := runBooks(t.Context(), book, other); err != nil {
 			t.Fatal(err)
 		}
