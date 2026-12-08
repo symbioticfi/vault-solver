@@ -16,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/symbioticfi/vault-solver/api/bindings/kyberswap/router"
 	"github.com/symbioticfi/vault-solver/api/kyberswap"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/settlementroute"
 )
 
 const (
@@ -88,12 +89,21 @@ func TestQuotesPreservesRouteSummaryAndSelectsSlippage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name string
-		bps  int64
+		name      string
+		bps       int64
+		requested settlementroute.Terms
+		wantErr   string
+		noBuild   bool
 	}{
 		{name: "stable pair tolerance", bps: 5},
-		{name: "operator configured tolerance", bps: 37},
+		{name: "manual override", bps: 37, requested: settlementroute.Terms{MaxSlippageBps: new(int64(37))}},
+		{name: "manual zero", requested: settlementroute.Terms{MaxSlippageBps: new(int64(0))}},
 		{name: "captured live payload", bps: 50},
+		{name: "tightens for signed minimum", bps: 2, requested: settlementroute.Terms{Minimum: big.NewInt(5091000000)}},
+		{name: "exact signed minimum", requested: settlementroute.Terms{Minimum: big.NewInt(5092191879)}},
+		{name: "signed minimum allows at most 5 percent", bps: 500, requested: settlementroute.Terms{Minimum: big.NewInt(4810000000)}},
+		{name: "build price worsens below signed minimum", requested: settlementroute.Terms{Minimum: big.NewInt(5092191880)}, wantErr: "build minimum 5092191879 is below required signed output 5092191880"},
+		{name: "discovery cannot meet signed minimum", requested: settlementroute.Terms{Minimum: big.NewInt(5092191881)}, wantErr: "route estimate 5092191880 is below required signed output 5092191881", noBuild: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			build := fixtureBuild(t)
@@ -123,6 +133,9 @@ func TestQuotesPreservesRouteSummaryAndSelectsSlippage(t *testing.T) {
 						t.Error(err)
 					}
 				case "/swap/ethereum/api/v1/route/build":
+					if tc.noBuild {
+						t.Error("built route when its estimate was below the required minimum")
+					}
 					assertBuildRequest(t, r, expectedRaw.Bytes(), tc.bps, now.Add(30*time.Second))
 					if err := json.NewEncoder(w).Encode(build); err != nil {
 						t.Error(err)
@@ -134,18 +147,27 @@ func TestQuotesPreservesRouteSummaryAndSelectsSlippage(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			config := testConfig(server.URL + "/swap/")
-			config.Pairs[0].AutoSlippageBps = tc.bps
+			if tc.bps == 50 {
+				config.Pairs[0].AutoSlippageBps = tc.bps
+			}
 			client, err := New(config, common.HexToAddress(executorTest), ethereumMainnet)
 			if err != nil {
 				t.Fatal(err)
 			}
 			client.now = func() time.Time { return now }
-			quotes, err := client.Quotes(t.Context(), common.HexToAddress(usdcTest), common.HexToAddress(usdtTest), big.NewInt(5090000000))
+			quotes, err := client.Quotes(t.Context(), common.HexToAddress(usdcTest), common.HexToAddress(usdtTest), big.NewInt(5090000000), tc.requested)
+			if tc.wantErr != "" {
+				if len(quotes) != 0 || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("quotes = %v, error = %v, want %s", quotes, err, tc.wantErr)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(quotes) != 1 || quotes[0].Minimum.Cmp(floor) != 0 || quotes[0].EstimatedAmountOut != "5092191879" ||
-				quotes[0].Router != common.HexToAddress(routerTest) || !quotes[0].ValidUntil.Equal(now.Add(30*time.Second)) {
+				quotes[0].Router != common.HexToAddress(routerTest) || !quotes[0].ValidUntil.Equal(now.Add(30*time.Second)) ||
+				quotes[0].SlippageTolerance != float64(tc.bps)/100 {
 				t.Fatalf("unexpected quotes: %+v", quotes)
 			}
 		})
@@ -159,7 +181,7 @@ func assertBuildRequest(t *testing.T, request *http.Request, route json.RawMessa
 		t.Error(err)
 		return
 	}
-	if request.Method != http.MethodPost || !bytes.Equal(body.RouteSummary, route) ||
+	if _, hasSlippage := body.GetSlippageToleranceOk(); !hasSlippage || request.Method != http.MethodPost || !bytes.Equal(body.RouteSummary, route) ||
 		body.Sender != executorTest || body.Recipient != executorTest || body.GetDeadline() != deadline.Unix() ||
 		body.GetSlippageTolerance() != float32(bps) || body.GetIgnoreCappedSlippage() || body.GetEnableGasEstimation() {
 		t.Errorf("unexpected route build: %s %s, route summary preserved %t, sender %s, recipient %s, deadline %d, slippage %v",
@@ -273,7 +295,7 @@ func TestQuoteDeclinesMalformedOrExpiredRoutes(t *testing.T) {
 				}
 				return now
 			}
-			quotes, err := client.Quotes(t.Context(), common.HexToAddress(usdcTest), common.HexToAddress(usdtTest), big.NewInt(5090000000))
+			quotes, err := client.Quotes(t.Context(), common.HexToAddress(usdcTest), common.HexToAddress(usdtTest), big.NewInt(5090000000), settlementroute.Terms{})
 			if len(quotes) != 0 || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("quotes = %v, error = %v, want %s", quotes, err, tc.want)
 			}

@@ -25,6 +25,7 @@ type fixtureRouting struct {
 	routes   []settlementroute.Quote
 	err      error
 	sizes    []*big.Int
+	terms    []settlementroute.Terms
 }
 
 func (f *fixtureRouting) Provider() string { return f.provider }
@@ -33,11 +34,12 @@ func (*fixtureRouting) Settlement(in, out common.Address) (common.Address, bool)
 	return tOut, in == tIn && out == testDestination
 }
 
-func (f *fixtureRouting) Quotes(_ context.Context, from, to common.Address, amount *big.Int) ([]settlementroute.Quote, error) {
+func (f *fixtureRouting) Quotes(_ context.Context, from, to common.Address, amount *big.Int, terms settlementroute.Terms) ([]settlementroute.Quote, error) {
 	if from != tOut || to != testDestination {
 		return nil, errors.Errorf("unexpected route %s -> %s", from, to)
 	}
 	f.sizes = append(f.sizes, new(big.Int).Set(amount))
+	f.terms = append(f.terms, terms)
 	if f.err != nil || f.routes != nil {
 		return f.routes, f.err
 	}
@@ -51,7 +53,7 @@ func TestComposedQuotePreservesFinalToken(t *testing.T) {
 			body := validQuoteBody()
 			body.TokenOut = testDestination.Hex()
 			routing := &fixtureRouting{provider: provider, routes: []settlementroute.Quote{
-				{Minimum: big.NewInt(998000), EstimatedAmountOut: "1003000"},
+				{Minimum: big.NewInt(998000), EstimatedAmountOut: "1003000", SlippageTolerance: 0.5},
 				{Minimum: big.NewInt(997000), EstimatedAmountOut: "1004000"},
 			}}
 			srv.quotes.routing = routing
@@ -61,15 +63,54 @@ func TestComposedQuotePreservesFinalToken(t *testing.T) {
 			}
 			if len(routing.sizes) != 1 || routing.sizes[0].String() != "1000000" ||
 				decision.response.TokenOut != lowerAddr(testDestination) || decision.response.AmountOut != "998000" ||
-				decision.response.EstimatedAmountOut != "1003000" {
+				decision.response.EstimatedAmountOut != "1003000" || decision.response.SlippageTolerance == nil ||
+				*decision.response.SlippageTolerance != 0.5 || routing.terms[0] != (settlementroute.Terms{}) {
 				t.Fatalf("quote = %+v, settlement amounts = %v", decision.response, routing.sizes)
 			}
 
 			body.TokenOut = tOut.Hex()
 			decision, err = srv.quotes.quote(t.Context(), &body)
 			if err != nil || decision.response == nil || decision.response.AmountOut != "1000000" ||
-				decision.response.EstimatedAmountOut != "" || len(routing.sizes) != 1 {
+				decision.response.EstimatedAmountOut != "" || decision.response.SlippageTolerance != nil || len(routing.sizes) != 1 {
 				t.Fatalf("direct quote = %+v, error %v, settlement amounts = %v", decision.response, err, routing.sizes)
+			}
+		})
+	}
+}
+
+func TestComposedQuoteAppliesRouteTerms(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		manual      *int64
+		minimum     *string
+		wantDecline bool
+	}{
+		{name: "manual zero", manual: new(int64(0))},
+		{name: "manual 37 basis points", manual: new(int64(37))},
+		{name: "minimum met", minimum: new("998000")},
+		{name: "minimum shortfall", minimum: new("998001"), wantDecline: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testServer()
+			body := validQuoteBody()
+			body.TokenOut = testDestination.Hex()
+			body.MaxSlippageBps, body.MinimumAmountOut = tc.manual, tc.minimum
+			routing := &fixtureRouting{provider: "kyberswap", route: settlementroute.Quote{
+				Minimum: big.NewInt(998000), EstimatedAmountOut: "998000",
+			}}
+			srv.quotes.routing = routing
+			decision, err := srv.quotes.quote(t.Context(), &body)
+			if err != nil || (decision.response == nil) != tc.wantDecline || len(routing.terms) != 1 {
+				t.Fatalf("quote = %+v, error %v, settlement terms = %v", decision, err, routing.terms)
+			}
+			terms := routing.terms[0]
+			if terms.MaxSlippageBps != tc.manual ||
+				(tc.minimum == nil && terms.Minimum != nil) ||
+				(tc.minimum != nil && (terms.Minimum == nil || terms.Minimum.String() != *tc.minimum)) {
+				t.Fatalf("settlement terms = %+v", terms)
+			}
+			if !tc.wantDecline && (decision.response.SlippageTolerance == nil || *decision.response.SlippageTolerance != 0) {
+				t.Fatalf("expected explicit zero tolerance in quote: %+v", decision.response)
 			}
 		})
 	}
@@ -122,8 +163,8 @@ func TestComposedFillRequotesAndUsesFinalSignedAmount(t *testing.T) {
 			be.executable.Outputs[0].Token = testDestination.Hex()
 			syncCycle(t.Context(), e)
 
-			if len(router.sizes) != 1 || router.sizes[0].String() != "900000" {
-				t.Fatalf("route request sizes %v, want settlement 900000", router.sizes)
+			if len(router.sizes) != 1 || router.sizes[0].String() != "900000" || router.terms[0].Minimum.String() != "900000" {
+				t.Fatalf("route request sizes %v and terms %+v, want settlement 900000 and signed minimum 900000", router.sizes, router.terms)
 			}
 			if !tc.send {
 				if tx.calls != 0 {

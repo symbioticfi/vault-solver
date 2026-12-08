@@ -22,9 +22,15 @@ type terms struct {
 	amount   *big.Int
 	bps      int64
 	deadline time.Time
+	minimum  *big.Int
 }
 
-func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int) (_ []settlementroute.Quote, err error) {
+type discoveredRoute struct {
+	summary  json.RawMessage
+	estimate *big.Int
+}
+
+func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int, requested settlementroute.Terms) (_ []settlementroute.Quote, err error) {
 	ctx, end := tracer.Start(ctx, "rfq.kyberswap.quote")
 	defer func() { end(err) }()
 	if amount == nil || amount.Sign() <= 0 || amount.BitLen() > 256 {
@@ -34,14 +40,23 @@ func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *bi
 	if !enabled {
 		return nil, errors.Errorf("KyberSwap conversion %s -> %s is not configured", from.Hex(), to.Hex())
 	}
-	trade := terms{from: from, to: to, amount: amount, bps: bps, deadline: c.now().Add(c.routeTTL).Truncate(time.Second)}
+	if requested.MaxSlippageBps != nil {
+		bps = *requested.MaxSlippageBps
+	}
+	trade := terms{from: from, to: to, amount: amount, bps: bps, deadline: c.now().Add(c.routeTTL).Truncate(time.Second), minimum: requested.Minimum}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	summary, err := c.getRoute(ctx, trade)
+	route, err := c.getRoute(ctx, trade)
 	if err != nil {
 		return nil, err
 	}
-	quote, err := c.buildRoute(ctx, summary, trade)
+	if trade.minimum != nil {
+		if route.estimate.Cmp(trade.minimum) < 0 {
+			return nil, errors.Errorf("KyberSwap route estimate %s is below required signed output %s", route.estimate, trade.minimum)
+		}
+		trade.bps = signedMinimumBps(route.estimate, trade.minimum)
+	}
+	quote, err := c.buildRoute(ctx, route.summary, trade)
 	if err != nil {
 		return nil, err
 	}
@@ -51,23 +66,30 @@ func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *bi
 	return []settlementroute.Quote{quote}, nil
 }
 
-func (c *Client) getRoute(ctx context.Context, trade terms) (_ json.RawMessage, err error) {
+// signedMinimumBps rounds down the allowed price movement to preserve the signed payout.
+func signedMinimumBps(estimate, minimum *big.Int) int64 {
+	movement := new(big.Int).Sub(estimate, minimum)
+	movement.Mul(movement, big.NewInt(basisPoints))
+	return min(movement.Quo(movement, estimate).Int64(), settlementroute.MaxSlippageBps)
+}
+
+func (c *Client) getRoute(ctx context.Context, trade terms) (_ discoveredRoute, err error) {
 	ctx, end := tracer.Start(ctx, "rfq.kyberswap.get_route")
 	defer func() { end(err) }()
 	response, httpResponse, err := c.api.SwapAPI.GetRoute(ctx, ethereumSlug).XClientId(c.clientID).
 		TokenIn(trade.from.Hex()).TokenOut(trade.to.Hex()).AmountIn(trade.amount.String()).
 		ExcludeRFQSources(true).GasInclude(true).Execute()
 	if err := kyberRequestError("route discovery", httpResponse, err); err != nil {
-		return nil, err
+		return discoveredRoute{}, err
 	}
 	if response == nil {
-		return nil, errors.New("KyberSwap route discovery returned a null response")
+		return discoveredRoute{}, errors.New("KyberSwap route discovery returned a null response")
 	}
 	if response.Code != 0 {
-		return nil, errors.Errorf("KyberSwap route discovery returned code %d", response.Code)
+		return discoveredRoute{}, errors.Errorf("KyberSwap route discovery returned code %d", response.Code)
 	}
 	if !matchesAddress(response.Data.RouterAddress, c.router) {
-		return nil, errors.Errorf("KyberSwap route router %q differs from configured %s", response.Data.RouterAddress, c.router.Hex())
+		return discoveredRoute{}, errors.Errorf("KyberSwap route router %q differs from configured %s", response.Data.RouterAddress, c.router.Hex())
 	}
 	// API v1 requires this object unchanged. Decode only the fields needed to
 	// validate the quote, then forward the original JSON including opaque fields.
@@ -79,16 +101,17 @@ func (c *Client) getRoute(ctx context.Context, trade terms) (_ json.RawMessage, 
 		AmountOut string `json:"amountOut"`
 	}
 	if err := json.Unmarshal(summary, &reported); err != nil {
-		return nil, errors.Errorf("decode KyberSwap route summary: %w", err)
+		return discoveredRoute{}, errors.Errorf("decode KyberSwap route summary: %w", err)
 	}
 	if !matchesAddress(reported.TokenIn, trade.from) || !matchesAddress(reported.TokenOut, trade.to) || reported.AmountIn != trade.amount.String() {
-		return nil, errors.Errorf("KyberSwap route summary input/output %q/%q and input size %q differ from %s/%s and %s",
+		return discoveredRoute{}, errors.Errorf("KyberSwap route summary input/output %q/%q and input size %q differ from %s/%s and %s",
 			reported.TokenIn, reported.TokenOut, reported.AmountIn, trade.from.Hex(), trade.to.Hex(), trade.amount)
 	}
-	if _, ok := positiveAmount(reported.AmountOut); !ok {
-		return nil, errors.Errorf("KyberSwap route summary estimate %q is not a positive uint256", reported.AmountOut)
+	estimate, ok := positiveAmount(reported.AmountOut)
+	if !ok {
+		return discoveredRoute{}, errors.Errorf("KyberSwap route summary estimate %q is not a positive uint256", reported.AmountOut)
 	}
-	return summary, nil
+	return discoveredRoute{summary: summary, estimate: estimate}, nil
 }
 
 func (c *Client) buildRoute(ctx context.Context, summary json.RawMessage, trade terms) (_ settlementroute.Quote, err error) {
@@ -130,9 +153,12 @@ func (c *Client) validateBuild(build *kyberswap.BuildRouteSuccessData, trade ter
 	if err != nil {
 		return settlementroute.Quote{}, err
 	}
+	if trade.minimum != nil && minimum.Cmp(trade.minimum) < 0 {
+		return settlementroute.Quote{}, errors.Errorf("KyberSwap build minimum %s is below required signed output %s", minimum, trade.minimum)
+	}
 	return settlementroute.Quote{
 		Router: c.router, Data: data, Minimum: minimum, ValidUntil: trade.deadline,
-		EstimatedAmountOut: estimate.String(),
+		EstimatedAmountOut: estimate.String(), SlippageTolerance: float64(trade.bps) / 100,
 	}, nil
 }
 

@@ -2724,6 +2724,17 @@
                           },
                           "amount": {
                             "type": "string",
+                            "pattern": "^\\d+$",
+                            "description": "Estimated output in token base units for a composed quote."
+                          },
+                          "recipient": {
+                            "description": "Recipient of this composed output.",
+                            "type": "string",
+                            "pattern": "^0x[a-fA-F0-9]{40}$"
+                          },
+                          "minAmount": {
+                            "description": "Minimum signed output for this recipient in token base units.",
+                            "type": "string",
                             "pattern": "^\\d+$"
                           }
                         },
@@ -2733,10 +2744,11 @@
                         ]
                       }
                     },
-                    "estimatedAmountOut": {
-                      "description": "Estimated final output in token base units for a composed quote.",
-                      "type": "string",
-                      "pattern": "^\\d+$"
+                    "slippageTolerance": {
+                      "description": "Slippage tolerance in percent for a composed quote.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 5
                     },
                     "orderInfo": {
                       "type": "object",
@@ -3158,6 +3170,17 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "autoSlippage": {
+            "description": "Use provider-selected slippage for a composed quote. Omit slippageTolerance.",
+            "type": "string",
+            "const": "DEFAULT"
+          },
+          "slippageTolerance": {
+            "description": "Manual slippage tolerance in percent, with at most two decimal places. For composed quotes only. Omit autoSlippage.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5
           },
           "outputs": {
             "minItems": 1,

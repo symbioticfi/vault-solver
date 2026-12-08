@@ -12,24 +12,27 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/internal/parse"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/settlementroute"
 )
 
 // quoteRequest is the backend → filler RFQ quote request (POST /quote). The validation tags drive
 // both Huma's request validation and the generated OpenAPI schema; toStrategy then parses the
 // already-validated payload and applies the quote-logic checks that decide 204.
 type quoteRequest struct {
-	RequestID       string         `json:"requestId" format:"uuid"`
-	TokenInChainID  int64          `json:"tokenInChainId" minimum:"1"`
-	TokenOutChainID int64          `json:"tokenOutChainId" minimum:"1"`
-	Swapper         string         `json:"swapper" pattern:"^0x[a-fA-F0-9]{40}$"`
-	TokenIn         string         `json:"tokenIn" pattern:"^0x[a-fA-F0-9]{40}$"`
-	TokenOut        string         `json:"tokenOut" pattern:"^0x[a-fA-F0-9]{40}$"`
-	Amount          string         `json:"amount" pattern:"^[0-9]+$"`
-	Type            string         `json:"type" enum:"EXACT_INPUT"`
-	Protocol        string         `json:"protocol" enum:"v1"`
-	NumOutputs      int            `json:"numOutputs" minimum:"1"`
-	QuoteID         string         `json:"quoteId" format:"uuid"`
-	Adapters        []quoteAdapter `json:"adapters" maxItems:"256"`
+	RequestID        string         `json:"requestId" format:"uuid"`
+	TokenInChainID   int64          `json:"tokenInChainId" minimum:"1"`
+	TokenOutChainID  int64          `json:"tokenOutChainId" minimum:"1"`
+	Swapper          string         `json:"swapper" pattern:"^0x[a-fA-F0-9]{40}$"`
+	TokenIn          string         `json:"tokenIn" pattern:"^0x[a-fA-F0-9]{40}$"`
+	TokenOut         string         `json:"tokenOut" pattern:"^0x[a-fA-F0-9]{40}$"`
+	Amount           string         `json:"amount" pattern:"^[0-9]+$"`
+	Type             string         `json:"type" enum:"EXACT_INPUT"`
+	Protocol         string         `json:"protocol" enum:"v1"`
+	NumOutputs       int            `json:"numOutputs" minimum:"1"`
+	QuoteID          string         `json:"quoteId" format:"uuid"`
+	Adapters         []quoteAdapter `json:"adapters" maxItems:"256"`
+	MaxSlippageBps   *int64         `json:"maxSlippageBps,omitempty" minimum:"0" maximum:"500" doc:"Manual slippage in basis points for a composed quote. Omit for Auto. Mutually exclusive with minimumAmountOut."`
+	MinimumAmountOut *string        `json:"minimumAmountOut,omitempty" pattern:"^[1-9][0-9]*$" doc:"Required signed output in final-token base units when repricing a composed quote. Mutually exclusive with maxSlippageBps."`
 }
 
 // quoteAdapter is one adapter inventory entry the backend offers for the request.
@@ -53,16 +56,17 @@ type quoteAdapter struct {
 
 // quoteResponse is the filler → backend quote (POST /quote 200).
 type quoteResponse struct {
-	ChainID            int64  `json:"chainId"`
-	AmountIn           string `json:"amountIn"`
-	AmountOut          string `json:"amountOut"`
-	Filler             string `json:"filler"`
-	RequestID          string `json:"requestId"`
-	Swapper            string `json:"swapper"`
-	TokenIn            string `json:"tokenIn"`
-	TokenOut           string `json:"tokenOut"`
-	QuoteID            string `json:"quoteId"`
-	EstimatedAmountOut string `json:"estimatedAmountOut,omitempty" pattern:"^[1-9][0-9]*$" doc:"Estimated final-token output of the selected composed route in token base units."`
+	ChainID            int64    `json:"chainId"`
+	AmountIn           string   `json:"amountIn"`
+	AmountOut          string   `json:"amountOut"`
+	Filler             string   `json:"filler"`
+	RequestID          string   `json:"requestId"`
+	Swapper            string   `json:"swapper"`
+	TokenIn            string   `json:"tokenIn"`
+	TokenOut           string   `json:"tokenOut"`
+	QuoteID            string   `json:"quoteId"`
+	EstimatedAmountOut string   `json:"estimatedAmountOut,omitempty" pattern:"^[1-9][0-9]*$" doc:"Estimated final-token output of the selected composed route in token base units."`
+	SlippageTolerance  *float64 `json:"slippageTolerance,omitempty" minimum:"0" maximum:"5" doc:"Slippage tolerance of the composed route as a percentage. For example, 0.05 means five basis points."`
 }
 
 const (
@@ -72,8 +76,9 @@ const (
 
 // parsedQuote is the validated, typed form of a quotable request.
 type parsedQuote struct {
-	req strategyRequest
-	inv []solverInventory
+	req   strategyRequest
+	inv   []solverInventory
+	terms settlementroute.Terms
 	// declined names why a well-formed request is not quotable here; empty when it is.
 	declined string
 }
@@ -110,6 +115,10 @@ func (q *quoteRequest) toStrategy(chainID int64, resolve quoteRouteResolver) (*p
 	if err != nil {
 		return nil, err
 	}
+	terms, err := q.settlementTerms()
+	if err != nil {
+		return nil, err
+	}
 	inv := make([]solverInventory, 0, len(q.Adapters))
 	for i := range q.Adapters {
 		entry, err := q.Adapters[i].parse(i, q.TokenInChainID, tokenIn, resolve)
@@ -133,6 +142,7 @@ func (q *quoteRequest) toStrategy(chainID int64, resolve quoteRouteResolver) (*p
 	}
 	return &parsedQuote{
 		declined: declined,
+		terms:    terms,
 		req: strategyRequest{
 			RequestID: q.RequestID,
 			QuoteID:   q.QuoteID,
@@ -142,6 +152,26 @@ func (q *quoteRequest) toStrategy(chainID int64, resolve quoteRouteResolver) (*p
 		},
 		inv: inv,
 	}, nil
+}
+
+func (q *quoteRequest) settlementTerms() (settlementroute.Terms, error) {
+	if q.MaxSlippageBps != nil {
+		if q.MinimumAmountOut != nil {
+			return settlementroute.Terms{}, errors.Errorf("maxSlippageBps %d and minimumAmountOut %s are mutually exclusive", *q.MaxSlippageBps, *q.MinimumAmountOut)
+		}
+		if bps := *q.MaxSlippageBps; bps < 0 || bps > settlementroute.MaxSlippageBps {
+			return settlementroute.Terms{}, errors.Errorf("maxSlippageBps %d must be between 0 and %d", bps, settlementroute.MaxSlippageBps)
+		}
+	}
+	if q.MinimumAmountOut == nil {
+		return settlementroute.Terms{MaxSlippageBps: q.MaxSlippageBps}, nil
+	}
+	value := *q.MinimumAmountOut
+	minimum, err := parseUint256(value, "minimumAmountOut")
+	if err != nil || minimum.Sign() <= 0 || minimum.BitLen() > 256 || minimum.String() != value {
+		return settlementroute.Terms{}, errors.Errorf("minimumAmountOut %q must be a canonical positive uint256", value)
+	}
+	return settlementroute.Terms{Minimum: minimum}, nil
 }
 
 func (v *quoteAdapter) parse(index int, chainID int64, tokenIn common.Address, resolve quoteRouteResolver) (solverInventory, error) {

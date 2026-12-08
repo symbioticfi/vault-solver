@@ -17,6 +17,7 @@ import (
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	liquidgreedy "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies/greedy"
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/settlementroute"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
@@ -161,6 +162,10 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	req, inv := parsed.req, qs.whitelist.filter(parsed.inv)
 	final := req.TokenOut
 	settlement, composed := settlementToken(qs.routing, req.TokenIn, final)
+	if !composed && parsed.terms != (settlementroute.Terms{}) {
+		return declineQuote(ctx, q.QuoteID, quoteDecisionNotQuotable, "slippage controls require a composed route",
+			fmt.Sprintf("pair %s -> %s has no configured settlement conversion", req.TokenIn.Hex(), final.Hex())), nil
+	}
 	req.TokenOut = settlement
 	if len(inv) == 0 {
 		return declineQuote(ctx, q.QuoteID, quoteDecisionNoCandidates, "no whitelisted adapters",
@@ -203,8 +208,9 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	traceAdapter(ctx, plan.Legs)
 	amountOut := out.QuotedAmountOut
 	var estimatedAmountOut string
+	var slippageTolerance *float64
 	if composed {
-		routes, err := qs.routing.Quotes(ctx, settlement, final, amountOut)
+		routes, err := qs.routing.Quotes(ctx, settlement, final, amountOut, parsed.terms)
 		if err != nil {
 			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "no executable settlement conversion", err.Error()), nil
 		}
@@ -214,10 +220,15 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 				fmt.Sprintf("%s returned no executable route for %s -> %s with input %s", provider, settlement.Hex(), final.Hex(), amountOut)), nil
 		}
 		route := routes[0]
+		if required := parsed.terms.Minimum; required != nil && route.Minimum.Cmp(required) < 0 {
+			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "settlement conversion below signed minimum",
+				fmt.Sprintf("%s route minimum %s is below required signed %s output %s", provider, route.Minimum, final.Hex(), required)), nil
+		}
 		observability.Log(ctx).V(1).Info("selected atomic conversion quote", "provider", provider, "exchange", route.Exchange, "quoteId", q.QuoteID,
 			"settlementToken", settlement.Hex(), "settlementAmount", amountOut.String(), "minimumAmountOut", route.Minimum.String())
 		amountOut = route.Minimum
 		estimatedAmountOut = route.EstimatedAmountOut
+		slippageTolerance = &route.SlippageTolerance
 	}
 	if !qs.canQuote() {
 		return declineQuote(ctx, q.QuoteID, quoteDecisionLaneUnavailable, "transaction nonce lane no longer available",
@@ -235,6 +246,7 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 		TokenOut:           lowerAddr(final),
 		QuoteID:            q.QuoteID,
 		EstimatedAmountOut: estimatedAmountOut,
+		SlippageTolerance:  slippageTolerance,
 	}
 	return quoteDecision{
 		response: response,

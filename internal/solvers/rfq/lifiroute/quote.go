@@ -29,10 +29,11 @@ type terms struct {
 	input       *big.Int
 	minimum     *big.Int
 	exchange    exchangePolicy
+	requested   settlementroute.Terms
 }
 
 // Quotes returns all validated routes in descending minimum order, breaking ties by configuration.
-func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int) (quotes []Quote, err error) {
+func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *big.Int, requested settlementroute.Terms) (quotes []Quote, err error) {
 	ctx, end := tracer.Start(ctx, "rfq.lifi.quote")
 	defer func() { end(err) }()
 	if amount == nil || amount.Sign() <= 0 || amount.BitLen() > 256 {
@@ -58,7 +59,10 @@ func (c *Client) Quotes(ctx context.Context, from, to common.Address, amount *bi
 	if apiKey != "" {
 		req = req.XLifiApiKey(apiKey)
 	}
-	route := terms{inputToken: from, outputToken: to, input: amount}
+	if requested.MaxSlippageBps != nil {
+		req = req.Slippage(float32(*requested.MaxSlippageBps) / basisPoints)
+	}
+	route := terms{inputToken: from, outputToken: to, input: amount, requested: requested}
 	quotes, err = c.quoteExchanges(requests, req, route)
 	if ctx.Err() != nil {
 		return nil, errors.Errorf("LI.FI quote canceled: %w", ctx.Err())
@@ -124,88 +128,93 @@ func (c *Client) quoteExchange(ctx context.Context, req lifirouting.ApiV1QuoteGe
 		}
 		return Quote{}, errors.Errorf("LI.FI route request: %w", err)
 	}
-	minimum, err := c.validateQuote(step, route)
+	quote, err := c.validateQuote(step, route)
 	if err != nil {
 		return Quote{}, err
 	}
-	route.minimum = minimum
+	route.minimum = quote.Minimum
 	data, err := c.validateTransaction(step, route)
 	if err != nil {
 		return Quote{}, err
 	}
-	return Quote{
-		Router:             c.router,
-		Data:               data,
-		Minimum:            minimum,
-		Exchange:           route.exchange.name,
-		EstimatedAmountOut: step.Estimate.ToAmount,
-	}, nil
+	quote.Router = c.router
+	quote.Data = data
+	quote.Exchange = route.exchange.name
+	return quote, nil
 }
 
-func (c *Client) validateQuote(step *lifirouting.Step, route terms) (*big.Int, error) {
+func (c *Client) validateQuote(step *lifirouting.Step, route terms) (Quote, error) {
 	if step == nil || step.Type != "lifi" || step.Estimate == nil || step.RouteSlippage == nil {
-		return nil, errors.New("LI.FI response lacks a routing step, estimate or atomic slippage commitment")
+		return Quote{}, errors.New("LI.FI response lacks a routing step, estimate or atomic slippage commitment")
 	}
 	if step.Tool != route.exchange.name {
-		return nil, errors.Errorf("LI.FI exchange %q differs from configured %q", step.Tool, route.exchange.name)
+		return Quote{}, errors.Errorf("LI.FI exchange %q differs from configured %q", step.Tool, route.exchange.name)
 	}
 	action := &step.Action
 	switch {
 	case action.FromChainId != ethereumMainnet || action.ToChainId != ethereumMainnet ||
 		action.FromToken.ChainId != ethereumMainnet || action.ToToken.ChainId != ethereumMainnet:
-		return nil, errors.Errorf("LI.FI action chains %v/%v and token chains %v/%v must all be Ethereum",
+		return Quote{}, errors.Errorf("LI.FI action chains %v/%v and token chains %v/%v must all be Ethereum",
 			action.FromChainId, action.ToChainId, action.FromToken.ChainId, action.ToToken.ChainId)
 	case !sameAddress(action.FromToken.Address, route.inputToken) || !sameAddress(action.ToToken.Address, route.outputToken):
-		return nil, errors.Errorf("LI.FI action token pair %s -> %s differs from %s -> %s",
+		return Quote{}, errors.Errorf("LI.FI action token pair %s -> %s differs from %s -> %s",
 			action.FromToken.Address, action.ToToken.Address, route.inputToken.Hex(), route.outputToken.Hex())
 	case !sameAddress(action.GetFromAddress(), c.executor):
-		return nil, errors.Errorf("LI.FI action fromAddress %s differs from executor %s", action.GetFromAddress(), c.executor.Hex())
+		return Quote{}, errors.Errorf("LI.FI action fromAddress %s differs from executor %s", action.GetFromAddress(), c.executor.Hex())
 	case !sameAddress(action.GetToAddress(), c.executor):
-		return nil, errors.Errorf("LI.FI action toAddress %s differs from executor %s", action.GetToAddress(), c.executor.Hex())
+		return Quote{}, errors.Errorf("LI.FI action toAddress %s differs from executor %s", action.GetToAddress(), c.executor.Hex())
 	case action.FromAmount != route.input.String() || step.Estimate.FromAmount != route.input.String():
-		return nil, errors.Errorf("LI.FI action/estimate amounts %s/%s differ from settlement %s", action.FromAmount, step.Estimate.FromAmount, route.input)
+		return Quote{}, errors.Errorf("LI.FI action/estimate amounts %s/%s differ from settlement %s", action.FromAmount, step.Estimate.FromAmount, route.input)
 	case !sameAddress(step.Estimate.ApprovalAddress, c.router) || step.Estimate.GetSkipApproval():
-		return nil, errors.Errorf("LI.FI approvalAddress %s and skipApproval %t must require approval for router %s",
+		return Quote{}, errors.Errorf("LI.FI approvalAddress %s and skipApproval %t must require approval for router %s",
 			step.Estimate.ApprovalAddress, step.Estimate.GetSkipApproval(), c.router.Hex())
 	}
 	return c.validateSlippage(step, route)
 }
 
-func (c *Client) validateSlippage(step *lifirouting.Step, route terms) (*big.Int, error) {
+func (c *Client) validateSlippage(step *lifirouting.Step, route terms) (Quote, error) {
 	commitment := step.RouteSlippage
 	if commitment.Scope != "route" || commitment.Settlement != "atomic" {
-		return nil, errors.Errorf("LI.FI commitment scope %q and settlement %q must be route and atomic",
+		return Quote{}, errors.Errorf("LI.FI commitment scope %q and settlement %q must be route and atomic",
 			commitment.Scope, commitment.Settlement)
 	}
 	if commitment.ToChainId != ethereumMainnet || !sameAddress(commitment.ToTokenAddress, route.outputToken) ||
 		!sameAddress(commitment.GetToAddress(), c.executor) {
-		return nil, errors.Errorf("LI.FI commitment chain %d, token %s, or recipient %s differ from Ethereum %s to executor %s",
+		return Quote{}, errors.Errorf("LI.FI commitment chain %d, token %s, or recipient %s differ from Ethereum %s to executor %s",
 			commitment.ToChainId, commitment.ToTokenAddress, commitment.GetToAddress(), route.outputToken.Hex(), c.executor.Hex())
 	}
 	slippage, valid := new(big.Rat).SetString(commitment.Slippage)
 	if !valid || !slippageFraction.MatchString(commitment.Slippage) {
-		return nil, errors.Errorf("LI.FI slippage %q is not a decimal fraction", commitment.Slippage)
+		return Quote{}, errors.Errorf("LI.FI slippage %q is not a decimal fraction", commitment.Slippage)
 	}
-	if slippage.Cmp(big.NewRat(settlementroute.MaxSlippageBps, basisPoints)) > 0 {
-		return nil, errors.Errorf("LI.FI slippage %q exceeds allowed slippage of %d bps", commitment.Slippage, settlementroute.MaxSlippageBps)
+	maxBps := int64(settlementroute.MaxSlippageBps)
+	if route.requested.MaxSlippageBps != nil {
+		maxBps = *route.requested.MaxSlippageBps
+	}
+	if slippage.Cmp(big.NewRat(maxBps, basisPoints)) > 0 {
+		return Quote{}, errors.Errorf("LI.FI slippage %q exceeds allowed slippage of %d bps", commitment.Slippage, maxBps)
 	}
 	expected, expectedOK := positiveAmount(step.Estimate.ToAmount)
 	minimum, minimumOK := positiveAmount(step.Estimate.ToAmountMin)
 	if !expectedOK || !minimumOK || minimum.Cmp(expected) > 0 ||
 		commitment.ReferenceToAmount != step.Estimate.ToAmount || commitment.MinimumToAmount != step.Estimate.ToAmountMin {
-		return nil, errors.Errorf("LI.FI estimate output/minimum %q/%q disagree with commitment %q/%q",
+		return Quote{}, errors.Errorf("LI.FI estimate output/minimum %q/%q disagree with commitment %q/%q",
 			step.Estimate.ToAmount, step.Estimate.ToAmountMin, commitment.ReferenceToAmount, commitment.MinimumToAmount)
+	}
+	if required := route.requested.Minimum; required != nil && minimum.Cmp(required) < 0 {
+		return Quote{}, errors.Errorf("LI.FI minimum %s is below required signed output %s", minimum, required)
 	}
 	lowerBound := new(big.Rat).Mul(new(big.Rat).SetInt(expected), new(big.Rat).Sub(big.NewRat(1, 1), slippage))
 	if new(big.Rat).SetInt(minimum).Cmp(lowerBound) < 0 {
-		return nil, errors.Errorf("LI.FI minimum %s is below the route-wide slippage bound %s for output %s", minimum, lowerBound, expected)
+		return Quote{}, errors.Errorf("LI.FI minimum %s is below the route-wide slippage bound %s for output %s", minimum, lowerBound, expected)
 	}
 	points := commitment.Checkpoints
 	if len(points) != 1 || points[0].ChainId != ethereumMainnet ||
 		!sameAddress(points[0].TokenAddress, route.outputToken) || points[0].MinimumAmount != minimum.String() {
-		return nil, errors.Errorf("LI.FI checkpoints do not contain exactly one Ethereum minimum %s for token %s", minimum, route.outputToken.Hex())
+		return Quote{}, errors.Errorf("LI.FI checkpoints do not contain exactly one Ethereum minimum %s for token %s", minimum, route.outputToken.Hex())
 	}
-	return minimum, nil
+	percent, _ := new(big.Rat).Mul(slippage, big.NewRat(100, 1)).Float64()
+	return Quote{Minimum: minimum, EstimatedAmountOut: expected.String(), SlippageTolerance: percent}, nil
 }
 
 func (c *Client) validateTransaction(step *lifirouting.Step, route terms) ([]byte, error) {

@@ -17,7 +17,7 @@ import (
 type settlementRouting interface {
 	Provider() string
 	Settlement(tokenIn, tokenOut common.Address) (common.Address, bool)
-	Quotes(ctx context.Context, from, to common.Address, amount *big.Int) ([]settlementroute.Quote, error)
+	Quotes(ctx context.Context, from, to common.Address, amount *big.Int, terms settlementroute.Terms) ([]settlementroute.Quote, error)
 }
 
 func settlementToken(routing settlementRouting, in, out common.Address) (common.Address, bool) {
@@ -62,7 +62,7 @@ func (e *executionService) fillConversion(
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	routes, err := e.routing.Quotes(ctx, settlement, final, total)
+	routes, err := e.routing.Quotes(ctx, settlement, final, total, settlementroute.Terms{Minimum: required})
 	if err != nil {
 		return nil, time.Time{}, err
 	}

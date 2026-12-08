@@ -135,20 +135,23 @@ rate-limited endpoint is available for local fork tests. [KyberSwap EVM API](htt
 
 For a composed quote, the solver returns the executable final-token minimum as
 `amountOut` and the route estimate as `estimatedAmountOut`, both in token base
-units. KyberSwap uses the pair's configured `autoSlippageBps` for each quote
-and fill. The USDC → USDT example uses KyberSwap's recommended 5 bps for
-stablecoin pairs. A stricter limit in the Swap UI can block signing based on the
-estimate and the minimum. [KyberSwap slippage guidance](https://github.com/KyberNetwork/kyberswap-mcp/blob/main/src/utils/slippage.ts)
+units. `slippageTolerance` gives the tolerance as a percentage. Initial quotes
+use a manual `maxSlippageBps` when supplied, including zero. KyberSwap Auto uses
+the pair's configured `autoSlippageBps`. The USDC → USDT example uses KyberSwap's
+recommended 5 bps for stablecoin pairs. [KyberSwap slippage guidance](https://github.com/KyberNetwork/kyberswap-mcp/blob/main/src/utils/slippage.ts)
 
 The Executor receives the settlement token and uses an exact router allowance.
 The Reactor delivers the signed final output in the same transaction. The user
 needs sell-token approval to the Reactor before signing. The solver gets a
-fresh route at the configured tolerance on every fill attempt, including
-after a restart. It retries unavailable, expired or underpriced routes while
-the signed order remains open. A revert rolls back the redemption and conversion.
+fresh route against the signed minimum during order creation and on every fill
+attempt, including after a restart. KyberSwap derives the build tolerance
+from the current estimate and checks the actual calldata minimum before use.
+The solver retries unavailable, expired or underpriced routes while the signed
+order remains open. A revert rolls back the redemption and conversion.
 
 Operators can select LI.FI by replacing `kyberSwapRouting` with `lifiRouting`.
-LI.FI Auto uses the provider's tolerance, bounded at 500 bps. Configure one to
+LI.FI Auto uses the provider's tolerance, bounded at 500 bps. Manual quotes
+check the provider's committed tolerance against the requested cap. Configure one to
 eight `lifiRouting.exchanges` entries with a pinned target, spender and function
 selector. The legacy single-exchange fields still work. The solver queries the
 configured exchanges in parallel and checks eligible routes in minimum-output
