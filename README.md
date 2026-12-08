@@ -758,7 +758,8 @@ For liquidity commitments, the built-in strategies apply these limits:
   its open offers were listed, then re-posts, cancels or creates offers to match. When the earlier
   auction lacks liquidity, the adapter's open offer on the later one is re-posted with a smaller
   principal, priced like a new offer of that size, and the earlier auction is bid on in the same
-  pass. The later offer is cancelled only when nothing the adapter may offer is left for it. An
+  pass. The later offer is cancelled only when nothing the adapter may offer is left for it, or
+  when the adapter is at its request limit and the earlier auction needs the offer's slot. An
   open offer whose auction solves within `strategy.config.solveStartLock` (default `5m`), or has
   started solving, is left as it is, and so is one 3F accepted. Auctions with the same solve start
   go by auction ID, one with no solve start ranks after those that have one, and one already

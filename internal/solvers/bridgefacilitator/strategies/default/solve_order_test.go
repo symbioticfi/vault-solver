@@ -164,6 +164,40 @@ func TestStrategyTakesFromTheOfferSolvingLast(t *testing.T) {
 	}
 }
 
+// An adapter at maxConcurrent gives the request slot of an open offer, like its liquidity, to an
+// auction that solves earlier. There is liquidity for both auctions: only the slot is short.
+func TestStrategyGivesTheSlotToTheAuctionSolvingFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		requests      int
+		solveA, solve string
+		want          string
+	}{
+		{"an earlier auction takes the slot", 49, "6h", "30m", "cancel 1, offer 2 300000"},
+		{"a later auction does not", 49, "30m", "6h", ""},
+		{"an offer about to solve keeps its slot", 49, "4m", "2m", ""},
+		{"a free slot leaves the offer alone", 48, "6h", "30m", "offer 2 300000"},
+		// More requests than the limit by themselves cancel nothing: no auction takes the slot.
+		{"an adapter already over the limit", 50, "6h", "30m", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := testAdapter(1, 1_000_000)
+			adapter.OpenCount = tc.requests
+			auctions := []types.AuctionSnapshot{solvingIn(t, 1, 300_000, tc.solveA), solvingIn(t, 2, 300_000, tc.solve)}
+			if got := decide(t, adapter, auctions, open(adapter, 1, 300_000)); got != tc.want {
+				t.Fatalf("%q, want %q", got, tc.want)
+			}
+		})
+	}
+	// Of two open offers, the one solving last gives its slot up.
+	adapter := testAdapter(1, 1_000_000)
+	adapter.OpenCount = 48
+	auctions := []types.AuctionSnapshot{solvingIn(t, 1, 300_000, "2h"), solvingIn(t, 2, 300_000, "6h"), solvingIn(t, 3, 300_000, "30m")}
+	if got := decide(t, adapter, auctions, open(adapter, 1, 300_000), open(adapter, 2, 300_000)); got != "cancel 2, offer 3 300000" {
+		t.Fatalf("%q, want the offer solving last cancelled", got)
+	}
+}
+
 func TestStrategySolveStartLockConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name, config string

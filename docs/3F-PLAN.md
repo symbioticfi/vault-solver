@@ -254,7 +254,10 @@ does not revoke the larger signature: it stays consumable under the same nonce u
 one of the two is consumed, so 3F replacing it off chain is what frees the liquidity, as with a
 cancel. If it were consumed it is still bound by the adapter's own limits and allocation. The offer is cancelled
 instead only when nothing is left for it, the rest is under the adapter's `minAssets`, or no valid
-price exists at that size. The solver cancels through `POST /v1/offer/cancel`, signed per adapter
+price exists at that size. A request slot moves the same way: an open offer the plan may resize
+does not count against `maxConcurrent` until its own auction is sized, so at the limit an earlier
+auction takes the slot and the later offer is cancelled, a slot having no smaller size to keep.
+As with liquidity, an adapter over its limit for any other reason cancels nothing. The solver cancels through `POST /v1/offer/cancel`, signed per adapter
 with the `CancelOffer` EIP-712 type like the offer listing. A reallocation is one pass: the solver sends the plan's cancels, then
 its smaller re-posts, then every other offer. Nothing is promised twice because an adapter whose
 cancel or smaller re-post failed gets no further offers in that pass; they were sized on it.

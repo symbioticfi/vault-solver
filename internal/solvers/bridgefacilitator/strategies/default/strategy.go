@@ -108,11 +108,21 @@ func (s *Strategy) DecideOffers(
 	locked := func(auction types.AuctionSnapshot) bool {
 		return threefrates.Locked(auction.SolveStart, now, s.lock)
 	}
+	// movable is the principal of the adapter's open offer on the auction when the plan may resize
+	// it, nil otherwise.
+	movable := func(st *adapterState, auction types.AuctionSnapshot) *big.Int {
+		held := live[liveKey{st.snapshot.ID, auction.AuctionID}]
+		if !held.open || st.unknown || locked(auction) || auction.DepositAsset != st.snapshot.Collateral {
+			return nil
+		}
+		return held.principal
+	}
+	// Such an offer gives its liquidity and its request slot back until its auction is sized.
 	for _, auction := range order {
 		for _, st := range states {
-			held := live[liveKey{st.snapshot.ID, auction.AuctionID}]
-			if held.open && held.principal != nil && !st.unknown && !locked(auction) && auction.DepositAsset == st.snapshot.Collateral {
-				st.committed.Sub(st.committed, held.principal)
+			if held := movable(st, auction); held != nil {
+				st.committed.Sub(st.committed, held)
+				st.opened--
 			}
 		}
 	}
@@ -125,6 +135,11 @@ func (s *Strategy) DecideOffers(
 		// regardless of what other adapters bid in this pass or already hold on the auction. An
 		// adapter's open offer is re-posted when more fits or its price is stale, and gives
 		// liquidity up only to an auction sized before it.
+		for _, st := range states {
+			if movable(st, auction) != nil {
+				st.opened++ // its turn: the slot is its own again if one is left
+			}
+		}
 		ranked, skips := rankEligibleAdapters(auction, states, live)
 		out.Skips = append(out.Skips, skips...)
 		for _, c := range ranked {
@@ -138,9 +153,10 @@ func (s *Strategy) DecideOffers(
 				continue
 			}
 			capacity, noCapacity := st.capacity(held)
-			// An offer gives liquidity up only when an auction sized before it took some: liquidity
-			// reading short or a lowered limit never reduces it by itself.
-			displaced := held != nil && st.took && st.room().Cmp(held) < 0
+			// An offer gives liquidity or its slot up only when an auction sized before it took
+			// some: liquidity reading short or a lowered limit never reduces it by itself.
+			_, full := st.inFlight(held)
+			displaced := held != nil && (st.took && st.room().Cmp(held) < 0 || st.bid && full)
 			principal := minBig(capacity, requested)
 			if held != nil && !displaced && principal.Cmp(held) < 0 {
 				principal = cloneBig(held)
@@ -161,7 +177,7 @@ func (s *Strategy) DecideOffers(
 			switch {
 			case problem != "" && displaced:
 				out.Cancels = append(out.Cancels, types.OfferCancel{AuctionID: auction.AuctionID, Maker: st.snapshot.Adapter,
-					Reason: fmt.Sprintf("auctions solving earlier take its liquidity and nothing can be offered with the rest: %s", problem)})
+					Reason: fmt.Sprintf("auctions solving earlier leave nothing to offer it: %s", problem)})
 				st.opened--
 				continue
 			case problem != "":
@@ -177,6 +193,7 @@ func (s *Strategy) DecideOffers(
 				switch {
 				case held == nil:
 					st.opened++
+					st.bid = true
 					rest = append(rest, offer)
 				case displaced:
 					offer.Reason = fmt.Sprintf("auctions solving earlier take %s of the %s it holds", new(big.Int).Sub(held, principal), held)
@@ -296,8 +313,9 @@ type adapterState struct {
 	opened    int
 	// unknown marks a live offer of unknown size: the adapter's budget cannot be worked out.
 	unknown bool
-	// took reports that an auction sized so far got a new or larger offer.
-	took bool
+	// took reports that an auction sized so far got a new or larger offer, bid that one got a new
+	// offer, which takes a request slot.
+	took, bid bool
 }
 
 // room is the adapter's uncommitted liquidity. An open offer being sized is not committed.
@@ -305,15 +323,22 @@ func (s *adapterState) room() *big.Int {
 	return new(big.Int).Sub(s.snapshot.Fundable, s.committed)
 }
 
+// inFlight counts the adapter's requests and offers other than held, the live offer being sized,
+// and reports whether they reach maxConcurrent.
+func (s *adapterState) inFlight(held *big.Int) (count int, full bool) {
+	count = s.snapshot.OpenCount + s.opened
+	if held != nil {
+		count--
+	}
+	return count, s.snapshot.MaxConcurrent > 0 && count >= s.snapshot.MaxConcurrent
+}
+
 // unsizable names why the adapter cannot size an offer at all right now, as opposed to its liquidity
 // and limits leaving nothing. held is the live offer being sized; its slot counts as available.
 func (s *adapterState) unsizable(held *big.Int) string {
-	inFlight := s.snapshot.OpenCount + s.opened
-	if held != nil {
-		inFlight--
-	}
+	inFlight, full := s.inFlight(held)
 	switch {
-	case s.snapshot.MaxConcurrent > 0 && inFlight >= s.snapshot.MaxConcurrent:
+	case full:
 		return fmt.Sprintf("%d offers in flight reach maxConcurrent %d", inFlight, s.snapshot.MaxConcurrent)
 	case s.snapshot.Fundable == nil:
 		return "fundable liquidity is unknown"
