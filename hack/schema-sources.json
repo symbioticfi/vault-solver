@@ -32,7 +32,7 @@
       "fetch": "json",
       "url": "https://swap.symbiotic.fi/api/v1/openapi.json",
       "expectedDrift": {
-        "reason": "Vendored from the backend branch that adds estimated output, minimum output and slippage fields to composed quotes. Re-vendor the public schema after rfq-backend promotion, then drop this entry.",
+        "reason": "Vendored from the backend branch that adds per-recipient estimated output, signed minimum, and basis points to public quotes and slippage fields to composed quotes. Re-vendor the public schema after rfq-backend promotion, then drop this entry.",
         "liveDigest": "sha256:14bdf72d8236e54b95d1babec2926eb9a12d5f43cb622598d8fa2329331f0875"
       },
       "refresh": "make refresh-rfq-openapi && make refresh-rfq-client",

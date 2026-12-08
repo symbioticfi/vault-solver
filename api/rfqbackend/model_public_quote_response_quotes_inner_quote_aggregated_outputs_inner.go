@@ -20,12 +20,14 @@ var _ MappedNullable = &PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInne
 // PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner struct for PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner
 type PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner struct {
 	Token string `json:"token" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	// Estimated output in token base units for a composed quote.
-	Amount string `json:"amount" validate:"regexp=^\\d+$"`
-	// Recipient of this composed output.
+	// Positive estimated output for this recipient in token base units.
+	Amount string `json:"amount"`
+	// Wallet receiving this output. Defaults to the swapper if omitted.
 	Recipient *string `json:"recipient,omitempty" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	// Share of the gross output in basis points, with up to two decimal places.
+	Bps float32 `json:"bps"`
 	// Minimum signed output for this recipient in token base units.
-	MinAmount            *string `json:"minAmount,omitempty" validate:"regexp=^\\d+$"`
+	MinAmount            string `json:"minAmount" validate:"regexp=^\\d+$"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -35,10 +37,12 @@ type _PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner PublicQuoteRespo
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewPublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner(token string, amount string) *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner {
+func NewPublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner(token string, amount string, bps float32, minAmount string) *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner {
 	this := PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner{}
 	this.Token = token
 	this.Amount = amount
+	this.Bps = bps
+	this.MinAmount = minAmount
 	return &this
 }
 
@@ -130,36 +134,52 @@ func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) SetRecipient
 	o.Recipient = &v
 }
 
-// GetMinAmount returns the MinAmount field value if set, zero value otherwise.
+// GetBps returns the Bps field value
+func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) GetBps() float32 {
+	if o == nil {
+		var ret float32
+		return ret
+	}
+
+	return o.Bps
+}
+
+// GetBpsOk returns a tuple with the Bps field value
+// and a boolean to check if the value has been set.
+func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) GetBpsOk() (*float32, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return &o.Bps, true
+}
+
+// SetBps sets field value
+func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) SetBps(v float32) {
+	o.Bps = v
+}
+
+// GetMinAmount returns the MinAmount field value
 func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) GetMinAmount() string {
-	if o == nil || IsNil(o.MinAmount) {
+	if o == nil {
 		var ret string
 		return ret
 	}
-	return *o.MinAmount
+
+	return o.MinAmount
 }
 
-// GetMinAmountOk returns a tuple with the MinAmount field value if set, nil otherwise
+// GetMinAmountOk returns a tuple with the MinAmount field value
 // and a boolean to check if the value has been set.
 func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) GetMinAmountOk() (*string, bool) {
-	if o == nil || IsNil(o.MinAmount) {
+	if o == nil {
 		return nil, false
 	}
-	return o.MinAmount, true
+	return &o.MinAmount, true
 }
 
-// HasMinAmount returns a boolean if a field has been set.
-func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) HasMinAmount() bool {
-	if o != nil && !IsNil(o.MinAmount) {
-		return true
-	}
-
-	return false
-}
-
-// SetMinAmount gets a reference to the given string and assigns it to the MinAmount field.
+// SetMinAmount sets field value
 func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) SetMinAmount(v string) {
-	o.MinAmount = &v
+	o.MinAmount = v
 }
 
 func (o PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) MarshalJSON() ([]byte, error) {
@@ -177,9 +197,8 @@ func (o PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) ToMap() (map[
 	if !IsNil(o.Recipient) {
 		toSerialize["recipient"] = o.Recipient
 	}
-	if !IsNil(o.MinAmount) {
-		toSerialize["minAmount"] = o.MinAmount
-	}
+	toSerialize["bps"] = o.Bps
+	toSerialize["minAmount"] = o.MinAmount
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -209,6 +228,7 @@ func (o *PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) UnmarshalJSO
 		delete(additionalProperties, "token")
 		delete(additionalProperties, "amount")
 		delete(additionalProperties, "recipient")
+		delete(additionalProperties, "bps")
 		delete(additionalProperties, "minAmount")
 		o.AdditionalProperties = additionalProperties
 	}

@@ -455,11 +455,13 @@ collateral. The native strategy prices and reserves it with full input coverage
 and an unchanged adapter or discount leg. The solver returns the executable
 route floor as the final-token bid in `amountOut`, its validated final-token
 estimate in `estimatedAmountOut`, and the numeric percent as `slippageTolerance`.
-Ranking and signing use the bid. The public quote exposes the estimate and
-minimum as `aggregatedOutputs[].amount` and `minAmount` and the tolerance as
-`slippageTolerance`. The backend passes optional `maxSlippageBps` for initial
-manual quotes or `minimumAmountOut` when refreshing a composed quote for order
-creation. The latter is the sum of the originally signed final-token outputs.
+Ranking and signing use the bid. Public quotes list the estimated `amount`,
+signed `minAmount`, and share in `bps` for each paid recipient in
+`aggregatedOutputs`. Direct quotes use the signed minimum as the estimate.
+Composed quotes also report `slippageTolerance`. The backend passes optional
+`maxSlippageBps` for initial manual quotes or `minimumAmountOut` when refreshing
+a composed quote for order creation. The latter is the sum of the originally
+signed final-token outputs.
 
 KyberSwap's same-chain API queries `/ethereum/api/v1/routes` and sends its
 opaque route summary to `/ethereum/api/v1/route/build` with the Executor as

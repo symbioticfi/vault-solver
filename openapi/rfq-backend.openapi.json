@@ -2724,23 +2724,39 @@
                           },
                           "amount": {
                             "type": "string",
-                            "pattern": "^\\d+$",
-                            "description": "Estimated output in token base units for a composed quote."
+                            "allOf": [
+                              {
+                                "pattern": "^\\d+$"
+                              },
+                              {
+                                "pattern": "^[1-9][0-9]*$"
+                              }
+                            ],
+                            "description": "Positive estimated output for this recipient in token base units."
                           },
                           "recipient": {
-                            "description": "Recipient of this composed output.",
+                            "description": "Wallet receiving this output. Defaults to the swapper if omitted.",
                             "type": "string",
                             "pattern": "^0x[a-fA-F0-9]{40}$"
                           },
+                          "bps": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 10000,
+                            "multipleOf": 0.01,
+                            "description": "Share of the gross output in basis points, with up to two decimal places."
+                          },
                           "minAmount": {
-                            "description": "Minimum signed output for this recipient in token base units.",
                             "type": "string",
-                            "pattern": "^\\d+$"
+                            "pattern": "^\\d+$",
+                            "description": "Minimum signed output for this recipient in token base units."
                           }
                         },
                         "required": [
                           "token",
-                          "amount"
+                          "amount",
+                          "bps",
+                          "minAmount"
                         ]
                       }
                     },
@@ -2898,7 +2914,10 @@
                   "aggregatedOutputs": [
                     {
                       "token": "0x2222222222222222222222222222222222222222",
-                      "amount": "1100"
+                      "amount": "1100",
+                      "recipient": "0x3333333333333333333333333333333333333333",
+                      "bps": 10000,
+                      "minAmount": "1100"
                     }
                   ],
                   "orderInfo": {
