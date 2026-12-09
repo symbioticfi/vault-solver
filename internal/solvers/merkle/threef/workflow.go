@@ -384,8 +384,9 @@ type openBook struct {
 	// candidates checks the request of every unanswered auction against the markets that could bid
 	// on it.
 	candidates func(context.Context) error
-	// close reports the requests found ineligible.
-	close func()
+	// close reports the requests found ineligible, on the caller's span: the one the book was opened
+	// under may have ended.
+	close func(context.Context)
 }
 
 // runBooks sizes the offers of every book in one plan. Existing commitments are maintained first,
@@ -398,7 +399,7 @@ func runBooks(ctx context.Context, books ...*openBook) (changed bool, err error)
 	}
 	defer func() {
 		for _, book := range books {
-			book.close()
+			book.close(ctx)
 		}
 	}()
 	if changed, err = runOffers(ctx, plan, false); err != nil || changed {
@@ -443,12 +444,12 @@ func (w *offerWorkflow) open(ctx context.Context, chain provider.Reader, pin pro
 	// One debug line per pass names the ineligible requests and the policy's revert reasons.
 	ineligible := newSkipLog(ctx)
 	book := &openBook{bot: w.bot, account: pin.Account, chainID: pin.ChainID.Uint64(), auctions: auctions, offers: offers, held: w.held, validate: validate}
-	book.close = func() {
+	book.close = func(ctx context.Context) {
 		if summary := ineligible.flush("3F requests ineligible"); summary != "" {
-			observability.Decline(ctx, "request_ineligible", summary)
+			observability.Decline(ctx, "request_ineligible", fmt.Sprintf("chain %d: %s", book.chainID, summary))
 		}
 	}
-	check := func(i int, request common.Address) error {
+	check := func(ctx context.Context, i int, request common.Address) error {
 		if _, known := memberships[i][request]; known {
 			return nil
 		}
@@ -463,7 +464,7 @@ func (w *offerWorkflow) open(ctx context.Context, chain provider.Reader, pin pro
 		return nil
 	}
 	fail := func(err error) (*openBook, error) {
-		book.close()
+		book.close(ctx)
 		return nil, err
 	}
 	for i, market := range markets {
@@ -505,7 +506,7 @@ func (w *offerWorkflow) open(ctx context.Context, chain provider.Reader, pin pro
 		if observed.Budget.Sign() > 0 {
 			for _, previous := range pending {
 				if previous.OfferID == 0 && previous.Policy == market.Policy && previous.Asset == market.Asset && previous.UnderlyingAsset == market.UnderlyingAsset {
-					if err := check(i, previous.Request); err != nil {
+					if err := check(ctx, i, previous.Request); err != nil {
 						return fail(err)
 					}
 				}
@@ -514,7 +515,7 @@ func (w *offerWorkflow) open(ctx context.Context, chain provider.Reader, pin pro
 				if offer.asset != market.Asset {
 					continue
 				}
-				if err := check(i, common.HexToAddress(offer.dto.RequestId)); err != nil {
+				if err := check(ctx, i, common.HexToAddress(offer.dto.RequestId)); err != nil {
 					return fail(err)
 				}
 			}
@@ -549,7 +550,7 @@ func (w *offerWorkflow) open(ctx context.Context, chain provider.Reader, pin pro
 				if observed.AvailableCash.Sign() <= 0 && cashNow[i] == nil {
 					continue
 				}
-				if err := check(i, request); err != nil {
+				if err := check(ctx, i, request); err != nil {
 					return err
 				}
 				bidding[i] = bidding[i] || memberships[i][request]

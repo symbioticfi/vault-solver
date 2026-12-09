@@ -169,8 +169,10 @@ fixed by a re-post, and cancelled only if no valid price exists. A cancelled off
 never blocks a new bid on its auction, whoever cancelled it, so nothing about it has
 to survive a restart. A manual cancel in the curator UI is therefore bid on again.
 
-**Order within a pass.** Cancels, retries of unknown posts, re-posts, then new offers.
-A confirmed mutation still ends the pass.
+**Order within a pass.** Cancels and smaller re-posts, retries of unknown posts, larger
+re-posts, then new offers, across every chain's book. A failed cancel or smaller re-post
+ends the pass; a pass that changed an offer is followed at once by another, which reads
+everything again.
 
 ### On-chain setup the solver expects
 

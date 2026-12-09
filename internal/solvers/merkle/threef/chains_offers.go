@@ -258,7 +258,7 @@ func (s *Solver) tickOffers(ctx context.Context) (changed bool, err error) {
 		}
 		if book, err = s.openChain(ctx, c, reads[i]); err != nil {
 			for _, opened := range books {
-				opened.close()
+				opened.close(ctx)
 			}
 			return false, err
 		}

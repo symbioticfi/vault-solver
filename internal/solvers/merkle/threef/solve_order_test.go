@@ -139,6 +139,22 @@ func TestTickGivesCashToTheAuctionSolvingFirst(t *testing.T) {
 	}
 }
 
+// An auction whose solve start cannot be read is ignored: it is not bid on, and the offer on it
+// neither gives cash up nor gets more.
+func TestTickIgnoresAnAuctionWithAnUnreadableSolveStart(t *testing.T) {
+	bot, client, market := solveOrderFixture(t, auctionSpec{"1000000", ""}, auctionSpec{"400000", "4h"}, auctionSpec{"1000000", "30m"}, auctionSpec{"1000000", ""})
+	client.auctions[0].SolveStartTime, client.auctions[3].SolveStartTime = *threef.NewNullableString(new("soon")), *threef.NewNullableString(new("soon"))
+	client.hold(market, 1, "600000")
+	client.hold(market, 2, "400000")
+
+	for _, want := range []string{"600000 0 400000 0", "600000 0 400000 0"} {
+		client.pass(t, bot, market)
+		if got := client.held(); got != want {
+			t.Fatalf("open offers = %s, want %s", got, want)
+		}
+	}
+}
+
 // An offer gives up only what the earlier auction lacks: it is re-posted smaller under its nonce,
 // at the return a new bid of that size carries, and the earlier auction is bid on in the same pass.
 func TestTickShrinksTheOfferSolvingLastForAnEarlierAuction(t *testing.T) {
@@ -474,7 +490,7 @@ func TestReviewShrunkOffersPassThePolicyChecks(t *testing.T) {
 				}
 				offer := liveOffer{dto: threef.OfferDto{RequestId: request.Hex(), AuctionId: 1, Nonce: "10"}, id: 12, auctionID: 1, asset: m.Asset, amount: held, expectedReturn: price}
 				bot := &offerBot{Client: &fakeClient{}, ExpiryBuffer: time.Hour, SolveLock: 5 * time.Minute}
-				reason, update, err := bot.review(m, offer, nil, auction, held, held, big.NewInt(-short))
+				reason, update, err := bot.review(m, offer, nil, auction, held, held, big.NewInt(-short), "")
 				if err != nil {
 					t.Fatal(err)
 				}

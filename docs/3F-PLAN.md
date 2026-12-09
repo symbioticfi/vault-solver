@@ -246,8 +246,8 @@ principal or a stale price is a re-post, a displaced offer is re-posted smaller.
 is an ordinary re-post: the smaller principal, the return a new offer of that size would carry
 (floor plus partial-consumption margin inside the auction bounds, checked by `ValidateYield` in the
 strategy and again by the solver before signing), signed under the live offer's nonce so 3F
-replaces it and the Request contract can consume only one of the two signatures. This assumes 3F
-accepts a smaller principal in an update the way it accepts a larger one. The smaller principal is
+replaces it and the Request contract can consume only one of the two signatures. 3F resizes
+an existing offer down in an update as it does up (confirmed 2026-12-08). The smaller principal is
 also capped at the adapter's current `maxAssetsPerRequest`, so every re-signed offer passes
 `onRequestConsumed` as a new one would (size limits, `minYieldPerRequest`, expiration). The chain
 does not revoke the larger signature: it stays consumable under the same nonce until it expires or
@@ -263,7 +263,7 @@ its smaller re-posts, then every other offer. Nothing is promised twice because 
 cancel or smaller re-post failed gets no further offers in that pass; they were sized on it.
 An accepted offer, or one whose auction
 solves within the lock, is never changed, an auction already solving is bid on only with what the
-others leave, and an auction with no solve start ranks after those that have one. The webhook strategy receives `solveStart` per
+others leave, and an auction with no solve start ranks after those that have one. One whose solve start is set but is not an RFC 3339 time is dropped with the incomplete auctions, logged at error: it is not bid on, and an open offer on it stays as listed and committed. The webhook strategy receives `solveStart` per
 auction and cannot return cancels. The
 1-2 minute poll is authoritative and always surfaces our own just-submitted offers, so any pair not in
 the fresh listing is gone and dropped (no local record is kept between passes). Funding headroom is the adapter's own
@@ -290,7 +290,8 @@ eligible adapter offer the **full requested amount** within its own capacity, in
    every decision (sizing, collateral/live-offer/min-yield eligibility, ordering, and cross-auction
    budget accounting) built from those facts.
 3. **Strategy decision** — the strategy interface is `DecideOffers(ctx, OfferInput) (OfferOutput, error)`,
-   where `OfferOutput` wraps the returned `[]OfferExecution` (`type OfferOutput struct { Offers []OfferExecution }`).
+   where `OfferOutput` carries the offers to post, the open offers to cancel and the skip reasons
+   (`type OfferOutput struct { Offers []OfferExecution; Cancels []OfferCancel; Skips []OfferSkip }`).
    The selected strategy receives:
 
    ```go
@@ -334,7 +335,7 @@ eligible adapter offer the **full requested amount** within its own capacity, in
    }
    ```
 
-   The default local strategy: process auctions in API order, filter adapter eligibility (collateral
+   The default local strategy: size auctions by solve start, earliest first, filter adapter eligibility (collateral
    match, no live offer for the pair, the auction max rate can reach the adapter's `minYieldPerRequest`),
    compute each adapter's capacity from its raw caps, order by available capacity (largest first), and
    size each adapter's offer to `min(capacity, amountRequested)`. Adapters are independent makers: one
@@ -473,9 +474,8 @@ Tracked TODOs and known gaps — each a scoped follow-up; none block release.
   return; the solver only signs and submits the returned offer.
 - **Solve-order follow-ups (SYM-1022).** A reallocation is done in the discovery pass that sees
   it, so `intervals.discover` only bounds how soon a new auction is noticed. No minimum amount is required before an offer is shrunk for an earlier
-  auction. Accepted on 2026-12-05 without a check against 3F: a signed offer re-posted with a
-  smaller principal replaces the larger one, and the larger signature staying consumable on chain
-  until then is not treated as a risk. A refused re-post is logged and the offer stays as it is.
+  auction. 3F resizes an existing offer up or down (confirmed 2026-12-08); the larger signature staying
+  consumable on chain until the smaller one replaces it is not treated as a risk. A refused re-post is logged and the offer stays as it is.
   Webhook strategies cannot return cancels.
 - **Chain transport** — HTTP(S) RPC only. The unused `chain.wsUrl` option and WebSocket/IPC RPC path were removed; reconcile/redeem remains poll-based.
 - **Resolved: pre-sign redeem estimation budget.** `redeem` still submits without a request

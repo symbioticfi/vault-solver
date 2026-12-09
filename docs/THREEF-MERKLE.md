@@ -272,8 +272,8 @@ under the offer's nonce, at the return a new bid of that size would carry, which
 `OfferReturn` on the new principal checked by `termsMismatch` against the policy floor,
 the partial-fill margin and both auction bounds. The return is recomputed, never
 pro-rated from the old one, so the policy accepts the smaller offer exactly as it would
-a new bid. This assumes 3F accepts a smaller principal in an update the way it accepts a
-larger one. Until 3F lists the smaller principal the larger one stays reserved. An offer
+a new bid. 3F resizes an existing offer down in an update as it does up (confirmed
+2026-12-08). Until 3F lists the smaller principal the larger one stays reserved. An offer
 is withdrawn only when nothing is left for it, no valid price exists at the smaller
 size, its auction is no longer open, or 3F refused a re-post of it.
 
@@ -285,7 +285,9 @@ account from one read (`offer_plan.go`), as if no unaccepted offer were open:
   (default 5 minutes) or is already solving come first and are never grown, so they keep
   what they hold: a re-post that close could race the solve. The rest follow by
   `solve_start_time`, earliest first, then those with no solve start, then unanswered
-  auctions already solving. Equal solve starts go by auction ID: an order that never
+  auctions already solving. An auction whose `solve_start_time` is set but is not an RFC 3339
+  time is left out of the plan and logged at error: it is not bid on, and an offer on it keeps
+  its reservation and is neither re-posted nor withdrawn. Equal solve starts go by auction ID: an order that never
   changes cannot move cash back and forth. The ordering is shared with the native solver
   (`internal/threef`).
 - An auction is sized within its market's capacity: the lesser of the pair budget and the
@@ -323,7 +325,7 @@ API row may carry either set of terms, and the same re-post is retried, unless c
 budget no longer covers it: the offer is then withdrawn instead. A refusal
 (4xx, including 409) or a response naming another offer stops further re-posts of
 that offer and leaves it at its listed terms. Unaccepted commitments within authenticated cancellation scope that exceed
-cash/budget, or whose terms no re-post can fix, are cancelled before new offers are created.
+cash/budget are re-posted smaller, or cancelled when nothing is left or no re-post can fix their terms, before new offers are created.
 At zero remaining pair budget, the native check cannot attest a UI
 request without a retained intent: the canonical `ThreeFPolicy.consume` requires positive principal and
 `AssetRateLimits.consume` rejects disabled or exhausted budgets. The bot therefore
@@ -410,9 +412,8 @@ separate validation; local fixtures do not establish them.
 
 ## Open items
 
-- [ ] Solve-order follow-ups (SYM-1022). Accepted on 2026-12-05 without a check against
-      3F: an API-key offer re-posted with a smaller principal is resized like one re-posted
-      with a larger. A refused re-post is withdrawn on the next pass. Withdrawals forced by
+- [ ] Solve-order follow-ups (SYM-1022). 3F resizes an existing offer up or down
+      (confirmed 2026-12-08). A refused re-post is withdrawn on the next pass. Withdrawals forced by
       a drop in cash or budget go out in a pass of their own, before unanswered auctions
       are checked, and the full plan follows in the next pass, run at once. No minimum
       amount or gap between solve starts is required before an offer is shrunk for an

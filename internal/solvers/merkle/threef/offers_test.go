@@ -452,9 +452,18 @@ func TestTickRecordsCancellationAfterConfirmation(t *testing.T) {
 			if !errors.Is(err, tc.err) {
 				t.Fatalf("cancel error = %v, want %v", err, tc.err)
 			}
-			reason, count := tracetest.EventAttr(tracetest.Ended(t, rec, tc.name), "declined", "reason")
-			if tc.err != nil && count != 0 || tc.err == nil && (count != 1 || !strings.Contains(reason, "reserved cash 950000 exceeds available cash 0")) {
-				t.Fatalf("cancellation events = %d, reason %q", count, reason)
+			var reasons []string
+			for _, event := range tracetest.Ended(t, rec, tc.name).Events() {
+				attrs := make(map[string]string)
+				for _, kv := range event.Attributes {
+					attrs[string(kv.Key)] = kv.Value.AsString()
+				}
+				if event.Name == "declined" && attrs["decision"] == "offer_cancelled" {
+					reasons = append(reasons, attrs["reason"])
+				}
+			}
+			if tc.err != nil && len(reasons) != 0 || tc.err == nil && (len(reasons) != 1 || !strings.Contains(reasons[0], "reserved cash 950000 exceeds available cash 0")) {
+				t.Fatalf("cancellation events = %q", reasons)
 			}
 		})
 	}
@@ -911,17 +920,17 @@ func TestReviewNamesWithdrawalCondition(t *testing.T) {
 		}, want: "reserved budget 1100000 exceeds policy budget 1000000", spare: -100000},
 		{name: "part owed to an auction solving sooner", edit: func(*offerMarket, *liveOffer, **intent, *big.Int, *big.Int) {}, spare: -40000, shrunk: "60000"},
 		{name: "all owed to an auction solving sooner", edit: func(*offerMarket, *liveOffer, **intent, *big.Int, *big.Int) {},
-			want: "auctions solving earlier want 100000 more than is free", spare: -100000},
+			want: "auctions solving earlier leave 0 of the 100000 it holds: cash 900000, 900000 reserved by other offers", spare: -100000},
 		{name: "a smaller re-post 3F refused before", edit: func(m *offerMarket, _ *liveOffer, previous **intent, _, _ *big.Int) {
 			*previous = newIntent(*m, request, threef.CreateOfferDto{})
 			(*previous).updateRejected = true
-		}, want: "auctions solving earlier want 40000 more than is free", spare: -40000},
+		}, want: "auctions solving earlier leave 60000 of the 100000 it holds: cash 900000, 900000 reserved by other offers", spare: -40000},
 		{name: "terms that a re-post can fix are not withdrawn", edit: func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
 			offer.expectedReturn = new(big.Int).Add(maximum, big.NewInt(1))
 		}, want: ""},
 		{name: "terms no price can fix", edit: func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
 			m.MinimumYield1e8 = big.NewInt(40000) // 40 on 100000, above the auction maximum of 30
-		}, want: "terms no longer fit: return " + maximum.String() + " is below policy minimum 40"},
+		}, want: "terms no longer fit: return " + maximum.String() + " is below policy minimum 40; a re-post of 100000 does not fit: return 42 exceeds auction maximum " + maximum.String()},
 		{name: "no room for the partial-fill margin", edit: func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
 			m.MinimumYield1e8 = big.NewInt(30000) // floor 30 equals the auction maximum, margin needs 32
 		}, want: "terms no longer fit: return " + maximum.String() + " is below 32, the policy minimum plus the partial-fill margin"},
@@ -940,7 +949,7 @@ func TestReviewNamesWithdrawalCondition(t *testing.T) {
 				reviewed.Status = "CLOSED"
 			}
 			bot := &offerBot{Client: &fakeClient{}, ExpiryBuffer: time.Hour, SolveLock: 5 * time.Minute}
-			got, update, err := bot.review(m, offer, previous, reviewed, cash, pair, big.NewInt(tc.spare))
+			got, update, err := bot.review(m, offer, previous, reviewed, cash, pair, big.NewInt(tc.spare), "cash 900000, 900000 reserved by other offers")
 			if err != nil || got != tc.want {
 				t.Fatalf("reason=%q err=%v, want %q", got, err, tc.want)
 			}
