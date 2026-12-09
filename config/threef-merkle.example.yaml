@@ -21,6 +21,7 @@ solvers:
       apiKeyEnv: THREEF_API_KEY
       broker: "0x0000000000000000000000000000000000000040" # dedicated approved BF
       # offerExpiryBuffer: 2h # offer expiration = auction solve start + this; default 2h
+      # solveStartLock: 5m # an unaccepted offer is left as it is once its auction solves within this long; default 5m
       # Optional: bid for the same account on other OP Stack chains with Circle CCTP v2.
       # attestationUrl: https://iris-api.circle.com # Circle attestation API; required with chains
       # chains:

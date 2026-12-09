@@ -55,6 +55,10 @@ solvers:
       strategy:                        # pluggable decision layer (omit ⇒ default); see docs/strategy-plan.md
         name: default                  #   "default" (in-process sizing/selection) | "webhook" (external decider)
         config: {}                     #   opaque to the framework; parsed by the named strategy
+        # default strategy: an open offer is left as it is once its auction solves within this
+        # long (default 5m); before that it gives liquidity up to any auction solving sooner.
+        # config:
+        #   solveStartLock: 5m
 
       # When adapters is omitted, all factory entities are enumerated at startup and before every
       # discovery pass, with a hard limit of 2,000 (a larger reported count is an error). A factory with

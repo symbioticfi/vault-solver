@@ -30,16 +30,17 @@ import (
 // stubOfferStrategy stands in for the configured 3F strategy: it returns a fixed plan, an error, or
 // blows up mid-decision the way a webhook decoder can.
 type stubOfferStrategy struct {
-	offers []types.OfferExecution
-	err    error
-	panics bool
+	offers  []types.OfferExecution
+	cancels []types.OfferCancel
+	err     error
+	panics  bool
 }
 
 func (s stubOfferStrategy) DecideOffers(context.Context, types.OfferInput) (types.OfferOutput, error) {
 	if s.panics {
 		panic("strategy exploded")
 	}
-	return types.OfferOutput{Offers: s.offers}, s.err
+	return types.OfferOutput{Offers: s.offers, Cancels: s.cancels}, s.err
 }
 
 // tracingFixture is one traced 3F solver wired to a fake 3F API and a fake multicall chain.
@@ -244,6 +245,19 @@ func TestDiscoverAndOfferRecordsSubmitFailure(t *testing.T) {
 	}
 	if _, ok := fixture.solver.links.Lookup(requestLinkKey(fixture.adapter, fixture.request)); ok {
 		t.Fatal("a failed submission must not be remembered as a linkable offer")
+	}
+}
+
+// The strategy sized the adapter's offers on its take-backs, so one that fails stops the rest.
+func TestDiscoverAndOfferSkipsAdapterAfterFailedTakeBack(t *testing.T) {
+	// The adapter holds no offer on auction 99, so this cancel cannot go through.
+	strategy := stubOfferStrategy{offers: tracingOffer(), cancels: []types.OfferCancel{{AuctionID: 99, Maker: common.HexToAddress(tracingAdapterHex)}}}
+	fixture := newTracingFixture(t, strategy, http.StatusCreated)
+
+	fixture.solver.discoverAndOffer(t.Context())
+
+	if got := fixture.createCalls.Load(); got != 0 {
+		t.Fatalf("offers submitted = %d, want none after the failed cancel", got)
 	}
 }
 

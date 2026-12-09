@@ -153,8 +153,9 @@ re-posts an unaccepted (`SUBMITTED`) offer with its own nonce when:
 - its price fails the current floor or auction bounds, or sits above the current
   target.
 
-3F treats a POST with the same auction, maker and nonce as an update. An offer is never
-shrunk by a re-post and an accepted offer is never touched. This covers every
+3F treats a POST with the same auction, maker and nonce as an update. An accepted offer
+is never touched. Since SYM-1022 an offer that holds more than the market can give it is
+re-posted smaller the same way (`THREEF-MERKLE.md`). This covers every
 `SUBMITTED` offer the solver may cancel today (its own, and ones made in the curator UI
 on eligible requests), because after a restart the solver cannot tell them apart.
 
@@ -162,15 +163,16 @@ A re-post replaces the retained intent's terms only after the API confirms it. W
 its outcome is unknown the larger principal stays reserved and the same re-post is
 retried, as an unknown create is today.
 
-**Cancelling.** The solver still cancels an unaccepted offer when reserved cash or
-budget exceeds what is there. A price that no longer fits is now fixed by a re-post, and
-cancelled only if no valid price exists at the held principal. An offer the solver
-cancelled itself, remembered by offer ID in memory, no longer blocks a new bid on that
-auction. A cancel the solver did not make (curator UI, or before a restart) still
-blocks it, which is what keeps a manual cancel from being undone.
+**Cancelling.** An unaccepted offer above the cash or budget that is there is re-posted
+smaller, and cancelled only if nothing is left for it. A price that no longer fits is
+fixed by a re-post, and cancelled only if no valid price exists. A cancelled offer
+never blocks a new bid on its auction, whoever cancelled it, so nothing about it has
+to survive a restart. A manual cancel in the curator UI is therefore bid on again.
 
-**Order within a pass.** Cancels, retries of unknown posts, re-posts, then new offers.
-A confirmed mutation still ends the pass.
+**Order within a pass.** Cancels and smaller re-posts, retries of unknown posts, larger
+re-posts, then new offers, across every chain's book. A failed cancel or smaller re-post
+ends the pass; a pass that changed an offer is followed at once by another, which reads
+everything again.
 
 ### On-chain setup the solver expects
 
@@ -322,6 +324,13 @@ verify the debit with the same check. Ethereum calls through its Merkle recipe
 capability. The remote RPC uses an `eth_call` code override to run the Base check as
 the manager with the chain's Multicall3 code.
 
+**Ranking across chains (SYM-1022).** Cash goes to the auction that solves first, on
+either chain; `THREEF-MERKLE.md` has the rule. Ethereum's offers and Base's are sized in
+one plan. The plan asks the two cash formulas again as it reserves, with `ethCommitted`
+and `baseCommitted` as the plan stands. USDC already on Base or in transit therefore only
+ever serves Base auctions, and a Base offer gives cash to an Ethereum auction only beyond
+`M + T`, the part of its cash that comes from Ethereum.
+
 **When a Base-side input cannot be read.** The Ethereum cash formula now depends on the
 Base RPC, the Base 3F API and the Circle attestation API. If any of them fails in a
 tick, the ledger for USDC is unknown for that tick and the solver fails closed:
@@ -459,8 +468,8 @@ happened.
 3. Start relays: they go out on Base and do not wait for the Ethereum sender.
 4. Send on Ethereum in this order: Ethereum mints, Base mints, then the fund recipe.
    Mints go first because they have deadlines.
-5. If the Ethereum sender is idle, run the offer workflow for Ethereum and then Base,
-   both against the one ledger.
+5. If the Ethereum sender is idle, read Ethereum's and Base's markets and size their
+   offers in one plan against the one ledger.
 
 The existing rule stays: no new offers while a signed Ethereum transaction is pending.
 
@@ -473,7 +482,8 @@ what it would have sent.
 ### Observability
 
 - Traces, each with a chain ID attribute: `threef-merkle.chain.offers.tick`, `threef-merkle.chain.mint.tick`,
-  `threef-merkle.chain.bridge.tick`.
+  `threef-merkle.chain.bridge.tick`. The first covers reading that chain's markets; the plan
+  for every chain runs under `threef-merkle.offers.tick`.
 - Decline reasons name the failed check, as the Ethereum side does.
 - Gauges: USDC in transit, age of the oldest undelivered burn, the signer's ETH on each
   configured chain.
@@ -489,12 +499,13 @@ In-package unit tests with fakes, following the existing layout:
   precisions, including a partial consumption that fails at the exact floor and passes
   with the margin.
 - Offer updates: an open offer grows when cash frees up, is re-priced when the floor
-  moves, is never shrunk, and an accepted one is left alone. A re-post with an unknown
-  outcome keeps the larger reservation. A self-cancelled auction is bid on again; a
-  UI-cancelled one is not.
+  moves, is shrunk when it holds more than fits, and an accepted one is left alone. A re-post with an unknown
+  outcome keeps the larger reservation. An auction with a cancelled offer is bid on
+  again.
 - Expiration from `solve_start_time`, missing and past.
 - Ledger: table tests for the two cash formulas, including offers on both chains
-  competing for the same USDC.
+  competing for the same USDC. The plan is run on random books of one chain or two
+  sharing the ledger and checked against its rules.
 - Transit: a burn pending, attested but not relayed, relay in flight, relayed by
   someone else, and delivered. Assert `T` and the relays sent.
 - Restart: build a fresh solver against chain and API state with a burn in transit, with

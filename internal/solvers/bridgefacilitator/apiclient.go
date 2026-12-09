@@ -10,6 +10,7 @@ import (
 	"github.com/go-errors/errors"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/go-logr/logr"
 
 	"github.com/symbioticfi/vault-solver/api/threef"
@@ -61,6 +62,36 @@ func (ac *apiClient) createOffer(ctx context.Context, dto threef.CreateOfferDto)
 	closeResp(httpResp)
 	if e != nil {
 		return apiErr("create offer", httpResp, e)
+	}
+	return nil
+}
+
+// cancelOffer withdraws the adapter's unaccepted offer, authenticated like listOffers by a
+// per-adapter EIP-712 signature.
+func (ac *apiClient) cancelOffer(ctx context.Context, adapter common.Address, offerID int64) error {
+	// 3F carries IDs as float32, exact only below 2^24: a larger one may be another offer's.
+	if offerID <= 0 || offerID >= 1<<24 {
+		return errors.Errorf("3f api: offer ID %d is not an exact positive integer below 16777216; not cancelled", offerID)
+	}
+	deadline := big.NewInt(time.Now().Add(getOffersDeadlineWindow).Unix())
+	sig, err := ac.sgnr.SignHash(CancelOfferDigest(adapter, big.NewInt(offerID), deadline, ac.chainID))
+	if err != nil {
+		return errors.Errorf("3f api: sign CancelOffer: %w", err)
+	}
+	dto := threef.NewCancelOfferDto(float32(offerID), lowerAddr(adapter))
+	dto.SetChainId(float32(ac.chainID.Int64()))
+	dto.SetDeadline(deadline.String())
+	dto.SetSignature(hexutil.Encode(sig))
+	result, httpResp, e := ac.c.OfferAPI.OfferControllerCancelV1(ctx).CancelOfferDto(*dto).Execute()
+	closeResp(httpResp)
+	if e != nil {
+		return apiErr("cancel offer", httpResp, e)
+	}
+	if result == nil || !strings.EqualFold(result.Status, "CANCELLED") && !strings.EqualFold(result.Status, "CANCELED") {
+		return errors.Errorf("3f api: cancel of offer %d did not confirm cancellation: %+v", offerID, result)
+	}
+	if result.Id != float32(offerID) {
+		return errors.Errorf("3f api: cancel of offer %d returned offer %v", offerID, result.Id)
 	}
 	return nil
 }

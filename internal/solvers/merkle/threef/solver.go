@@ -55,20 +55,29 @@ func (s *Solver) Run(ctx context.Context) error {
 	}()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
+	passes := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		logMintIteration(ctx, s.tickMint(ctx))
 
+		changed := false
 		if s.keeper.Sender == nil || !s.keeper.Sender.Busy() {
 			run, cancel := context.WithTimeout(ctx, operationTimeout)
-			err := s.tickOffers(run)
+			var err error
+			changed, err = s.tickOffers(run)
 			cancel()
 			if err != nil && !errors.Is(err, context.Canceled) {
 				observability.Log(ctx).Error(err, "3f offer iteration failed")
 			}
 		}
+		// A pass that changed offers is followed at once by another, which reads everything again:
+		// it finishes what the first left for after its withdrawals, or finds nothing to do.
+		if passes++; changed && passes < maxOfferPasses {
+			continue
+		}
+		passes = 0
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -156,7 +165,7 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	if cfg.Mode == "send" {
 		k.Sender = manager.Sender(Name)
 	}
-	bot := &offerBot{Client: api, Send: cfg.Mode == "send", ExpiryBuffer: cfg.offerExpiryBuffer}
+	bot := &offerBot{Client: api, Send: cfg.Mode == "send", ExpiryBuffer: cfg.offerExpiryBuffer, SolveLock: cfg.solveStartLock}
 	workflow := &offerWorkflow{planner: planner, strategy: strategy, policy: policy, api: api, bot: bot}
 	s := &Solver{keeper: k, offers: workflow}
 	if len(cfg.Chains) == 0 {
@@ -257,7 +266,7 @@ func openChain(ctx context.Context, cfg config, chainCfg chainConfig, deps solve
 	}
 	workflow := &offerWorkflow{
 		planner: planner, policy: policy, api: api,
-		bot: &offerBot{Client: api, Send: cfg.Mode == "send", ExpiryBuffer: cfg.offerExpiryBuffer},
+		bot: &offerBot{Client: api, Send: cfg.Mode == "send", ExpiryBuffer: cfg.offerExpiryBuffer, SolveLock: cfg.solveStartLock},
 		eligible: func(ctx context.Context, _ provider.Reader, pin provider.Snapshot, market mintMarket, request common.Address, minimum *big.Int) error {
 			return eligibleOnChain(ctx, remote.client, code, pin, market, request, minimum)
 		},

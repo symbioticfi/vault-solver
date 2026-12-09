@@ -5,9 +5,11 @@
 package bridgefacilitator
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	"github.com/symbioticfi/vault-solver/internal/solvers/bridgefacilitator/strategies/types"
+	threefrates "github.com/symbioticfi/vault-solver/internal/threef"
 )
 
 var errRequiredFieldMissing = errors.New("required field missing from API response")
@@ -288,7 +291,7 @@ func (s *Solver) reconcileOffers(ctx context.Context, targets []Target) bool {
 			open := status == offerStatusSubmitted
 			if cur, exists := live[auctionID]; !exists || (open && !cur.open) || (open == cur.open && exp.After(cur.expiry)) {
 				live[auctionID] = offerState{
-					expiry: exp, principal: principal, expectedReturn: expectedReturn, nonce: nonce,
+					id: int64(o.Id), expiry: exp, principal: principal, expectedReturn: expectedReturn, nonce: nonce,
 					request: common.HexToAddress(o.RequestId),
 					open:    open,
 					funded:  status == offerStatusSucceeded,
@@ -425,11 +428,44 @@ func (s *Solver) discoverAndOffer(ctx context.Context) {
 		minYieldByAdapter[o.target.Adapter] = o.st.minYieldPpm
 	}
 
+	// Liquidity comes back before it is given out, in this one pass. The strategy sized an adapter's
+	// other offers as if its cancels and smaller re-posts succeed, so when one fails that adapter
+	// gets nothing more this pass.
+	failed := make(map[common.Address]string)
+	for _, cancel := range out.Cancels {
+		if err := s.cancelOffer(ctx, cancel); err != nil {
+			failed[cancel.Maker] = cmp.Or(failed[cancel.Maker], fmt.Sprintf("cancel on auction %d failed: %v", cancel.AuctionID, err))
+		}
+	}
+	shrinks := func(offer types.OfferExecution) bool {
+		held, ok := s.offers.offers[offerKey{offer.Maker, offer.AuctionID}]
+		return ok && held.open && held.principal != nil && offer.Principal != nil && offer.Principal.Cmp(held.principal) < 0
+	}
+	slices.SortStableFunc(out.Offers, func(a, b types.OfferExecution) int {
+		switch first, second := shrinks(a), shrinks(b); {
+		case first == second:
+			return 0
+		case first:
+			return -1
+		}
+		return 1
+	})
 	auctionByID := auctionViewsByID(auctions)
 	for _, offer := range out.Offers {
-		if stop := s.offerOnAuction(ctx, offer, auctionByID, minYieldByAdapter); stop {
+		smaller := shrinks(offer)
+		if why := failed[offer.Maker]; why != "" && !smaller {
+			reason := fmt.Sprintf("auction %d: adapter %s was sized on liquidity it did not get back: %s", offer.AuctionID, offer.Maker.Hex(), why)
+			observability.Log(ctx).Info("offer skipped", "auctionId", offer.AuctionID, "adapter", offer.Maker.Hex(), "reason", reason)
+			observability.Decline(ctx, "offer_skipped", reason)
+			continue
+		}
+		submitted, stop := s.offerOnAuction(ctx, offer, auctionByID, minYieldByAdapter)
+		if stop {
 			observability.Log(ctx).V(1).Info("stopping offer submission: transaction lane no longer ready")
 			return
+		}
+		if smaller && !submitted {
+			failed[offer.Maker] = cmp.Or(failed[offer.Maker], fmt.Sprintf("smaller re-post on auction %d was not submitted", offer.AuctionID))
 		}
 	}
 }
@@ -485,13 +521,13 @@ func declineSkips(ctx context.Context, decision, msg string, skips []types.Offer
 }
 
 // offerOnAuction validates, signs and submits one strategy offer under its own auction span. A true
-// result means the transaction lane went busy mid-pass, so the rest of the plan is stale.
+// stop means the transaction lane went busy mid-pass, so the rest of the plan is stale.
 func (s *Solver) offerOnAuction(
 	ctx context.Context,
 	offer types.OfferExecution,
 	auctionByID map[int64]auctionView,
 	minYieldByAdapter map[common.Address]*big.Int,
-) (stop bool) {
+) (submitted, stop bool) {
 	var err error
 	ctx, end := tracer.Start(ctx, "3f.auction",
 		observability.AttrAuctionID.Int64(offer.AuctionID),
@@ -504,48 +540,72 @@ func (s *Solver) offerOnAuction(
 	if !ok {
 		err = errors.Errorf("auction %d not found", offer.AuctionID)
 		observability.Log(ctx).Error(err, "offer: build")
-		return false
+		return false, false
 	}
 	floor, known := minYieldByAdapter[offer.Maker]
 	if !known {
 		err = errors.Errorf("offer for adapter %s absent from this pass's snapshot", offer.Maker.Hex())
 		observability.Log(ctx).Error(err, "offer: unknown maker; skipping", "auctionId", offer.AuctionID)
-		return false
+		return false, false
 	}
 	maxRate, rateOk := av.maxRateBps()
 	basis, basisOk := av.rateBasisSeconds()
 	if !rateOk || !basisOk {
 		err = errors.Errorf("auction %d has no resolved maxRate or rateBasisSeconds", offer.AuctionID)
 		observability.Log(ctx).Error(err, "offer: unbiddable auction; skipping", "adapter", offer.Maker.Hex())
-		return false
+		return false, false
 	}
 	// Backstop for all strategies: the offer must clear the on-chain floor and stay under the auction
 	// max rate, or it reverts (FAILED) / is rejected (NOT_ACCEPTED). Also guards nil/invalid amounts.
 	if err = types.ValidateYield(offer.ExpectedReturn, offer.Principal, floor, maxRate, basis); err != nil {
 		observability.Log(ctx).Error(err, "offer: yield out of bounds; skipping",
 			"auctionId", offer.AuctionID, "adapter", offer.Maker.Hex())
-		return false
+		return false, false
 	}
 	dto, err := s.buildSignedOffer(ctx, av, offer)
 	if err != nil {
 		observability.Log(ctx).Error(err, "offer: build", "auctionId", offer.AuctionID, "adapter", offer.Maker.Hex())
-		return false
+		return false, false
 	}
-	submitted, err := s.submitOfferIfLaneReady(ctx, dto)
-	if !submitted {
-		return true // an expected skip, declined on the submit stage; err is nil here
+	sent, err := s.submitOfferIfLaneReady(ctx, dto)
+	if !sent {
+		return false, true // an expected skip, declined on the submit stage; err is nil here
 	}
 	if err != nil {
 		s.observeOfferSubmission("error")
 		observability.Log(ctx).Error(err, "offer: submit", "auctionId", offer.AuctionID, "adapter", offer.Maker.Hex())
-		return false
+		return false, false
 	}
 	s.rememberOffer(ctx, offer, dto)
 	s.observeOfferSubmission("success")
 	// No local record: the next reconcile re-lists this offer from the API (the poll is authoritative).
 	observability.Log(ctx).Info("offer submitted", "auctionId", offer.AuctionID, "adapter", offer.Maker.Hex(),
 		"request", offer.Request.Hex(), "principal", offer.Principal.String(), "expectedReturn", dto.ExpectedReturn)
-	return false
+	return true, false
+}
+
+// cancelOffer withdraws the open offer a strategy gave up and reports whether 3F confirmed it. The
+// offer cache is left as it is: the next reconcile lists the offer cancelled.
+func (s *Solver) cancelOffer(ctx context.Context, cancel types.OfferCancel) (err error) {
+	ctx, end := tracer.Start(ctx, "3f.offer.cancel",
+		observability.AttrAuctionID.Int64(cancel.AuctionID),
+		observability.AttrAdapter.String(cancel.Maker.Hex()),
+	)
+	defer func() { end(err) }()
+
+	held, ok := s.offers.offers[offerKey{cancel.Maker, cancel.AuctionID}]
+	if !ok || !held.open || held.id <= 0 {
+		err = errors.Errorf("no open offer of adapter %s on auction %d to cancel", cancel.Maker.Hex(), cancel.AuctionID)
+		observability.Log(ctx).Error(err, "offer: cancel")
+		return err
+	}
+	if err = s.api.cancelOffer(ctx, cancel.Maker, held.id); err != nil {
+		observability.Log(ctx).Error(err, "offer: cancel", "auctionId", cancel.AuctionID, "adapter", cancel.Maker.Hex(), "offerId", held.id)
+		return err
+	}
+	observability.Log(ctx).Info("offer cancelled", "auctionId", cancel.AuctionID, "adapter", cancel.Maker.Hex(),
+		"offerId", held.id, "principal", held.principal.String(), "reason", cancel.Reason)
+	return nil
 }
 
 // rememberOffer keeps this auction's span reachable from the two places the offer resurfaces: the
@@ -738,6 +798,10 @@ func (s *Solver) validAuctions(ctx context.Context, auctions []threef.AuctionDto
 			missing = "status"
 		case !common.IsHexAddress(a.RequestId):
 			missing = "requestId"
+		case threefrates.SolveStartMalformed(a.GetSolveStartTime()):
+			log.Error(errors.Errorf("solve start %q is not an RFC 3339 time", a.GetSolveStartTime()),
+				"discover: skipping auction; an open offer on it is left as listed", "auctionId", a.Id)
+			continue
 		default:
 			kept = append(kept, a)
 			continue

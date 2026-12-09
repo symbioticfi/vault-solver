@@ -24,7 +24,7 @@ func (b *offerBot) committed(maker, asset common.Address, auctions []threef.Auct
 	if err != nil {
 		return nil, nil, err
 	}
-	live, _, err := inventory(maker, offers, byID, b.cancelled)
+	live, _, err := inventory(maker, offers, byID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -148,7 +148,8 @@ type chainCash struct {
 // reserved holds, per token that a chain shares, what Ethereum's own offers hold of it. A market in
 // a token no chain shares keeps what its recipe can fund. A token one of whose chains could not be
 // read is unknown everywhere: a missing balance or in-transit amount could hide cash already
-// promised.
+// promised. The figures follow reserved and each chain's Committed, which a plan moves as it sizes
+// offers, so asking again gives the cash as the plan stands.
 func sharedCash(reserved map[common.Address]*big.Int, chains []chainCash) (ethereum cashHook, remote []cashHook) {
 	// ledger gathers the chains drawing on token; self's place among them is position.
 	ledger := func(token common.Address, self int) (remotes []remoteCash, position int, unread string) {
@@ -194,16 +195,18 @@ func sharedCash(reserved map[common.Address]*big.Int, chains []chainCash) (ether
 	return ethereum, remote
 }
 
-// tickOffers runs one offer pass over Ethereum and every configured chain. Each chain's offers are
-// sized from the one ledger of the token it shares with Ethereum. A pass that changes an offer
-// ends there: every figure read before the change is stale, and the next pass reads again.
-func (s *Solver) tickOffers(ctx context.Context) error {
+// tickOffers runs one offer pass over Ethereum and every configured chain. Their offers are sized
+// in one plan, from the one ledger of the token each chain shares with Ethereum, and it reports
+// whether an offer changed: every figure read before a change is stale, and the next pass, run at
+// once, reads again.
+func (s *Solver) tickOffers(ctx context.Context) (changed bool, err error) {
 	if len(s.chains) == 0 {
-		return s.offers.Tick(ctx)
+		err = s.offers.Tick(ctx)
+		return err == nil && s.offers.changed, err
 	}
 	pass, err := s.prepareEthereum(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	reads := make([]*chainRead, len(s.chains))
 	cash := make([]chainCash, len(s.chains))
@@ -212,12 +215,12 @@ func (s *Solver) tickOffers(ctx context.Context) error {
 		cash[i] = chainCash{token: c.token, asset: c.remote.asset}
 		if reserved[c.token] == nil {
 			if reserved[c.token], _, err = s.offers.bot.committed(pass.pin.Account, c.token, pass.auctions, pass.offers); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if reads[i], err = c.read(ctx); err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return false, ctx.Err()
 			}
 			err = reverts.Explain(err)
 			cash[i].unread = fmt.Sprintf("chain %d could not be read: %v", c.remote.id, err)
@@ -228,19 +231,41 @@ func (s *Solver) tickOffers(ctx context.Context) error {
 	}
 	var remote []cashHook
 	s.offers.cash, remote = sharedCash(reserved, cash)
-	if err := s.runEthereum(ctx, pass); err != nil || s.offers.changed {
-		return err
+	// The plan counts each chain's reservations on the figures the ledger reads.
+	s.offers.held = func(asset common.Address) *big.Int { return reserved[asset] }
+	ctx, end := tracer.Start(ctx, "threef-merkle.offers.tick", observability.AttrAdapter.String(s.offers.strategy.Config.Account))
+	defer func() {
+		err = reverts.Explain(err)
+		end(err)
+	}()
+	book, err := s.offers.open(ctx, s.offers.planner.Chain, pass.pin, pass.markets, pass.auctions, pass.offers, func(ctx context.Context) error {
+		return s.offers.validateOfferAuthorization(ctx, pass.prepared, pass.leaves)
+	})
+	if err != nil {
+		return false, err
 	}
+	books := []*openBook{book}
 	for i, c := range s.chains {
 		if reads[i] == nil {
 			continue
 		}
 		c.workflow.cash = remote[i]
-		if err := s.runChain(ctx, c, reads[i]); err != nil || c.workflow.changed {
-			return err
+		c.workflow.held = func(asset common.Address) *big.Int {
+			if asset != c.remote.asset {
+				return nil
+			}
+			return reads[i].cash.Committed
 		}
+		if book, err = s.openChain(ctx, c, reads[i]); err != nil {
+			for _, opened := range books {
+				opened.close(ctx)
+			}
+			return false, err
+		}
+		books = append(books, book)
 	}
-	return nil
+	changed, err = runBooks(ctx, books...)
+	return changed && err == nil, err
 }
 
 func (s *Solver) prepareEthereum(ctx context.Context) (pass *offerPass, err error) {
@@ -252,24 +277,15 @@ func (s *Solver) prepareEthereum(ctx context.Context) (pass *offerPass, err erro
 	return s.offers.prepare(ctx)
 }
 
-func (s *Solver) runEthereum(ctx context.Context, pass *offerPass) (err error) {
-	ctx, end := tracer.Start(ctx, "threef-merkle.offers.tick", observability.AttrAdapter.String(s.offers.strategy.Config.Account))
-	defer func() {
-		err = reverts.Explain(err)
-		end(err)
-	}()
-	return s.offers.run(ctx, pass)
-}
-
-// runChain sizes and maintains one chain's offers. Before each mutation it re-checks that the
-// chain's two Ethereum recipes are still the ones read, as the Ethereum pass does for its own.
-func (s *Solver) runChain(ctx context.Context, c *chainOffers, read *chainRead) (err error) {
+// openChain reads one chain's markets for the plan. Before each mutation the book re-checks that
+// the chain's two Ethereum recipes are still the ones read, as the Ethereum book does for its own.
+func (s *Solver) openChain(ctx context.Context, c *chainOffers, read *chainRead) (book *openBook, err error) {
 	ctx, end := tracer.Start(ctx, "threef-merkle.chain.offers.tick", observability.AttrAdapter.String(c.remote.manager.Hex()))
 	defer func() {
 		err = reverts.Explain(err)
 		end(err)
 	}()
-	return c.workflow.evaluate(ctx, c.remote.client, read.pin, read.markets, read.auctions, read.offers, func(ctx context.Context) error {
+	return c.workflow.open(ctx, c.remote.client, read.pin, read.markets, read.auctions, read.offers, func(ctx context.Context) error {
 		for i := range read.prepared {
 			if err := c.workflow.validateOfferAuthorization(ctx, read.prepared[i], read.leaves[i]); err != nil {
 				return err

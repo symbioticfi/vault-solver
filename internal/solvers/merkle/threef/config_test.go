@@ -95,3 +95,22 @@ func TestOfferExpiryBuffer(t *testing.T) {
 		})
 	}
 }
+
+func TestSolveStartLock(t *testing.T) {
+	for _, tc := range []struct {
+		name, line string
+		want       time.Duration
+		wantErr    bool
+	}{
+		{"default", "", 5 * time.Minute, false},
+		{"configured", "solveStartLock: 2m\n", 2 * time.Minute, false},
+		{"not positive", "solveStartLock: 0s\n", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseConfig(configNode(t, validConfig+tc.line))
+			if (err != nil) != tc.wantErr || cfg.solveStartLock != tc.want {
+				t.Fatalf("lock = %s, err = %v", cfg.solveStartLock, err)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package threef
 
 import (
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 )
@@ -143,5 +144,48 @@ func TestOfferExpiration(t *testing.T) {
 				t.Fatalf("expiration = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLocked(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	at := func(minutes int) time.Time { return now.Add(time.Duration(minutes) * time.Minute) }
+	for _, tc := range []struct {
+		name  string
+		start time.Time
+		want  bool
+	}{
+		{"solves after the lock", at(6), false},
+		{"solves at the lock", at(5), true},
+		{"solves inside the lock", at(1), true},
+		{"already solving", at(-30), true},
+		{"no solve start", time.Time{}, false},
+	} {
+		if got := Locked(tc.start, now, 5*time.Minute); got != tc.want {
+			t.Errorf("%s: Locked = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+	if got := SolveStart("2026-02-16T12:00:00.000Z"); got.Unix() != 1771243200 {
+		t.Errorf("SolveStart = %v", got)
+	}
+	if !SolveStart("").IsZero() || !SolveStart("soon").IsZero() {
+		t.Error("a missing or malformed solve start must be the zero time")
+	}
+	if SolveStartMalformed("") || SolveStartMalformed("2026-02-16T12:00:00.000Z") || !SolveStartMalformed("soon") {
+		t.Error("only a solve start that is set and unreadable is malformed")
+	}
+}
+
+func TestCompareSolve(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	at := func(minutes int) time.Time { return now.Add(time.Duration(minutes) * time.Minute) }
+	starts := []time.Time{{}, at(240), at(-5), at(30), {}, at(-60), at(31)}
+	slices.SortStableFunc(starts, func(a, b time.Time) int { return CompareSolve(a, b, now) })
+	want := []time.Time{at(30), at(31), at(240), {}, {}, at(-60), at(-5)}
+	if !slices.Equal(starts, want) {
+		t.Errorf("order = %v, want %v", starts, want)
+	}
+	if CompareSolve(at(30), at(30), now) != 0 {
+		t.Error("equal solve starts must compare equal")
 	}
 }
