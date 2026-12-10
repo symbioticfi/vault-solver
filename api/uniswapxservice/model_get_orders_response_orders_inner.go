@@ -13,6 +13,7 @@ package uniswapxservice
 import (
 	"encoding/json"
 	"fmt"
+	"gopkg.in/validator.v2"
 )
 
 // GetOrdersResponseOrdersInner - struct for GetOrdersResponseOrdersInner
@@ -66,6 +67,9 @@ func (dst *GetOrdersResponseOrdersInner) UnmarshalJSON(data []byte) error {
 		// try to unmarshal JSON data into DutchOrderEntity
 		err = json.Unmarshal(data, &dst.DutchOrderEntity)
 		if err == nil {
+			err = validator.Validate(dst.DutchOrderEntity)
+		}
+		if err == nil {
 			return nil // data stored in dst.DutchOrderEntity, return on the first match
 		} else {
 			dst.DutchOrderEntity = nil
@@ -77,6 +81,9 @@ func (dst *GetOrdersResponseOrdersInner) UnmarshalJSON(data []byte) error {
 	if jsonDict["type"] == "DutchLimit" {
 		// try to unmarshal JSON data into DutchOrderEntity
 		err = json.Unmarshal(data, &dst.DutchOrderEntity)
+		if err == nil {
+			err = validator.Validate(dst.DutchOrderEntity)
+		}
 		if err == nil {
 			return nil // data stored in dst.DutchOrderEntity, return on the first match
 		} else {
@@ -90,6 +97,9 @@ func (dst *GetOrdersResponseOrdersInner) UnmarshalJSON(data []byte) error {
 		// try to unmarshal JSON data into DutchV2OrderEntity
 		err = json.Unmarshal(data, &dst.DutchV2OrderEntity)
 		if err == nil {
+			err = validator.Validate(dst.DutchV2OrderEntity)
+		}
+		if err == nil {
 			return nil // data stored in dst.DutchV2OrderEntity, return on the first match
 		} else {
 			dst.DutchV2OrderEntity = nil
@@ -101,6 +111,9 @@ func (dst *GetOrdersResponseOrdersInner) UnmarshalJSON(data []byte) error {
 	if jsonDict["type"] == "Dutch_V3" {
 		// try to unmarshal JSON data into DutchV3OrderEntity
 		err = json.Unmarshal(data, &dst.DutchV3OrderEntity)
+		if err == nil {
+			err = validator.Validate(dst.DutchV3OrderEntity)
+		}
 		if err == nil {
 			return nil // data stored in dst.DutchV3OrderEntity, return on the first match
 		} else {
@@ -114,6 +127,9 @@ func (dst *GetOrdersResponseOrdersInner) UnmarshalJSON(data []byte) error {
 		// try to unmarshal JSON data into DutchOrderEntity
 		err = json.Unmarshal(data, &dst.DutchOrderEntity)
 		if err == nil {
+			err = validator.Validate(dst.DutchOrderEntity)
+		}
+		if err == nil {
 			return nil // data stored in dst.DutchOrderEntity, return on the first match
 		} else {
 			dst.DutchOrderEntity = nil
@@ -125,6 +141,9 @@ func (dst *GetOrdersResponseOrdersInner) UnmarshalJSON(data []byte) error {
 	if jsonDict["type"] == "Priority" {
 		// try to unmarshal JSON data into PriorityOrderEntity
 		err = json.Unmarshal(data, &dst.PriorityOrderEntity)
+		if err == nil {
+			err = validator.Validate(dst.PriorityOrderEntity)
+		}
 		if err == nil {
 			return nil // data stored in dst.PriorityOrderEntity, return on the first match
 		} else {
