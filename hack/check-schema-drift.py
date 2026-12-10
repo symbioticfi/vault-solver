@@ -37,10 +37,12 @@ GQLFETCH = "github.com/suessflorian/gqlfetch/gqlfetch@v0.7.0"
 DISCOVER_GLOBS = ("openapi/*", "api/graphql/*/schema.graphql")
 MAX_DIFF_LINES = 200
 TIMEOUT = 90
-# Fetch modes whose live body is an HTML page; the named hack/ script turns it into the vendored form.
+# Fetch modes whose live body is a documentation page; the named hack/ script turns it into the vendored form.
 EXTRACTORS = {
     "scalar-html": "scalar-openapi-extract.py",
     "docusaurus-html": "docusaurus-article-extract.py",
+    "mintlify-markdown": "mintlify-openapi-extract.py",
+    "kyberswap-html": "kyberswap-openapi-extract.py",
 }
 
 

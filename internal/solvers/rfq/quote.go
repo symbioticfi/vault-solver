@@ -17,6 +17,7 @@ import (
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	liquidgreedy "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies/greedy"
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/settlementroute"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
@@ -31,6 +32,7 @@ type quoteRouteResolver func(venue, rwa, asset common.Address, assetDecimals int
 // synchronized, and its optional configured route slice is published atomically once.
 type quoteService struct {
 	resolveRoute  quoteRouteResolver
+	routing       settlementRouting
 	pairRoutes    atomic.Pointer[[]liquidlane.Route] // immutable configured adapter directions, optional background observation only
 	chainID       int64
 	tokenMetadata *chain.Decimals
@@ -158,6 +160,13 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 			fmt.Sprintf("amount in %s is below configured minimum %s", parsed.req.Amount, minIn)), nil
 	}
 	req, inv := parsed.req, qs.whitelist.filter(parsed.inv)
+	final := req.TokenOut
+	settlement, composed := settlementToken(qs.routing, req.TokenIn, final)
+	if !composed && parsed.terms != (settlementroute.Terms{}) {
+		return declineQuote(ctx, q.QuoteID, quoteDecisionNotQuotable, "slippage controls require a composed route",
+			fmt.Sprintf("pair %s -> %s has no configured settlement conversion", req.TokenIn.Hex(), final.Hex())), nil
+	}
+	req.TokenOut = settlement
 	if len(inv) == 0 {
 		return declineQuote(ctx, q.QuoteID, quoteDecisionNoCandidates, "no whitelisted adapters",
 			fmt.Sprintf("none of %d resolved inventories uses a whitelisted adapter", len(parsed.inv))), nil
@@ -183,7 +192,7 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 	// This is not a promise that the requested amount/strategy can be quoted.
 	knownDirection = true
 	input := newQuoteInput(qs.chainID, qs.executor, req, candidates, nil, requireSingleRoute, qs.now())
-	input.RequireFullCoverage = qs.requireFullCoverage
+	input.RequireFullCoverage = qs.requireFullCoverage || composed
 	out, err := qs.decideQuote(ctx, input)
 	if err != nil {
 		return quoteDecision{outcome: quoteDecisionError}, errors.Errorf("quote: strategy: %w", err)
@@ -197,21 +206,47 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 		return quoteDecision{outcome: quoteDecisionError}, errors.Errorf("quote: strategy: %w", err)
 	}
 	traceAdapter(ctx, plan.Legs)
+	amountOut := out.QuotedAmountOut
+	var estimatedAmountOut string
+	var slippageTolerance *float64
+	if composed {
+		routes, err := qs.routing.Quotes(ctx, settlement, final, amountOut, parsed.terms)
+		if err != nil {
+			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "no executable settlement conversion", err.Error()), nil
+		}
+		provider := qs.routing.Provider()
+		if len(routes) == 0 {
+			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "no executable settlement conversion",
+				fmt.Sprintf("%s returned no executable route for %s -> %s with input %s", provider, settlement.Hex(), final.Hex(), amountOut)), nil
+		}
+		route := routes[0]
+		if required := parsed.terms.Minimum; required != nil && route.Minimum.Cmp(required) < 0 {
+			return declineQuote(ctx, q.QuoteID, quoteDecisionStrategyDeclined, "settlement conversion below signed minimum",
+				fmt.Sprintf("%s route minimum %s is below required signed %s output %s", provider, route.Minimum, final.Hex(), required)), nil
+		}
+		observability.Log(ctx).V(1).Info("selected atomic conversion quote", "provider", provider, "exchange", route.Exchange, "quoteId", q.QuoteID,
+			"settlementToken", settlement.Hex(), "settlementAmount", amountOut.String(), "minimumAmountOut", route.Minimum.String())
+		amountOut = route.Minimum
+		estimatedAmountOut = route.EstimatedAmountOut
+		slippageTolerance = &route.SlippageTolerance
+	}
 	if !qs.canQuote() {
 		return declineQuote(ctx, q.QuoteID, quoteDecisionLaneUnavailable, "transaction nonce lane no longer available",
 			"transaction nonce lane stopped being ready during planning"), nil
 	}
 
 	response := &quoteResponse{
-		ChainID:   qs.chainID,
-		AmountIn:  req.Amount.String(),
-		AmountOut: out.QuotedAmountOut.String(),
-		Filler:    lowerAddr(qs.executor),
-		RequestID: q.RequestID,
-		Swapper:   lowerAddr(common.HexToAddress(q.Swapper)), // backend payloads use lowercase addresses
-		TokenIn:   lowerAddr(req.TokenIn),
-		TokenOut:  lowerAddr(req.TokenOut),
-		QuoteID:   q.QuoteID,
+		ChainID:            qs.chainID,
+		AmountIn:           req.Amount.String(),
+		AmountOut:          amountOut.String(),
+		Filler:             lowerAddr(qs.executor),
+		RequestID:          q.RequestID,
+		Swapper:            lowerAddr(common.HexToAddress(q.Swapper)), // backend payloads use lowercase addresses
+		TokenIn:            lowerAddr(req.TokenIn),
+		TokenOut:           lowerAddr(final),
+		QuoteID:            q.QuoteID,
+		EstimatedAmountOut: estimatedAmountOut,
+		SlippageTolerance:  slippageTolerance,
 	}
 	return quoteDecision{
 		response: response,

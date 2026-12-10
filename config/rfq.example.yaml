@@ -72,6 +72,27 @@ solvers:
       #              adapter; `adapters` is optional (extra permissioned recovery inventory).
       solverMode: external
 
+      # Optional atomic ERC-20 destination routing. This example is for the hosted KPK native
+      # Executor (0x62A619CFFCcd9fFa4D5748d32b5033c375Df895E) in internal mode with the default
+      # strategy. Enable the same triple on the backend for this solver.
+      # Change quoteTimeoutMs above to 3000 when enabling it. Coordinate with the backend
+      # RFQ_SOLVER_TIMEOUT_MS (e.g. 3500) and use an auction budget that covers that timeout.
+      # kyberSwapRouting:
+      #   url: https://api.kyberswap.com/swap
+      #   apiKeyEnv: KYBERSWAP_API_KEY # only the variable name belongs in YAML
+      #   clientId: symbiotic
+      #   router: "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5" # MetaAggregationRouterV2
+      #   swapExecutor: "0x8F10B468b06c6FD214B65F87778827F7D113f996" # AggregationExecutorProxy
+      #   timeoutMs: 2500
+      #   routeTtlMs: 30000
+      #   pairs:
+      #     - tokenIn: "0x238a700eD6165261Cf8b2e544ba797BC11e466Ba" # mF-ONE
+      #       settlementToken: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" # USDC
+      #       tokenOut: "0xdAC17F958D2ee523a2206206994597C13D831ec7" # USDT
+      #       autoSlippageBps: 5 # KyberSwap recommendation for stablecoin pairs
+      # For local fork tests use https://aggregator-api.kyberswap.com and omit apiKeyEnv.
+      # Use lifiRouting in place of kyberSwapRouting to roll back to LI.FI.
+
       # tokensToQuote scopes which input tokens the filler will quote, evaluated against
       # permissionedTokens. Values: "all" (default) | "permissioned" (only tokens in the list below) |
       # "permissionless" (only tokens NOT in the list). Often set per instance via env.

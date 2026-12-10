@@ -71,6 +71,8 @@ type executionService struct {
 	reader            fillReader
 	strategy          types.Strategy
 	strategyName      string // registry key, reported as the strategy.name span attribute
+	routing           settlementRouting
+	simulateFill      func(context.Context, []byte) error
 	txm               txSender
 	metrics           *rfqMetrics
 	orderPollObserver *observability.OperationObserver
@@ -425,11 +427,11 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 	}
 	traceAdapter(ctx, selected.Legs)
 
-	calldata, discountValidUntil, ok := e.buildFillCalldata(ctx, orderID, exec, order, selected, chainTime)
+	fill, ok := e.buildFillCalldata(ctx, orderID, exec, order, selected, chainTime)
 	if !ok {
 		return
 	}
-	deadline := rfqFillDeadline(orderDeadline, discountValidUntil)
+	deadline := rfqFillDeadline(orderDeadline, fill.discountValidUntil)
 	submissionDeadline, ok := liquidlane.SubmissionDeadline(deadline, chainTime, chainObservedAt, e.now())
 	if !ok {
 		source := "order deadline"
@@ -443,6 +445,16 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 		return
 	}
 
+	if !fill.routeValidUntil.IsZero() {
+		if !e.now().Before(fill.routeValidUntil) {
+			logConversionRetry(ctx, errors.Errorf("%s route expired at %s before submission", e.routing.Provider(), formatTime(fill.routeValidUntil)))
+			return
+		}
+		if fill.routeValidUntil.Before(submissionDeadline) {
+			submissionDeadline = fill.routeValidUntil
+		}
+	}
+
 	var observeReceipt func(context.Context, txmanager.Result)
 	if e.metrics != nil {
 		var observePair func(context.Context, txmanager.Result)
@@ -453,7 +465,7 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 	}
 	res, sendErr := e.sendFill(ctx, txmanager.Request{
 		Solver: Name,
-		To:     e.executor, Data: calldata, Deadline: submissionDeadline, Label: "rfq-fill",
+		To:     e.executor, Data: fill.calldata, Deadline: submissionDeadline, Label: "rfq-fill",
 		Obsolete:       e.orderObsolete(orderID),
 		ObserveReceipt: observeReceipt,
 		RevertDecoder:  revertDecoder,
@@ -598,6 +610,12 @@ func (e *executionService) boundByOrderDeadline(
 	}
 }
 
+type fillCalldata struct {
+	calldata           []byte
+	discountValidUntil time.Time
+	routeValidUntil    time.Time
+}
+
 // buildFillCalldata resolves the plan's discount legs and encodes the Executor fill. It reports
 // whether submission may proceed, having already recorded the order outcome when it may not.
 func (e *executionService) buildFillCalldata(
@@ -607,7 +625,7 @@ func (e *executionService) buildFillCalldata(
 	order executor.IReactorOrder,
 	selected *fillPlan,
 	chainTime time.Time,
-) (calldata []byte, discountValidUntil time.Time, ok bool) {
+) (fillCalldata, bool) {
 	// buildCtx is the stage; ctx stays the order span, so a terminal skip is declined there rather
 	// than on a stage span this function has already ended.
 	buildCtx, end := tracer.Start(ctx, "rfq.order.build")
@@ -624,20 +642,32 @@ func (e *executionService) buildFillCalldata(
 		if errors.Is(err, errDiscountAdapterMismatch) || errors.Is(err, errDiscountsDisabled) {
 			e.fail(ctx, orderID, err.Error())
 			err = nil // failing closed on a backend-side swap is an expected skip, not a stage error
-			return nil, time.Time{}, false
+			return fillCalldata{}, false
 		}
 		// A discount resolve is a live backend call; treat its failure as transient (leave the order
 		// in submitting and retry next cycle) rather than terminal. Once the order is no longer open
 		// the executable lookup returns nil and reconciliation marks it expired/filled.
 		backendErrorLogger(observability.Log(ctx), err).Error(err, "resolve discounts (will retry)")
-		return nil, time.Time{}, false
+		return fillCalldata{}, false
 	}
-	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps)
-	if err != nil {
+	encode := func(calls []executorCall) ([]byte, error) {
+		return encodeFill(order, exec.signature, swaps, discountSwaps, calls...)
+	}
+	var calldata []byte
+	var routeValidUntil time.Time
+	if settlement, composed := settlementToken(e.routing, order.Request.TokenIn, order.Outputs[0].Token); composed {
+		calldata, routeValidUntil, err = e.fillConversion(buildCtx, order, selected, settlement, encode)
+		if err != nil {
+			logConversionRetry(ctx, err)
+			err = nil // a fresh route can still satisfy the signed terms on a later poll
+			return fillCalldata{}, false
+		}
+	} else if calldata, err = encode(nil); err != nil {
 		e.fail(ctx, orderID, "encode fill: "+err.Error())
-		return nil, time.Time{}, false
+		return fillCalldata{}, false
 	}
-	return calldata, discountValidUntil, true
+
+	return fillCalldata{calldata: calldata, discountValidUntil: discountValidUntil, routeValidUntil: routeValidUntil}, true
 }
 
 // sendFill submits the fill as the rfq.order.submit stage and reports the transaction on both that
@@ -825,9 +855,10 @@ func (e *executionService) buildFillPlan(
 		inv = append(inv, discounted...)
 	}
 	summary.inventory = len(inv)
+	settlement, composed := settlementToken(e.routing, order.Request.TokenIn, outputToken)
 	req := strategyRequest{
 		RequestID: exec.quoteID, QuoteID: exec.quoteID,
-		TokenIn: order.Request.TokenIn, TokenOut: outputToken, Amount: order.Request.AmountIn,
+		TokenIn: order.Request.TokenIn, TokenOut: settlement, Amount: order.Request.AmountIn,
 	}
 	requireSingleRoute := e.tokenPolicy.RequiresSingleRoute(req.TokenIn)
 	var candidates []liquidlane.QuoteCandidate
@@ -838,8 +869,14 @@ func (e *executionService) buildFillPlan(
 		}
 	}
 	summary.candidates = len(candidates)
-	exec.pairInScope = e.observeAwardPair(ctx, orderID, req, required, candidates)
+	award := req
+	award.TokenOut = outputToken
+	exec.pairInScope = e.observeAwardPair(ctx, orderID, award, required, candidates)
+	if composed {
+		required = nil // the signed amount is denominated in the final asset
+	}
 	input := newFillInput(e.chainID, e.executor, req, candidates, required, requireSingleRoute, e.now())
+	input.RequireFullCoverage = composed
 	plan, err = e.strategy.BuildFillPlan(ctx, input)
 	if err == nil && plan == nil {
 		err = errors.New("strategy returned no plan and no reason")
@@ -868,11 +905,12 @@ func (e *executionService) observeAwardPair(ctx context.Context, orderID string,
 		req.Amount == nil || req.Amount.Sign() <= 0 || required == nil || required.Sign() <= 0 || !e.tokenPolicy.Allows(req.TokenIn) {
 		return false
 	}
+	settlement, composed := settlementToken(e.routing, req.TokenIn, req.TokenOut)
 	var route *liquidlane.Route
 	for i := range candidates {
 		candidate := &candidates[i].Route
-		if candidate.TokenIn != req.TokenIn || candidate.TokenOut != req.TokenOut ||
-			candidate.ID != liquidlane.NewRouteID(e.chainID, candidate.Adapter, req.TokenIn, req.TokenOut) {
+		if candidate.TokenIn != req.TokenIn || candidate.TokenOut != settlement ||
+			candidate.ID != liquidlane.NewRouteID(e.chainID, candidate.Adapter, req.TokenIn, settlement) {
 			continue
 		}
 		if route != nil && (route.TokenInDecimals != candidate.TokenInDecimals || route.TokenOutDecimals != candidate.TokenOutDecimals) {
@@ -894,14 +932,14 @@ func (e *executionService) observeAwardPair(ctx context.Context, orderID string,
 	var metadata []any
 	fields := e.tokenMetadata.PairLogFields(req.TokenIn, req.TokenOut)
 	for i := 0; i < len(fields); i += 2 {
-		if fields[i] != "tokenInDecimals" && fields[i] != "tokenOutDecimals" {
+		if fields[i] != "tokenInDecimals" && (composed || fields[i] != "tokenOutDecimals") {
 			metadata = append(metadata, fields[i], fields[i+1])
 		}
 	}
 	if route.TokenInDecimals >= 0 && route.TokenInDecimals <= 255 {
 		metadata = append(metadata, "tokenInDecimals", route.TokenInDecimals)
 	}
-	if route.TokenOutDecimals >= 0 && route.TokenOutDecimals <= 255 {
+	if !composed && route.TokenOutDecimals >= 0 && route.TokenOutDecimals <= 255 {
 		metadata = append(metadata, "tokenOutDecimals", route.TokenOutDecimals)
 	}
 	observability.Log(ctx).WithValues(metadata...).Info("quote award pair verified",

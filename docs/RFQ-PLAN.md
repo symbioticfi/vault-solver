@@ -444,6 +444,68 @@ list serves two purposes:
 
 ---
 
+### Composed ERC-20 destinations
+
+The Ethereum native internal RFQ solver can opt in through `kyberSwapRouting`,
+or select `lifiRouting` for a rollback. The solver accepts one provider per
+deployment and uses that provider in both quote and fill paths. The backend
+supplies adapter inventory in its collateral units and retains the requested
+destination as the quote's `tokenOut`. The configured triple selects the
+collateral. The native strategy prices and reserves it with full input coverage
+and an unchanged adapter or discount leg. The solver returns the executable
+route floor as the final-token bid in `amountOut`, its validated final-token
+estimate in `estimatedAmountOut`, and the numeric percent as `slippageTolerance`.
+Ranking and signing use the bid. Public quotes list the estimated `amount`,
+signed `minAmount`, and share in `bps` for each paid recipient in
+`aggregatedOutputs`. Public quote requests can specify `outputs[].portionBps`
+with up to two decimal places. The backend allocates these shares in whole
+base units and returns the remainder to the primary recipient. Direct quotes use
+the signed minimum as the estimate. Composed quotes also report
+`slippageTolerance`. The backend passes optional
+`maxSlippageBps` for initial manual quotes or `minimumAmountOut` when refreshing
+a composed quote for order creation. The latter is the sum of the originally
+signed final-token outputs.
+
+KyberSwap's same-chain API queries `/ethereum/api/v1/routes` and sends its
+opaque route summary to `/ethereum/api/v1/route/build` with the Executor as
+sender and recipient. The requests share a context timeout and use the configured
+client ID and gateway key. Pass explicit slippage in basis points on every
+build, including zero. KyberSwap initial quotes use the user's manual setting
+or the pair's `autoSlippageBps`, with 5 bps for USDC → USDT in the example.
+Requotes and fills with a signed minimum cap the build tolerance at the price
+movement the fresh estimate permits and at 500 bps. The solver validates the
+estimate and executable minimum in the pinned MetaAggregationRouterV2
+calldata, along with the configured call target, exact ERC-20 input, output
+token, recipient and settlement assumptions.
+
+LI.FI uses one bounded parallel `/v1/quote` request per configured exchange.
+It validates the tool, call target, spender, selector, route-wide slippage
+commitment, token amounts and recipient before comparing each atomic floor.
+LI.FI Auto omits `slippage` and caps the returned commitment at 500 bps.
+Manual quotes send the explicit limit and validate the returned commitment
+against it. With a signed minimum, exchange quotes must clear that minimum.
+The highest valid minimum wins and ties follow configuration order. A timeout
+or invalid route eliminates its exchange. When several routes clear the signed
+output, simulate the complete Executor call from the solver signer in rank
+order and advance to the next route when preflight fails.
+
+Before filling, resolve fresh Liquid Lane legs and obtain calldata for their
+planned payout against the signed minimum. The signed protocol and swapper
+terms preserve the final asset, recipient, minimum and deadline. The native
+Executor first runs the adapter swaps. It grants the router exact settlement
+allowance, executes the route and clears the allowance. The Reactor transfers the
+required final output after the callback. The transaction manager estimates gas
+over the complete fill and is the only sender. Its submission window is bounded
+by the earliest of the order deadline, discount expiry and local route TTL.
+Route preparation failure retries while the award remains open. A market move
+can leave the new route below the signed floor even when Liquid Lane has
+settlement capacity. Mined failures use the standard reconciliation and bounded
+retry rules.
+
+The Reactor needs prior ERC-20 approval from the swapper. The first configured
+pair uses the hosted KPK native solver's mF-ONE → USDC inventory and routes to
+USDT. Enabling it requires matching backend and solver configuration.
+
 ## 4. Build phases
 
 All phases below are committed scope. Phasing is about sequencing and reviewable increments, not
@@ -537,6 +599,9 @@ refresh uses (`paused`, `getMaxAssets`, `getMaxRate`) — each adapter's `vault`
 
 ## 5. Open items / prerequisites
 
+- **KyberSwap composed rollout** — provision `KYBERSWAP_API_KEY` for the gateway,
+  configure the hosted KPK native solver and enable the matching backend triple
+  after the UI and backend support the composed quote estimate and slippage.
 - **Pareto AA_FalconXUSDC activation** — the token-agnostic RFQ implementation supports the
   18-decimal mainnet tranche `0xC26A6Fa2C37b38E549a4a1807543801Db684f99C` through the existing
   permissioned, single-route path. The bounded Symbiotic `ParetoOracle`

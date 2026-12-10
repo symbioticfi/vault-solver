@@ -32,8 +32,8 @@
       "fetch": "json",
       "url": "https://swap.symbiotic.fi/api/v1/openapi.json",
       "expectedDrift": {
-        "reason": "The solver uses the public quote and order contracts. Re-vendor the public publish and solver-discounts schemas from the live URL after rfq-backend promotion, then drop this entry.",
-        "liveDigest": "sha256:3f5af705643f96680a5d8672584d1edc639426e67883297efaef9781a9779f01"
+        "reason": "Vendored from the backend branch that adds per-recipient estimated output, signed minimum, and fractional basis-point portions to public quotes and slippage fields to composed quotes. Re-vendor the public schema after rfq-backend promotion, then drop this entry.",
+        "liveDigest": "sha256:14bdf72d8236e54b95d1babec2926eb9a12d5f43cb622598d8fa2329331f0875"
       },
       "refresh": "make refresh-rfq-openapi && make refresh-rfq-client",
       "note": "Discount listing/resolution is NOT here \u2014 it lives on the internal surface (entry below). Generation passes `--type-mappings null=interface{}` because this spec has a property whose whole schema is `{type: null}`, which openapi-generator otherwise renders as the uncompilable Go type `nil`."
@@ -59,6 +59,24 @@
       "url": "https://order-dev.li.fi/docs",
       "refresh": "make refresh-lifi-openapi && make refresh-lifi-client",
       "note": "Served inline in a Scalar HTML docs page; extracted by hack/scalar-openapi-extract.py."
+    },
+    {
+      "name": "LI.FI routing quote (OpenAPI)",
+      "vendored": "openapi/lifi-routing.openapi.yaml",
+      "mode": "auto",
+      "fetch": "mintlify-markdown",
+      "url": "https://docs.li.fi/api-reference/get-a-quote-for-a-token-transfer.md",
+      "refresh": "make refresh-lifi-routing-openapi && make refresh-lifi-routing-client",
+      "note": "The upstream endpoint page embeds a standalone OpenAPI document for GET /v1/quote."
+    },
+    {
+      "name": "KyberSwap EVM swap (OpenAPI)",
+      "vendored": "openapi/kyberswap.openapi.yaml",
+      "mode": "auto",
+      "fetch": "kyberswap-html",
+      "url": "https://docs.kyberswap.com/developer-guide/aggregator-api/aggregator-api-specification/evm-swaps",
+      "refresh": "make refresh-kyberswap-openapi && make refresh-kyberswap-client",
+      "note": "Fetches the full OpenAPI attachment linked from the stable EVM swap docs. GET /routes returns an opaque routeSummary that POST /route/build must receive unchanged."
     },
     {
       "name": "UniswapX order pool (OpenAPI)",

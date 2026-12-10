@@ -229,6 +229,30 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Error",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -816,6 +840,147 @@
         }
       }
     },
+    "/api/v1/discounts": {
+      "post": {
+        "tags": [
+          "RFQ"
+        ],
+        "summary": "Get solver redemption discounts",
+        "description": "Requests preview quotes to redeem exactly 100 whole input tokens into the configured output token. Returns each responding solver's discount from the configured oracle value, in parts per million (1000000 = 100%). Negative values mean a premium. Reuses liquidity eligibility and filters, with solverId taking precedence over solverIds. Results are sorted by liquidity descending, not by discount. Solvers that cannot quote this size, time out or return invalid quotes are omitted. No eligible quotes returns 200 with solvers=[]. A token with eligible liquidity but no configured oracle returns 400. Does not create orderable quotes or require a wallet signature.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SolverDiscountsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SolverDiscountsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Error",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Error",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/liquidity": {
       "post": {
         "tags": [
@@ -1055,7 +1220,7 @@
         "tags": [
           "RFQ"
         ],
-        "description": "Publish a signed discount. A signed request with deadline=0 instead cancels (deletes) the discount currently stored for the (adapter, tokenToRedeem) pair; the signer must still produce a valid signature and be authorized for the adapter. Cancellation is backend-only — it stops the discount being served but does not retract the signed object on-chain.",
+        "description": "Publish a signed discount or atomically replace the live connector offers with an ordered set of signed discounts. A signed request with deadline=0 instead cancels (deletes) the offers currently stored for the (adapter, tokenToRedeem) pair; the signer must still produce a valid signature and be authorized for the adapter. Cancellation is backend-only — it stops the discount being served but does not retract the signed object on-chain.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2559,14 +2724,47 @@
                           },
                           "amount": {
                             "type": "string",
-                            "pattern": "^\\d+$"
+                            "allOf": [
+                              {
+                                "pattern": "^\\d+$"
+                              },
+                              {
+                                "pattern": "^[1-9][0-9]*$"
+                              }
+                            ],
+                            "description": "Positive estimated output for this recipient in token base units."
+                          },
+                          "recipient": {
+                            "description": "Wallet receiving this output. Defaults to the swapper if omitted.",
+                            "type": "string",
+                            "pattern": "^0x[a-fA-F0-9]{40}$"
+                          },
+                          "bps": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 10000,
+                            "multipleOf": 0.01,
+                            "description": "Share of the gross output in basis points, with up to two decimal places."
+                          },
+                          "minAmount": {
+                            "type": "string",
+                            "pattern": "^\\d+$",
+                            "description": "Minimum signed output for this recipient in token base units."
                           }
                         },
                         "required": [
                           "token",
-                          "amount"
+                          "amount",
+                          "bps",
+                          "minAmount"
                         ]
                       }
+                    },
+                    "slippageTolerance": {
+                      "description": "Slippage tolerance in percent for a composed quote.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 5
                     },
                     "orderInfo": {
                       "type": "object",
@@ -2597,9 +2795,11 @@
                                 "pattern": "^\\d+$"
                               },
                               "portionBps": {
-                                "type": "integer",
+                                "type": "number",
                                 "minimum": 0,
-                                "maximum": 10000
+                                "maximum": 10000,
+                                "multipleOf": 0.01,
+                                "description": "Share of the gross output in basis points, with up to two decimal places."
                               }
                             },
                             "required": [
@@ -2716,7 +2916,10 @@
                   "aggregatedOutputs": [
                     {
                       "token": "0x2222222222222222222222222222222222222222",
-                      "amount": "1100"
+                      "amount": "1100",
+                      "recipient": "0x3333333333333333333333333333333333333333",
+                      "bps": 10000,
+                      "minAmount": "1100"
                     }
                   ],
                   "orderInfo": {
@@ -2854,6 +3057,69 @@
           "signature": {
             "type": "string",
             "pattern": "^0x(?:[a-fA-F0-9]{2})+$"
+          },
+          "additionalDiscounts": {
+            "description": "Remaining signed connector discounts in ascending oracle range order.",
+            "minItems": 1,
+            "maxItems": 65534,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "discount": {
+                  "type": "object",
+                  "properties": {
+                    "adapter": {
+                      "type": "string",
+                      "pattern": "^0x[a-fA-F0-9]{40}$"
+                    },
+                    "tokenToRedeem": {
+                      "type": "string",
+                      "pattern": "^0x[a-fA-F0-9]{40}$"
+                    },
+                    "discount": {
+                      "type": "string",
+                      "pattern": "^\\d+$"
+                    },
+                    "signer": {
+                      "type": "string",
+                      "pattern": "^0x[a-fA-F0-9]{40}$"
+                    },
+                    "protocol": {
+                      "type": "string",
+                      "pattern": "^0x[a-fA-F0-9]{40}$"
+                    },
+                    "nonce": {
+                      "type": "string",
+                      "pattern": "^\\d+$",
+                      "description": "Base-10 uint256 string from 0 through 115792089237316195423570985008687907853269984665640564039457584007913129639935; leading zeroes are accepted."
+                    },
+                    "deadline": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 281474976710655
+                    }
+                  },
+                  "required": [
+                    "adapter",
+                    "tokenToRedeem",
+                    "discount",
+                    "signer",
+                    "protocol",
+                    "nonce",
+                    "deadline"
+                  ]
+                },
+                "signature": {
+                  "type": "string",
+                  "pattern": "^0x(?:[a-fA-F0-9]{2})+$"
+                }
+              },
+              "required": [
+                "discount",
+                "signature"
+              ]
+            }
           }
         },
         "required": [
@@ -2926,6 +3192,17 @@
               "minLength": 1
             }
           },
+          "autoSlippage": {
+            "description": "Use provider-selected slippage for a composed quote. Omit slippageTolerance.",
+            "type": "string",
+            "const": "DEFAULT"
+          },
+          "slippageTolerance": {
+            "description": "Manual slippage tolerance in percent, with at most two decimal places. For composed quotes only. Omit autoSlippage.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5
+          },
           "outputs": {
             "minItems": 1,
             "maxItems": 50,
@@ -2942,9 +3219,11 @@
                   "pattern": "^0x[a-fA-F0-9]{40}$"
                 },
                 "portionBps": {
-                  "type": "integer",
+                  "type": "number",
                   "minimum": 0,
-                  "maximum": 10000
+                  "maximum": 10000,
+                  "multipleOf": 0.01,
+                  "description": "Share of the gross output in basis points, with up to two decimal places."
                 }
               },
               "required": [
@@ -3020,6 +3299,133 @@
           "logIndex",
           "queries",
           "steps"
+        ]
+      },
+      "SolverDiscountsRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "tokenIn": {
+            "type": "string",
+            "pattern": "^0x[a-fA-F0-9]{40}$"
+          },
+          "solverId": {
+            "description": "Restricts the returned discounts to this configured solver. Takes precedence over solverIds.",
+            "type": "string",
+            "minLength": 1
+          },
+          "solverIds": {
+            "description": "Restricts the returned discounts to these configured solver ids. Used only when solverId is omitted.",
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "tokenIn"
+        ]
+      },
+      "SolverDiscountsResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "tokenIn": {
+            "type": "string",
+            "pattern": "^0x[a-fA-F0-9]{40}$"
+          },
+          "tokenOut": {
+            "type": "string",
+            "pattern": "^0x[a-fA-F0-9]{40}$"
+          },
+          "tokenInInfo": {
+            "type": "object",
+            "properties": {
+              "address": {
+                "type": "string",
+                "pattern": "^0x[a-fA-F0-9]{40}$"
+              },
+              "symbol": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "decimals": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "required": [
+              "address",
+              "symbol",
+              "name",
+              "decimals"
+            ]
+          },
+          "tokenOutInfo": {
+            "type": "object",
+            "properties": {
+              "address": {
+                "type": "string",
+                "pattern": "^0x[a-fA-F0-9]{40}$"
+              },
+              "symbol": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "decimals": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "required": [
+              "address",
+              "symbol",
+              "name",
+              "decimals"
+            ]
+          },
+          "solvers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "solverId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "discount": {
+                  "type": "string",
+                  "pattern": "^-?\\d+$",
+                  "description": "Discount from oracle value for a quote to redeem 100 whole input tokens, in parts per million (1000000 = 100%). Truncated toward zero. Negative means a premium above oracle value."
+                }
+              },
+              "required": [
+                "solverId",
+                "discount"
+              ]
+            },
+            "description": "Eligible solvers with positive liquidity that quoted the 100-token redemption, sorted by liquidity descending."
+          }
+        },
+        "required": [
+          "tokenIn",
+          "tokenOut",
+          "tokenInInfo",
+          "tokenOutInfo",
+          "solvers"
         ]
       },
       "SolverLogo": {

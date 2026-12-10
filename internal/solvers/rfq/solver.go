@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
 	"github.com/go-logr/logr"
@@ -17,6 +18,8 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	merklerfq "github.com/symbioticfi/vault-solver/internal/solvers/merkle/rfq"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/kyberroute"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"gopkg.in/yaml.v3"
 
@@ -84,6 +87,22 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	quotes, exec := buildServices(
 		cfg, chainID, st, rdr, deps.TxManager, deps.TxManager.Available, quoteStrategy, log,
 	)
+	routing, timeout, err := configuredRouting(cfg, chainID)
+	if err != nil {
+		return nil, err
+	}
+	if routing != nil {
+		quotes.routing, exec.routing = routing, routing
+		if !cfg.QuoteOnly {
+			from := deps.Signer.Address()
+			exec.simulateFill = func(ctx context.Context, data []byte) error {
+				ctx, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
+				_, err := deps.Chain.CallContract(ctx, ethereum.CallMsg{From: from, To: &cfg.Executor, Data: data}, nil)
+				return revertDecoder.Explain(err)
+			}
+		}
+	}
 	quotes.resolveRoute = rdr.cachedQuoteRoute
 	exec.metrics = metrics
 	if metrics != nil {
@@ -126,6 +145,24 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		log:         log,
 		reportFatal: deps.ReportFatal,
 	}, nil
+}
+
+func configuredRouting(cfg *Config, chainID int64) (settlementRouting, time.Duration, error) {
+	if cfg.KyberSwapRouting != nil {
+		routing, err := kyberroute.New(cfg.KyberSwapRouting, cfg.Executor, chainID)
+		if err != nil {
+			return nil, 0, errors.Errorf("rfq kyberSwapRouting: %w", err)
+		}
+		return routing, time.Duration(cfg.KyberSwapRouting.TimeoutMS) * time.Millisecond, nil
+	}
+	if cfg.LIFIRouting != nil {
+		routing, err := lifiroute.New(cfg.LIFIRouting, cfg.Executor, chainID)
+		if err != nil {
+			return nil, 0, errors.Errorf("rfq lifiRouting: %w", err)
+		}
+		return routing, time.Duration(cfg.LIFIRouting.TimeoutMS) * time.Millisecond, nil
+	}
+	return nil, 0, nil
 }
 
 // buildServices wires the quote and execution services from the parsed config and shared deps.
