@@ -34,6 +34,12 @@ type mintMarket struct {
 	Asset, UnderlyingAsset, Policy common.Address
 	Principal, Yield               recipes.Value
 	RequestInput                   uint
+	MintStep                       uint
+	MaxPrincipal                   *big.Int
+	// Requests are the requests of the auctions discovery found for this pair.
+	Requests map[common.Address]bool
+	// Unserved marks a pair the committed recipe can no longer mint.
+	Unserved bool
 }
 
 func (m mintMarket) inputs() []uint {
@@ -60,6 +66,45 @@ func instructionType(name string) abi.Type {
 		panic(err)
 	}
 	return t
+}
+
+// valueCap returns the smallest literal upper bound for the given recipe operand.
+func valueCap(recipe recipes.Recipe, source uint8, index uint64) *big.Int {
+	var smallest *big.Int
+	for _, step := range recipe.Steps {
+		value := literalUpperBound(step)
+		if value == nil || step[5] != source {
+			continue
+		}
+		if operand := new(big.Int).SetBytes(step[6:33]); !operand.IsUint64() || operand.Uint64() != index {
+			continue
+		}
+		if smallest == nil || value.Cmp(smallest) < 0 {
+			smallest = value
+		}
+	}
+	return smallest
+}
+
+// A comparison encodes an opcode followed by two 32-byte operands.
+func literalUpperBound(step []byte) *big.Int {
+	if len(step) != 65 || step[0] != recipes.LessOrEqual || step[37] != recipes.Literal {
+		return nil
+	}
+	return new(big.Int).SetBytes(step[38:65])
+}
+
+// Without the permission tree, an input or result bound below uint128 max could
+// be a tighter cap on the principal. Only the mint leaf identifies its binding.
+func mayCapMintPrincipal(recipe recipes.Recipe) bool {
+	maximum := mintPrincipalCeiling()
+	for _, step := range recipe.Steps {
+		bound := literalUpperBound(step)
+		if bound != nil && (step[5] == recipes.Input || step[5] == recipes.Result) && bound.Cmp(maximum) < 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // inspect extracts the funding pair and runtime inputs; guard policy belongs to
@@ -105,6 +150,10 @@ func inspect(snapshot provider.Snapshot, recipe recipes.Recipe, tree *recipes.Tr
 				return nil, errors.New("3f mint requires a request input")
 			}
 			market.RequestInput = uint(request.Value.Uint64())
+			market.MintStep = slot.StepIndex
+			if market.Principal.Value.IsUint64() {
+				market.MaxPrincipal = valueCap(recipe, market.Principal.Source, market.Principal.Value.Uint64())
+			}
 			markets = append(markets, market)
 		}
 	}

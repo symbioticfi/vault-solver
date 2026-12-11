@@ -58,6 +58,8 @@ type AuctionSnapshot struct {
 	// RateBasisSeconds is 3F's rateBasisSeconds: a year for auctions created after the APR switch, the
 	// settlement delay for ones created before it, 0 when the API response predates the switch.
 	RateBasisSeconds int64
+	// SolveStart is when 3F starts solving the auction, the zero time when the API gives none.
+	SolveStart time.Time
 }
 
 // LiveOffer is one offer the solver already holds through an adapter on an auction. The strategy uses
@@ -75,6 +77,9 @@ type LiveOffer struct {
 
 type OfferOutput struct {
 	Offers []OfferExecution
+	// Cancels withdraws open offers that can hold nothing any more. Their principal stays committed
+	// for the pass: it is free only once the next listing shows them cancelled.
+	Cancels []OfferCancel
 	// Skips names, for each auction or adapter/auction pair passed over, the check that failed.
 	Skips []OfferSkip
 }
@@ -91,6 +96,13 @@ func (s OfferSkip) String() string {
 		return fmt.Sprintf("auction %d: %s", s.AuctionID, s.Reason)
 	}
 	return fmt.Sprintf("auction %d adapter %s: %s", s.AuctionID, s.AdapterID, s.Reason)
+}
+
+// OfferCancel withdraws Maker's open offer on an auction.
+type OfferCancel struct {
+	AuctionID int64
+	Maker     common.Address
+	Reason    string
 }
 
 // OfferExecution is the trusted strategy's execution output. The solver only signs and submits it.

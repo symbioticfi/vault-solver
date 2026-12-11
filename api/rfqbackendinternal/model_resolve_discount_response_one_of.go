@@ -37,6 +37,28 @@ type ResolveDiscountResponseOneOf struct {
 
 type _ResolveDiscountResponseOneOf ResolveDiscountResponseOneOf
 
+func (o *ResolveDiscountResponseOneOf) validateStringEnumValues(data []byte) error {
+	var fields struct {
+		DiscountPrecision json.RawMessage `json:"discountPrecision,omitempty"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if raw := fields.DiscountPrecision; raw != nil {
+		if string(raw) == "null" {
+			return fmt.Errorf("invalid null value for property %s", "discountPrecision")
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if value != "1000000" && value != "100000000" {
+			return fmt.Errorf("invalid value %q for property %s", value, "discountPrecision")
+		}
+	}
+	return nil
+}
+
 // NewResolveDiscountResponseOneOf instantiates a new ResolveDiscountResponseOneOf object
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
@@ -343,6 +365,9 @@ func (o ResolveDiscountResponseOneOf) ToMap() (map[string]interface{}, error) {
 }
 
 func (o *ResolveDiscountResponseOneOf) UnmarshalJSON(data []byte) (err error) {
+	if err := o.validateStringEnumValues(data); err != nil {
+		return err
+	}
 	// This validates that all required properties are included in the JSON object
 	// by unmarshalling the object into a generic map with string keys and checking
 	// that every required field exists as a key in the generic map.

@@ -12,6 +12,8 @@ package uniswapxservice
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 )
 
 // checks if the PriorityOrderEntity type satisfies the MappedNullable interface at compile time
@@ -55,6 +57,41 @@ type PriorityOrderEntity struct {
 }
 
 type _PriorityOrderEntity PriorityOrderEntity
+
+func (o *PriorityOrderEntity) validateStringEnumValues(data []byte) error {
+	var fields struct {
+		Type        json.RawMessage `json:"type"`
+		OrderStatus json.RawMessage `json:"orderStatus"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if raw := fields.Type; raw != nil {
+		if string(raw) == "null" {
+			return fmt.Errorf("invalid null value for property %s", "type")
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if value != "Priority" {
+			return fmt.Errorf("invalid value %q for property %s", value, "type")
+		}
+	}
+	if raw := fields.OrderStatus; raw != nil {
+		if string(raw) == "null" {
+			return fmt.Errorf("invalid null value for property %s", "orderStatus")
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if value != "open" && value != "expired" && value != "error" && value != "cancelled" && value != "filled" && value != "insufficient-funds" {
+			return fmt.Errorf("invalid value %q for property %s", value, "orderStatus")
+		}
+	}
+	return nil
+}
 
 // NewPriorityOrderEntity instantiates a new PriorityOrderEntity object
 // This constructor will assign default values to properties that have it defined,
@@ -764,9 +801,46 @@ func (o PriorityOrderEntity) ToMap() (map[string]interface{}, error) {
 }
 
 func (o *PriorityOrderEntity) UnmarshalJSON(data []byte) (err error) {
-	// Required-property validation removed by hack/openapi-relax-client.py:
-	// upstream may drop fields at any time; absent values zero-value instead of
-	// failing the whole decode.
+	if err := o.validateStringEnumValues(data); err != nil {
+		return err
+	}
+	// This validates that all required properties are included in the JSON object
+	// by unmarshalling the object into a generic map with string keys and checking
+	// that every required field exists as a key in the generic map.
+	requiredProperties := []string{
+		"type",
+		"encodedOrder",
+		"signature",
+		"orderHash",
+		"orderStatus",
+		"chainId",
+		"swapper",
+	}
+
+	allProperties := make(map[string]interface{})
+
+	err = json.Unmarshal(data, &allProperties)
+
+	if err != nil {
+		return err
+	}
+
+	lookupRequiredProperty := func(requiredProperty string) (interface{}, string, bool) {
+		if value, exists := allProperties[requiredProperty]; exists {
+			return value, requiredProperty, true
+		}
+		for name, value := range allProperties {
+			if strings.EqualFold(name, requiredProperty) {
+				return value, name, true
+			}
+		}
+		return nil, "", false
+	}
+	for _, requiredProperty := range requiredProperties {
+		if _, _, exists := lookupRequiredProperty(requiredProperty); !exists {
+			return fmt.Errorf("no value given for required property %v", requiredProperty)
+		}
+	}
 
 	varPriorityOrderEntity := _PriorityOrderEntity{}
 

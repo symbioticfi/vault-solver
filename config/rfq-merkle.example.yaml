@@ -21,3 +21,7 @@ solvers:
       # Configure this instead of adapters. Setting both fails startup.
       recipeExecutors: ["0x0000000000000000000000000000000000000043"]
       # The payment connector is derived from this executor's committed recipe.
+      minAmountsIn:
+        "0x14d032b818a24f7d64deb9287159bc063f07ec7d": "1000000000000000" # 0.001 ProETH
+        "0xbbfc8683c8fe8cf73777fede7ab9574935fea0a4": "1000000000000000" # 0.001 earnETH
+        "0x4ce1ac8f43e0e5bd7a346a98af777bf8fbea1981": "1000000000000000000" # 1 earnUSD

@@ -16,6 +16,7 @@ func TestValidAuctionsDropsIncompleteEntries(t *testing.T) {
 		{Id: 0, Status: "open", RequestId: good.RequestId},
 		{Id: 8, Status: "", RequestId: good.RequestId},
 		{Id: 9, Status: "open", RequestId: "not-an-address"},
+		{Id: 10, Status: "open", RequestId: good.RequestId, SolveStartTime: *threef.NewNullableString(new("soon"))},
 	}
 	kept := s.validAuctions(t.Context(), in)
 	if len(kept) != 1 || kept[0].Id != good.Id {

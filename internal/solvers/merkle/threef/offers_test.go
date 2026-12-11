@@ -408,8 +408,9 @@ func TestTickExactYieldBoundsAndMissingBinding(t *testing.T) {
 	}
 }
 
-func TestTickCancelsSubmittedOvercommitButNeverAcceptedOrUIReplacement(t *testing.T) {
-	for _, status := range []string{"SUBMITTED", "ACCEPTED", "AWAITING_MINT", "CANCELLED"} {
+// An unaccepted offer above the market's cash is re-posted at what fits, under its own nonce.
+func TestTickShrinksSubmittedOvercommitButNeverAccepted(t *testing.T) {
+	for _, status := range []string{"SUBMITTED", "ACCEPTED", "AWAITING_MINT"} {
 		t.Run(status, func(t *testing.T) {
 			b, c, m := testBot(t)
 			c.offers = []threef.OfferDto{testOffer(m, 1, status, "950000")}
@@ -420,8 +421,12 @@ func TestTickCancelsSubmittedOvercommitButNeverAcceptedOrUIReplacement(t *testin
 			if status == "SUBMITTED" {
 				want = 1
 			}
-			if len(c.cancelled) != want || len(c.created) != 0 {
+			if len(c.cancelled) != 0 || len(c.created) != want {
 				t.Fatalf("created %d cancelled %d", len(c.created), len(c.cancelled))
+			}
+			// 900000 of cash is there; the request's 800001 cap is lower still.
+			if want == 1 && (c.created[0].Amount != "800001" || c.created[0].Nonce != "10") {
+				t.Fatalf("re-post = %+v, want 800001 under nonce 10", c.created[0])
 			}
 		})
 	}
@@ -438,6 +443,7 @@ func TestTickRecordsCancellationAfterConfirmation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bot, client, market := testBot(t)
+			market.AvailableCash = new(big.Int) // nothing is left for the offer, so it cannot be re-posted smaller
 			client.offers = []threef.OfferDto{testOffer(market, 1, "SUBMITTED", "950000")}
 			client.cancelErr = tc.err
 			ctx, end := tracer.Start(t.Context(), tc.name)
@@ -446,9 +452,18 @@ func TestTickRecordsCancellationAfterConfirmation(t *testing.T) {
 			if !errors.Is(err, tc.err) {
 				t.Fatalf("cancel error = %v, want %v", err, tc.err)
 			}
-			reason, count := tracetest.EventAttr(tracetest.Ended(t, rec, tc.name), "declined", "reason")
-			if tc.err != nil && count != 0 || tc.err == nil && (count != 1 || !strings.Contains(reason, "reserved cash 950000 exceeds available cash 900000")) {
-				t.Fatalf("cancellation events = %d, reason %q", count, reason)
+			var reasons []string
+			for _, event := range tracetest.Ended(t, rec, tc.name).Events() {
+				attrs := make(map[string]string)
+				for _, kv := range event.Attributes {
+					attrs[string(kv.Key)] = kv.Value.AsString()
+				}
+				if event.Name == "declined" && attrs["decision"] == "offer_cancelled" {
+					reasons = append(reasons, attrs["reason"])
+				}
+			}
+			if tc.err != nil && len(reasons) != 0 || tc.err == nil && (len(reasons) != 1 || !strings.Contains(reasons[0], "reserved cash 950000 exceeds available cash 0")) {
+				t.Fatalf("cancellation events = %q", reasons)
 			}
 		})
 	}
@@ -629,11 +644,12 @@ func TestTickReservesCapacityAcrossBotAuctions(t *testing.T) {
 				auction.AdditionalProperties[exactMaxRateKey] = "3.0"
 				c.auctions = append(c.auctions, auction)
 			}
+			// One pass bids on every auction it has capacity for, each on what the ones before left.
+			if err := b.Tick(t.Context(), m, c.auctions); err != nil {
+				t.Fatal(err)
+			}
 			for i, want := range []string{"200000", "200000", "150000"} {
-				if err := b.Tick(t.Context(), m, c.auctions); err != nil {
-					t.Fatal(err)
-				}
-				if len(c.created) != i+1 || c.created[i].Amount != want || c.created[i].AuctionId != float32(i+1) {
+				if len(c.created) != 3 || c.created[i].Amount != want || c.created[i].AuctionId != float32(i+1) {
 					t.Fatalf("offer %d must use remaining capacity: %+v", i, c.created)
 				}
 				created := c.created[i]
@@ -697,10 +713,11 @@ func TestTickRetryReservesOtherOffersAndPreservesTheirIntents(t *testing.T) {
 			m.MaxPrincipal = big.NewInt(400000)
 			other := common.HexToAddress("0x99")
 			m.EligibleRequests[other] = true
-			c.auctions = append(c.auctions, testAuction(m, 2, other))
 			if err := b.Tick(t.Context(), m, c.auctions); err != nil {
 				t.Fatal(err)
 			}
+			// The second auction opens once the first offer is in.
+			c.auctions = append(c.auctions, testAuction(m, 2, other))
 			created := c.created[0]
 			row := testOffer(m, 1, "ACCEPTED", created.Amount)
 			row.Id, row.Nonce, row.ExpectedReturn, row.Expiration = 15, created.Nonce, created.ExpectedReturn, created.Expiration
@@ -871,41 +888,55 @@ func TestReviewNamesWithdrawalCondition(t *testing.T) {
 		name string
 		edit func(*offerMarket, *liveOffer, **intent, *big.Int, *big.Int)
 		want string
+		// spare is what the market can still add to the offer; below zero the offer holds too much.
+		spare int64
+		// shrunk is the principal the offer is re-posted at, "" when it is not re-posted smaller.
+		shrunk string
 	}{
-		{"fits", func(*offerMarket, *liveOffer, **intent, *big.Int, *big.Int) {}, ""},
-		{"not managed by this market", func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
+		{name: "fits", edit: func(*offerMarket, *liveOffer, **intent, *big.Int, *big.Int) {}},
+		{name: "not managed by this market", edit: func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
 			m.EligibleRequests = map[common.Address]bool{}
-		}, ""},
-		{"recipe changed", func(m *offerMarket, _ *liveOffer, previous **intent, _, _ *big.Int) {
+		}, want: ""},
+		{name: "recipe changed", edit: func(m *offerMarket, _ *liveOffer, previous **intent, _, _ *big.Int) {
 			*previous = newIntent(*m, request, threef.CreateOfferDto{})
 			(*previous).RecipeHash = common.HexToHash("0x05")
-		}, "intent recipe hash " + common.HexToHash("0x05").Hex() + " no longer matches market recipe hash " + common.HexToHash("0x04").Hex()},
-		{"request no longer eligible", func(m *offerMarket, _ *liveOffer, previous **intent, _, _ *big.Int) {
+		}, want: "intent recipe hash " + common.HexToHash("0x05").Hex() + " no longer matches market recipe hash " + common.HexToHash("0x04").Hex()},
+		{name: "request no longer eligible", edit: func(m *offerMarket, _ *liveOffer, previous **intent, _, _ *big.Int) {
 			*previous = newIntent(*m, request, threef.CreateOfferDto{})
 			m.EligibleRequests = map[common.Address]bool{}
-		}, "request " + request.Hex() + " is no longer eligible for this market"},
-		{"other funding asset", func(_ *offerMarket, offer *liveOffer, _ **intent, cash, _ *big.Int) {
+		}, want: "request " + request.Hex() + " is no longer eligible for this market"},
+		{name: "other funding asset", edit: func(_ *offerMarket, offer *liveOffer, _ **intent, cash, _ *big.Int) {
 			offer.asset = common.HexToAddress("0x07")
 			cash.SetInt64(1 << 40)
-		}, ""},
-		{"cash shrank", func(_ *offerMarket, _ *liveOffer, _ **intent, cash, _ *big.Int) {
+		}, want: ""},
+		{name: "cash short by less than the offer", edit: func(_ *offerMarket, _ *liveOffer, _ **intent, cash, _ *big.Int) {
 			cash.SetInt64(900001)
-		}, "reserved cash 900001 exceeds available cash 900000"},
-		{"budget shrank", func(_ *offerMarket, _ *liveOffer, _ **intent, _, pair *big.Int) {
-			pair.SetInt64(1000001)
-		}, "reserved budget 1000001 exceeds policy budget 1000000"},
-		{"terms that a re-post can fix are not withdrawn", func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
+		}, spare: -1, shrunk: "99999"},
+		{name: "cash short by the whole offer", edit: func(_ *offerMarket, _ *liveOffer, _ **intent, cash, _ *big.Int) {
+			cash.SetInt64(1000000)
+		}, want: "reserved cash 1000000 exceeds available cash 900000", spare: -100000},
+		{name: "budget short by the whole offer", edit: func(_ *offerMarket, _ *liveOffer, _ **intent, _, pair *big.Int) {
+			pair.SetInt64(1100000)
+		}, want: "reserved budget 1100000 exceeds policy budget 1000000", spare: -100000},
+		{name: "part owed to an auction solving sooner", edit: func(*offerMarket, *liveOffer, **intent, *big.Int, *big.Int) {}, spare: -40000, shrunk: "60000"},
+		{name: "all owed to an auction solving sooner", edit: func(*offerMarket, *liveOffer, **intent, *big.Int, *big.Int) {},
+			want: "auctions solving earlier leave 0 of the 100000 it holds: cash 900000, 900000 reserved by other offers", spare: -100000},
+		{name: "a smaller re-post 3F refused before", edit: func(m *offerMarket, _ *liveOffer, previous **intent, _, _ *big.Int) {
+			*previous = newIntent(*m, request, threef.CreateOfferDto{})
+			(*previous).updateRejected = true
+		}, want: "auctions solving earlier leave 60000 of the 100000 it holds: cash 900000, 900000 reserved by other offers", spare: -40000},
+		{name: "terms that a re-post can fix are not withdrawn", edit: func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
 			offer.expectedReturn = new(big.Int).Add(maximum, big.NewInt(1))
-		}, ""},
-		{"terms no price can fix", func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
+		}, want: ""},
+		{name: "terms no price can fix", edit: func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
 			m.MinimumYield1e8 = big.NewInt(40000) // 40 on 100000, above the auction maximum of 30
-		}, "terms no longer fit: return " + maximum.String() + " is below policy minimum 40"},
-		{"no room for the partial-fill margin", func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
+		}, want: "terms no longer fit: return " + maximum.String() + " is below policy minimum 40; a re-post of 100000 does not fit: return 42 exceeds auction maximum " + maximum.String()},
+		{name: "no room for the partial-fill margin", edit: func(m *offerMarket, _ *liveOffer, _ **intent, _, _ *big.Int) {
 			m.MinimumYield1e8 = big.NewInt(30000) // floor 30 equals the auction maximum, margin needs 32
-		}, "terms no longer fit: return " + maximum.String() + " is below 32, the policy minimum plus the partial-fill margin"},
-		{"stale terms on a closed auction", func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
+		}, want: "terms no longer fit: return " + maximum.String() + " is below 32, the policy minimum plus the partial-fill margin"},
+		{name: "stale terms on a closed auction", edit: func(_ *offerMarket, offer *liveOffer, _ **intent, _, _ *big.Int) {
 			offer.dto.Status, offer.expectedReturn = "CLOSED", new(big.Int).Add(maximum, big.NewInt(1))
-		}, "terms no longer fit: return " + new(big.Int).Add(maximum, big.NewInt(1)).String() + " exceeds auction maximum " + maximum.String()},
+		}, want: "terms no longer fit: return " + new(big.Int).Add(maximum, big.NewInt(1)).String() + " exceeds auction maximum " + maximum.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := testMarket()
@@ -917,10 +948,13 @@ func TestReviewNamesWithdrawalCondition(t *testing.T) {
 			if offer.dto.Status == "CLOSED" { // the case closes the auction, not the offer
 				reviewed.Status = "CLOSED"
 			}
-			bot := &offerBot{Client: &fakeClient{}, ExpiryBuffer: time.Hour}
-			got, _, err := bot.review(m, offer, previous, reviewed, cash, pair, new(big.Int))
+			bot := &offerBot{Client: &fakeClient{}, ExpiryBuffer: time.Hour, SolveLock: 5 * time.Minute}
+			got, update, err := bot.review(m, offer, previous, reviewed, cash, pair, big.NewInt(tc.spare), "cash 900000, 900000 reserved by other offers")
 			if err != nil || got != tc.want {
 				t.Fatalf("reason=%q err=%v, want %q", got, err, tc.want)
+			}
+			if tc.shrunk != "" && (update == nil || update.Amount != tc.shrunk || update.Nonce != "10") {
+				t.Fatalf("update = %+v, want principal %s under the offer's nonce", update, tc.shrunk)
 			}
 		})
 	}
@@ -945,7 +979,7 @@ func TestInventoryNamesFailedCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			offer := testOffer(m, 1, "SUBMITTED", "46")
 			tc.edit(&offer)
-			_, _, err := inventory(m.Account, []threef.OfferDto{offer}, auctions, nil)
+			_, _, err := inventory(m.Account, []threef.OfferDto{offer}, auctions)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("inventory err = %v, want %q", err, tc.want)
 			}
@@ -1069,11 +1103,11 @@ func TestTickUnresolvedUpdateKeepsLargerReservationAndRetries(t *testing.T) {
 	if len(bot.pending) != 1 || bot.pending[0].Update == nil || bot.pending[0].Offer.Amount != "600000" {
 		t.Fatalf("pending = %+v", bot.pending)
 	}
-	live, _, err := inventory(market.Account, client.offers, map[uint64]threef.AuctionDto{1: client.auctions[0]}, nil)
+	live, _, err := inventory(market.Account, client.offers, map[uint64]threef.AuctionDto{1: client.auctions[0]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cash, pair := reserveOffers(market, live, bot.pending); cash.String() != "800001" || pair.String() != "800001" {
+	if cash, pair := reserveOffers(market, live, bot.pending, nil); cash.String() != "800001" || pair.String() != "800001" {
 		t.Fatalf("reserved cash %s pair %s, want the re-posted 800001", cash, pair)
 	}
 	client.createErr = nil
@@ -1090,6 +1124,54 @@ func TestTickUnresolvedUpdateKeepsLargerReservationAndRetries(t *testing.T) {
 	}
 	if len(client.created) != 2 {
 		t.Fatalf("re-posted a confirmed update: %+v", client.created)
+	}
+}
+
+// An unresolved increase is not sent again once cash or budget no longer covers it.
+func TestTickUnresolvedIncreaseIsNotReplayedPastLimits(t *testing.T) {
+	for _, limit := range []string{"cash", "budget"} {
+		t.Run(limit, func(t *testing.T) {
+			bot, client, market := testBot(t)
+			row := testOffer(market, 1, "SUBMITTED", "600000")
+			row.ExpectedReturn = "116"
+			client.offers = []threef.OfferDto{row}
+			client.createErr = &apiStatusError{status: 500, operation: "create offer"}
+			if err := bot.Tick(t.Context(), market, client.auctions); err == nil {
+				t.Fatal("missing unresolved update")
+			}
+			client.createErr = nil
+			if limit == "cash" {
+				market.AvailableCash = big.NewInt(700000)
+			} else {
+				market.Budget = big.NewInt(700000)
+			}
+			if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.created) != 1 || len(client.cancelled) != 1 {
+				t.Fatalf("created %+v cancelled %v; want the 800001 re-post not sent again and the offer withdrawn", client.created, client.cancelled)
+			}
+		})
+	}
+}
+
+// An unresolved smaller re-post is sent again: it fits the cash that made it necessary.
+func TestTickUnresolvedShrinkIsRetried(t *testing.T) {
+	bot, client, market := testBot(t)
+	row := testOffer(market, 1, "SUBMITTED", "600000")
+	row.ExpectedReturn = "116"
+	client.offers = []threef.OfferDto{row}
+	market.AvailableCash = big.NewInt(400000)
+	client.createErr = &apiStatusError{status: 500, operation: "create offer"}
+	if err := bot.Tick(t.Context(), market, client.auctions); err == nil {
+		t.Fatal("missing unresolved update")
+	}
+	client.createErr = nil
+	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.created) != 2 || client.created[0].Amount != "400000" || !sameOffer(t, client.created[0], client.created[1]) || len(client.cancelled) != 0 {
+		t.Fatalf("created %+v cancelled %v; want the 400000 re-post sent twice and no withdrawal", client.created, client.cancelled)
 	}
 }
 
@@ -1115,45 +1197,15 @@ func TestTickStopsResizingAfterRefusal(t *testing.T) {
 	}
 }
 
-func TestTickRebidsAfterItsOwnCancelOnly(t *testing.T) {
+// A cancelled row leaves its auction open to a new bid whoever cancelled it: this bot, one running
+// before a restart, or the curator UI.
+func TestTickRebidsAfterACancel(t *testing.T) {
 	bot, client, market := testBot(t)
-	row := testOffer(market, 1, "SUBMITTED", "950000")
-	client.offers = []threef.OfferDto{row}
+	client.offers = []threef.OfferDto{testOffer(market, 1, "CANCELLED", "950000")}
 	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.cancelled) != 1 || len(client.created) != 0 {
-		t.Fatalf("created %d cancelled %d", len(client.created), len(client.cancelled))
-	}
-	foreign := testOffer(market, 1, "CANCELLED", "950000")
-	foreign.Id = 13
-	for _, tc := range []struct {
-		name   string
-		offers []threef.OfferDto
-		want   int
-	}{
-		{"a cancel made elsewhere still blocks", []threef.OfferDto{foreign}, 0},
-		{"its own cancel does not", []threef.OfferDto{testOffer(market, 1, "CANCELLED", "950000")}, 1},
-	} {
-		client.offers = tc.offers
-		if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
-			t.Fatal(err)
-		}
-		if len(client.created) != tc.want {
-			t.Fatalf("%s: created %d, want %d", tc.name, len(client.created), tc.want)
-		}
-	}
-	// 3F refusing the new bid makes the cancelled row block the auction again.
-	bot.pending = nil
-	client.created, client.createErr = nil, &apiStatusError{status: 400, operation: "create offer"}
-	if err := bot.Tick(t.Context(), market, client.auctions); err == nil {
-		t.Fatal("missing rejection")
-	}
-	client.createErr = nil
-	if err := bot.Tick(t.Context(), market, client.auctions); err != nil {
-		t.Fatal(err)
-	}
-	if len(client.created) != 1 {
-		t.Fatalf("bid again after 3F refused: %+v", client.created)
+	if len(client.created) != 1 || len(client.cancelled) != 0 {
+		t.Fatalf("created %d cancelled %d, want one new bid", len(client.created), len(client.cancelled))
 	}
 }

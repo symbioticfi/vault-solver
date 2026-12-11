@@ -119,7 +119,7 @@ func marketReads(t *testing.T, snapshot provider.Snapshot, recipe recipes.Recipe
 			return tokenABI.GetABI().Methods["balanceOf"].Outputs.Pack(big.NewInt(123))
 		}
 		if *msg.To == snapshot.Account {
-			return capabilitySchema.Methods["execute"].Outputs.Pack([]*big.Int{big.NewInt(45), new(big.Int), big.NewInt(44), big.NewInt(1), new(big.Int)})
+			return capabilitySchema.Methods["execute"].Outputs.Pack([]*big.Int{big.NewInt(45), new(big.Int), big.NewInt(44)})
 		}
 		if *msg.To == market.Policy {
 			method, e := policySchema.MethodById(msg.Data)
@@ -390,10 +390,11 @@ func TestEligibilityUsesNativePolicyAndExactBudgetDelta(t *testing.T) {
 				if tc.err != nil {
 					return nil, tc.err
 				}
-				return capabilitySchema.Methods["execute"].Outputs.Pack([]*big.Int{big.NewInt(10), new(big.Int), big.NewInt(9), big.NewInt(tc.value), new(big.Int)})
+				return capabilitySchema.Methods["execute"].Outputs.Pack([]*big.Int{big.NewInt(10), new(big.Int), big.NewInt(10 - tc.value)})
 			})
 			err := eligible(t.Context(), chain, snapshot, market, common.HexToAddress("0x777"), big.NewInt(2_000_000))
-			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret")) {
+			if errors.Is(err, errIneligible) != (tc.name == "wrong pair") || tc.want == "" && err != nil ||
+				tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret")) {
 				t.Fatalf("unexpected eligibility: %v", err)
 			}
 		})
@@ -434,7 +435,7 @@ func TestObserveDerivesLiveCashBudgetAndCommittedCap(t *testing.T) {
 			return nil, nil
 		}
 	})
-	observed, err := observe(t.Context(), chain, snapshot, recipe, market)
+	observed, err := observePolicy(t.Context(), chain, snapshot, market)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +443,7 @@ func TestObserveDerivesLiveCashBudgetAndCommittedCap(t *testing.T) {
 		t.Fatalf("wrong cash/budget/ratio/cap: %+v", observed)
 	}
 	malformed = true
-	if _, err := observe(t.Context(), chain, snapshot, recipe, market); err == nil {
+	if _, err := observePolicy(t.Context(), chain, snapshot, market); err == nil {
 		t.Fatal("malformed required getter accepted")
 	}
 }

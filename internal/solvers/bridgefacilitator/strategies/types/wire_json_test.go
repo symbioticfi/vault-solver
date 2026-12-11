@@ -45,7 +45,8 @@ func TestOfferInputMarshalJSONWireShape(t *testing.T) {
 			RemainingAmount:  mustBig(t, "700"),
 			MaxRateBps:       200,
 			RateBasisSeconds: 86_400,
-		}},
+			SolveStart:       time.Unix(3600, 0).UTC(),
+		}, {ID: "11", AuctionID: 11}},
 		LiveOffers: []LiveOffer{{AdapterID: "adapter-1", AuctionID: 10, Principal: big.NewInt(200), ExpectedReturn: big.NewInt(202), Open: true}},
 	}
 
@@ -61,6 +62,9 @@ func TestOfferInputMarshalJSONWireShape(t *testing.T) {
 	}
 	if !strings.Contains(string(body), `"rateBasisSeconds":86400`) {
 		t.Fatalf("wire must carry the auction rate basis: %s", body)
+	}
+	if strings.Count(string(body), `"solveStart"`) != 1 || !strings.Contains(string(body), `"solveStart":"1970-01-01T01:00:00Z"`) {
+		t.Fatalf("wire must carry a solve start only for the auction that has one: %s", body)
 	}
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {

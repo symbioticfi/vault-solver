@@ -84,6 +84,9 @@ type Solver struct {
 	firmReplies  map[string]confirmedFirmReply
 	reservedMu   sync.Mutex
 	reservations []reservation
+
+	// takesFrom is the next block countTakes reads; zero until the first scan marks the head.
+	takesFrom uint64
 }
 
 func (*Solver) Name() string                  { return Name }
@@ -123,6 +126,9 @@ func (s *Solver) Run(ctx context.Context) error {
 	if err := s.refresh(ctx); err != nil {
 		return errors.Errorf("discover iris markets: %w", err)
 	}
+	if err := s.countTakes(ctx); err != nil {
+		observability.ErrorUnlessCanceled(ctx, err, "iris take scan failed; retrying next tick")
+	}
 	server := s.newServer(ctx)
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", server.Addr)
 	if err != nil {
@@ -148,6 +154,9 @@ func (s *Solver) Run(ctx context.Context) error {
 			case <-ticker.C:
 				if err := s.refresh(ctx); err != nil {
 					observability.ErrorUnlessCanceled(ctx, err, "iris market refresh failed; keeping previous markets")
+				}
+				if err := s.countTakes(ctx); err != nil {
+					observability.ErrorUnlessCanceled(ctx, err, "iris take scan failed; retrying next tick")
 				}
 			}
 		}

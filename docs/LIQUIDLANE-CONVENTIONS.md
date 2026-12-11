@@ -115,6 +115,11 @@ Check each feed/network independently; the oracle still fails closed beyond the 
 - Stable metadata (`vault`, asset, decimals, redeemable tokens) may be cached. Mutable inventory is
   refreshed according to solver cadence or immediately before a fill.
 
+Route discovery reads missing input-token decimals in one Multicall and caches successful reads.
+A configured route whose decimals cannot be read reports its adapter, token and failure reason.
+Within each inventory Multicall, routes on the same adapter share one `paused()` result. Each new
+inventory batch reads the pause state again.
+
 The shared reader exposes facts:
 
 ```go
@@ -149,6 +154,11 @@ Implementation rules:
 
 Block polling is allowed as a refresh trigger. Receipt confirmations and protocol epochs may also use block
 numbers. The restriction is specifically against historical state calls and exact-block LiquidLane reads.
+
+Merkle connector settlement can omit result-gated funding payloads before the
+swap when idle output-token cash covers the payment at the recipe snapshot.
+The solver simulates the complete settlement in order, including every split
+leg. An execution rejection retries the full payload with the same signed terms.
 
 ## Strategy boundary
 

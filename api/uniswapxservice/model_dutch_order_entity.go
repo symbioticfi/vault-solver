@@ -12,6 +12,7 @@ package uniswapxservice
 
 import (
 	"encoding/json"
+	"fmt"
 )
 
 // checks if the DutchOrderEntity type satisfies the MappedNullable interface at compile time
@@ -50,6 +51,41 @@ type DutchOrderEntity struct {
 }
 
 type _DutchOrderEntity DutchOrderEntity
+
+func (o *DutchOrderEntity) validateStringEnumValues(data []byte) error {
+	var fields struct {
+		Type        json.RawMessage `json:"type,omitempty"`
+		OrderStatus json.RawMessage `json:"orderStatus,omitempty"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if raw := fields.Type; raw != nil {
+		if string(raw) == "null" {
+			return fmt.Errorf("invalid null value for property %s", "type")
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if value != "Dutch" && value != "DutchLimit" && value != "Limit" {
+			return fmt.Errorf("invalid value %q for property %s", value, "type")
+		}
+	}
+	if raw := fields.OrderStatus; raw != nil {
+		if string(raw) == "null" {
+			return fmt.Errorf("invalid null value for property %s", "orderStatus")
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if value != "open" && value != "expired" && value != "error" && value != "cancelled" && value != "filled" && value != "insufficient-funds" {
+			return fmt.Errorf("invalid value %q for property %s", value, "orderStatus")
+		}
+	}
+	return nil
+}
 
 // NewDutchOrderEntity instantiates a new DutchOrderEntity object
 // This constructor will assign default values to properties that have it defined,
@@ -682,6 +718,9 @@ func (o DutchOrderEntity) ToMap() (map[string]interface{}, error) {
 }
 
 func (o *DutchOrderEntity) UnmarshalJSON(data []byte) (err error) {
+	if err := o.validateStringEnumValues(data); err != nil {
+		return err
+	}
 	varDutchOrderEntity := _DutchOrderEntity{}
 
 	err = json.Unmarshal(data, &varDutchOrderEntity)

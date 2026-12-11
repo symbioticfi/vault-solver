@@ -23,6 +23,56 @@ solvers:
 `apiKeyEnv` names the environment variable holding the 3F BF API key; the solver refuses
 to start when it is unset. The Curator permission service needs no API credential.
 
+## Other chains
+
+`chains` lets the same account bid on 3F auctions on other OP Stack chains with Circle
+CCTP v2 (Base first). The design, the cash ledger and the startup checks are in
+[THREEF-BASE-PLAN.md](THREEF-BASE-PLAN.md); this is what an operator sets and should
+expect.
+
+```yaml
+      attestationUrl: https://iris-api.circle.com
+      chains:
+        - chainId: 8453
+          rpcUrl: ${BASE_RPC_URL}
+          manager: "0x..."        # AccessManager on that chain, the 3F maker there
+          policy: "0x..."         # ThreeFPolicy on that chain
+          fundExecutor: "0x..."   # Ethereum RecipeExecutor, fund recipe
+          mintExecutor: "0x..."   # Ethereum RecipeExecutor, mint recipe
+          apiKeyEnv: THREEF_BASE_API_KEY
+          maxFeeGwei: 0.5
+          # broker: "0x..."       # only if another facilitator owns this key
+```
+
+- 3F issues one API key per network (docs.3f.xyz, "Push Offers": each network has its
+  own key and its own offer address). The same facilitator generates it by signing
+  `GenerateFacilitatorApiKey` with that network's chain ID, then enrolls `manager` and
+  selects it as the default offer address there. So `apiKeyEnv` is required per chain,
+  and `broker` defaults to the solver's. Startup checks the facilitator and the maker
+  against what 3F reports for the key on that chain's route.
+- The account acts on that chain through `manager`, which it controls from Ethereum by
+  its portal alias. A won request takes three transactions: the fund recipe burns USDC
+  on Ethereum through CCTP, the signer delivers it on the chain (`receiveMessage`), and
+  the mint recipe sends a portal deposit that mints from the manager's balance.
+  Ready CCTP receives share a Base transaction, and ready mint deposits can share
+  one Ethereum transaction while executing individually on Base.
+- In `send` mode the signer needs native token on that chain for delivery.
+  `maxFeeGwei` caps the relay fee and `confirmations` (default 1) sets confirmation depth.
+  Startup logs an error when the balance is zero.
+- The remote RPC must support `eth_call` code overrides for the read-only policy
+  eligibility check. The solver checks each bid against the request's collateral budget
+  and the committed mint recipe's cap.
+- Offers on every chain are sized from one ledger of the shared funding token, so the
+  same USDC is not promised twice. If a chain's RPC, its 3F route or Circle cannot be
+  read, offers in that token are left as they are on every chain until it can; offers in
+  other tokens and all mints carry on.
+- A bridge is not started for a request whose mint deadline is closer than
+  `bridgeCutoff` (default 30 minutes); that is logged as a missed window.
+- Startup fails unless both executors serve the Ethereum mint executor's account and
+  caller, the recipes are the fund and mint recipes for `manager` and `policy`, the
+  account's alias is an immediate admin of `manager`, the chain is the CCTP domain the
+  fund recipe burns towards, and 3F and the policy there name `manager` as the maker.
+
 The account is the maker. A dedicated, 3F-approved BF EOA and API key serve one
 curator/default account. The executor's account and caller are discovered together at a
 pinned block; its account must be the default maker. The caller may be the process
@@ -43,7 +93,7 @@ inner input layout. For on-chain amounts it supplies only the request and record
 the expected authorization amounts as result witnesses checked by the SDK's full
 transaction simulation. Dynamic collateral pairs come from pending auction metadata
 and are attested by the policy before use.
-Mode defaults to `simulate`; switch to `send` to authorize offers and mint execution.
+Mode defaults to `simulate`. Switch to `send` to authorize offers, mint execution and CCTP relays.
 One configuration selects one executor and BF/default account. The configured policy and 3F auction catalog supply the offer funding pairs;
 position-manager and collateral-token reads resolve their underlying assets.
 The recipe supplies execution bindings for request/principal/yield Inputs. Inactive groups
@@ -66,14 +116,20 @@ externally; no saved journal or signed-owner recovery remains.
 
 Polling and mint strategy cadence are 15 seconds. Operations are bounded to
 30 seconds, and the shared recipe cache holds the configured recipe within 16 MiB. The public Curator API uses `url` with the SDK's
-10-second/2-MiB limits. Existing live commitments are maintained first. Each pass then
-checks every relevant open/solvable auction without a blocking offer from this maker,
-matching its funding asset to the configured markets. Positive and negative policy
-eligibility results are reused only within the same pinned snapshot. The complete
-candidate list is checked before bidding, with no per-tick check cap or rotating cursor.
-Auctions are ordered by ID and markets by their first relevant auction. Each eligible market gets
-one bidding pass over its complete eligible auction list. An API mutation ends
-the pass so the next pass reads fresh inventory.
+10-second/2-MiB limits. Existing live commitments are maintained first: what a market can
+no longer support is withdrawn or re-posted smaller and unresolved bids are retried, on what
+is already known, so a failed read for a new bid cannot hold that up. A change there ends
+the pass. Otherwise the pass checks every relevant open/solvable auction without a blocking
+offer from this maker, matching its funding asset to the configured markets. Positive and
+negative policy eligibility results are reused only within the same pinned snapshot. The
+complete candidate list is checked before bidding, with no per-tick check cap or rotating
+cursor. The pass then sizes every market's offers in one plan (below) and sends all of its
+changes: withdrawals and smaller re-posts first, then retries, larger re-posts and new
+bids. A withdrawal or smaller re-post that fails ends the pass; any other failure stops the
+rest of that chain's changes only. A pass that changed offers is followed at once, not a
+poll interval later, by another that reads fresh inventory, for up to `maxOfferPasses` (8)
+passes in a row; after a full plan it normally finds nothing left. A pass that errors or
+changes nothing waits for the poll.
 Financial amounts, account identity and manual inputs are not configuration fields.
 
 One-time setup follows the [3F onboarding guide](https://docs.3f.xyz/bridge-facilitator/onboarding):
@@ -99,8 +155,14 @@ manager address is never substituted for collateral underlying. This simulation
 is a read, not a live transaction or proof of signer access.
 
 Offer discovery does not call Curator. Sizing asks it for the permission tree once per
-root, to replay the funding steps, and carries on without it.
-They use the configured policy, auction metadata, on-chain asset resolution and
+root. With a verified tree, Ethereum bids use the same mint-group bindings as execution
+and the same per-request reservation check as Base. Outstanding bids for that request
+reduce the principal available under the committed cap. Offers on a pair the committed
+recipe no longer mints are withdrawn, since an accepted one could not be minted. Without the tree, Ethereum
+leaves offers as they are when a recipe has a possible principal cap. Recipes without
+such a bound can still use estimated funding limits. The mint simulation enforces the
+full recipe when preparing execution.
+Offers use the configured policy, auction metadata, on-chain asset resolution and
 native policy eligibility simulation. Before each API mutation, shared SDK
 discovery authenticates fresh account, caller, recipe and root metadata. The host
 rechecks every committed leaf role. The shared SDK also checks the sender's immediate
@@ -185,17 +247,16 @@ null or zero period uses the unscaled comparison. The policy
 floor is not annualized. One unsigned PUSH POST uses the BF as wire `maker`, omits
 `chainId`, `executionMode` and signatures, and sets `useCallback:false`. The API
 stores the account as maker. An offer expires at the auction's `solve_start_time` plus
-`offerExpiryBuffer` (default 4 hours: two of solve-window slack, as the non-Merkle
-solver uses, plus the two-hour mint lease), or at now plus the buffer when the solve
-start is missing or past. On chain the expiration is independent of the mint lease:
-`Request.mint` reads only the authorized amounts, and only the pull path
-(`Request.consume`) checks `offer.expiration`. The lease is enforced by 3F off chain,
-so the buffer also covers it rather than rely on that. Unaccepted offers reserve their full principal;
-accepted mint windows reserve their pending principal. Manual UI cancellations
-suppress automatic replacement for that auction. A cancellation this process made
-itself (remembered by offer ID in RAM) does not, so the auction is bid on again once
-the cause clears; after a restart, or if 3F refuses the new bid, the cancelled row
-blocks it again.
+`offerExpiryBuffer` (default 2 hours, as the non-Merkle solver uses), or at now plus the buffer when the solve
+start is missing or past. The expiration only has to outlast acceptance: 3F confirmed
+the mint window is separate and starts when the engine accepts the offer, and on
+chain `Request.mint` reads only the authorized amounts (only the pull path,
+`Request.consume`, checks `offer.expiration`). So the buffer is only the time the
+engine may take to accept after the solve starts, and it is the same on every chain. Unaccepted offers reserve their full principal;
+accepted mint windows reserve their pending principal. A cancelled offer does not
+block its auction, whoever cancelled it (the bot, the curator UI, or a process before
+a restart): the auction is bid on again as soon as an offer fits. Only a live or
+unresolved offer of this account keeps an auction from a new bid.
 
 An unaccepted (`SUBMITTED`) offer is judged in one place each pass (`review`): it is
 withdrawn when the market can no longer support it (reserved cash or budget above
@@ -204,15 +265,67 @@ re-posted when better terms fit, and otherwise left alone. Withdrawals go first,
 retries of unknown posts, then one re-post. Better terms are a larger principal that
 now fits (`min(capacity + its principal, maxPrincipal, amountRequested)`), a return
 above the current price, or terms that no longer fit but can be re-priced. 3F keys an update on auction, maker and nonce. An
-offer is never shrunk and an accepted offer is never touched. This covers every
-unaccepted offer on an eligible request with this market's funding asset, including
-ones made in the curator UI, because after a restart the bot cannot tell them apart.
+accepted offer is never touched. An offer that holds more than the market can give it
+(above the cash or the pair budget, above the request's mint cap, or owed to an auction
+that solves sooner, below) is re-posted smaller the same way: the principal that fits,
+under the offer's nonce, at the return a new bid of that size would carry, which is
+`OfferReturn` on the new principal checked by `termsMismatch` against the policy floor,
+the partial-fill margin and both auction bounds. The return is recomputed, never
+pro-rated from the old one, so the policy accepts the smaller offer exactly as it would
+a new bid. 3F resizes an existing offer down in an update as it does up (confirmed
+2026-12-08). Until 3F lists the smaller principal the larger one stays reserved. An offer
+is withdrawn only when nothing is left for it, no valid price exists at the smaller
+size, its auction is no longer open, or 3F refused a re-post of it.
+
+Cash goes to the auction that solves first (SYM-1022). One pass plans every offer of the
+account from one read (`offer_plan.go`), as if no unaccepted offer were open:
+
+- Auctions are sized one after another, and each reserves what it gets, so the next is
+  sized on what is left. Unaccepted offers whose auction solves within `solveStartLock`
+  (default 5 minutes) or is already solving come first and are never grown, so they keep
+  what they hold: a re-post that close could race the solve. The rest follow by
+  `solve_start_time`, earliest first, then those with no solve start, then unanswered
+  auctions already solving. An auction whose `solve_start_time` is set but is not an RFC 3339
+  time is left out of the plan and logged at error: it is not bid on, and an offer on it keeps
+  its reservation and is neither re-posted nor withdrawn. Equal solve starts go by auction ID: an order that never
+  changes cannot move cash back and forth. The ordering is shared with the native solver
+  (`internal/threef`).
+- An auction is sized within its market's capacity: the lesser of the pair budget and the
+  cash, less what accepted offers, unresolved bids and the auctions sized before it
+  reserve. `min(maxPrincipal, amountRequested)`, the request's eligibility and the terms
+  checks apply as for any bid.
+- The result is compared with what 3F lists, and only the difference is sent. An offer
+  that got less than it holds, because an earlier auction took the cash or because cash
+  or budget dropped, is re-posted smaller by `review`, or withdrawn when nothing is left
+  for it. A drop is therefore taken from the offer solving last first, and from one
+  about to solve only when the others cannot cover it.
+- Withdrawals and smaller re-posts are sent first, so cash is taken back, confirmed by
+  3F's response, and only then given out, in the same pass.
+
+An accepted offer is never touched. An offer about to solve is still withdrawn or
+re-posted when its own terms stop fitting the market. The lock replaced the minimum gap
+between solve starts the issue first asked for (2026-12-07): keeping an allocation inside
+a gap needs the plan to track what every open offer holds, and the gap was there to keep
+re-posts away from the solve, which the lock does directly.
+
+Markets that draw on the same cash (two pairs funded by one token, or Ethereum and
+another chain) are sized in the same plan. With chains, the plan counts each chain's
+reservations on the figures the shared ledger reads (`sharedCash`), so a reservation the
+plan moves on one chain changes the cash of the other at once. For the same reason a
+market on a shared ledger checks the requests of unanswered auctions even when its cash
+reads zero: an offer on another chain whose auction solves later may be holding it.
+
+An offer that gives up all its cash is cancelled, and a restart does not change
+when its auction is bid on again. Shrinking and cancelling cover every unaccepted
+offer on an eligible request with this market's funding asset, including ones made
+in the curator UI, because after a restart the bot cannot tell them apart.
 The re-post is retained in RAM before the POST. A confirmed update replaces the
 intent's terms. While the outcome is unknown the larger principal stays reserved, the
-API row may carry either set of terms, and the same re-post is retried. A refusal
+API row may carry either set of terms, and the same re-post is retried, unless cash or
+budget no longer covers it: the offer is then withdrawn instead. A refusal
 (4xx, including 409) or a response naming another offer stops further re-posts of
 that offer and leaves it at its listed terms. Unaccepted commitments within authenticated cancellation scope that exceed
-cash/budget, or whose terms no re-post can fix, are cancelled before new offers are created.
+cash/budget are re-posted smaller, or cancelled when nothing is left or no re-post can fix their terms, before new offers are created.
 At zero remaining pair budget, the native check cannot attest a UI
 request without a retained intent: the canonical `ThreeFPolicy.consume` requires positive principal and
 `AssetRateLimits.consume` rejects disabled or exhausted budgets. The bot therefore
@@ -240,7 +353,10 @@ from one offer row. Across every guarded group it uses the earliest eligible cur
 after full simulation. The completed plan is submitted without another simulation. Earlier requests for another funding pair
 or outside the current policy budget, yield floor or recipe cap are skipped so
 they cannot block a later eligible request.
-The SDK's full recipe simulation and owned submission checks remain mandatory. The account
+When idle cash covers the authorized Ethereum mint or CCTP burn, the keeper
+tries an execution with empty result-gated funding payloads before that action.
+If the compact execution reverts during admission, the keeper simulates the
+full payload. The account
 charges policy, approves, mints, receives PT/YT, verifies exact cash/PT/YT/budget
 deltas and clears allowance atomically. Confirmed reconciliation requires the
 canonical receipt and exactly one matching policy debit. Signed retries retain
@@ -286,7 +402,7 @@ AccessManager tests cover immediate, missing, delayed and revoked grants, RPC an
 decode failures, and reorgs after permission reads. Multi-auction tests cover shared cash, separate pair budgets, partial remaining capacity, RAM retry identity and cancellation isolation.
 Offer tests cover the shared price at both policy precisions with the mainnet partial
 consumption, expiration from the solve start, growing and re-pricing an open offer,
-unresolved and refused updates, and re-bidding after the bot's own cancellation.
+unresolved and refused updates, and re-bidding after a cancellation.
 Regression tests also cover committed funding gates, exact raw JSON rate periods,
 offers without a permission service, on-chain pair discovery, historical filtering, negative membership memoization,
 full auction scans before bidding, maintenance before optional RPC failure and zero-budget
@@ -296,9 +412,29 @@ separate validation; local fixtures do not establish them.
 
 ## Open items
 
-- [ ] Confirm with 3F that a POST under an existing nonce updates an unsigned API-key
-      PUSH offer. 3F confirmed it for signed PULL offers (`docs/3F-PLAN.md`); their API
-      text says a signed PUSH retry must carry identical terms. If 3F refuses the update, the bot logs it once
-      per offer and keeps the offer at its listed terms.
-- [ ] Confirm with 3F whether an accepted offer's mint lease is cut short when the
-      offer's `expiration` passes. The contract does not check it.
+- [ ] Solve-order follow-ups (SYM-1022). 3F resizes an existing offer up or down
+      (confirmed 2026-12-08). A refused re-post is withdrawn on the next pass. Withdrawals forced by
+      a drop in cash or budget go out in a pass of their own, before unanswered auctions
+      are checked, and the full plan follows in the next pass, run at once. No minimum
+      amount or gap between solve starts is required before an offer is shrunk for an
+      earlier auction. The cross-chain
+      pass itself (`tickOffers`) has no test; the plan it runs is tested on books wired to
+      the same ledger.
+
+- [x] 3F confirmed (2026-11-30) that an API-key PUSH offer is resized by posting again
+      with the same `auctionId`, maker and nonce while it is still `SUBMITTED` and not
+      accepted, with `expectedReturn` updated to keep the rate. The "identical terms"
+      rule in their API text is for signed PUSH offers only. A refused update is still
+      logged once per offer and leaves the offer at its listed terms.
+- [x] 3F confirmed (2026-11-30) that `expiration` only has to cover the time until the
+      engine accepts the offer. The mint window is separate: it starts at acceptance,
+      includes the time their authorization transaction takes to confirm, and is read
+      from `mintDeadline` once the offer is `AWAITING_MINT`.
+- The mint window is 2 hours from acceptance today (confirmed 2026-11-30; 3F may change
+  it). 3F's docs (docs.3f.xyz, "Multi-Maker Signed PUSH" and "Onboarding, Acceptance
+  timeout") define it per offer rather than as a constant: `mintDeadline` is "the
+  effective deadline for funding after acceptance, returned by the API", and an offer
+  not funded in time may be failed and given to another facilitator. The solver does
+  not hardcode the length: mints and the bridge cutoff both read each offer's
+  `mintDeadline`. The other-chain bridge needs about 25 minutes of it, and a request
+  with less left is logged as a missed window.

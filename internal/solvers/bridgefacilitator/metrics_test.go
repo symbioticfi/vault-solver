@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -453,4 +454,41 @@ func TestDiscoverAndOfferMalformedOfferRetainsLastCompleteMetric(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReconcileOffersCountsNewFills: an auction counts as a fill when a listing first shows its offer
+// SUCCEEDED; the first listing after start only records the funded offers.
+func TestReconcileOffersCountsNewFills(t *testing.T) {
+	adapter := common.Address{0xAA}
+	expiration := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	statuses := [][]string{{"SUCCEEDED", "SUBMITTED"}, {"SUCCEEDED", "SUCCEEDED", "SUCCEEDED"}}
+	listing := 0
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		offers := make([]map[string]any, 0, 3)
+		for i, status := range statuses[min(listing, len(statuses)-1)] {
+			offers = append(offers, map[string]any{
+				"id": i + 1, "auctionId": i + 1, "status": status, "maker": lowerAddr(adapter),
+				"requestId": common.Address{byte(i + 1)}.Hex(), "amount": "1", "expectedReturn": "1",
+				"nonce": "1", "expiration": expiration,
+			})
+		}
+		listing++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(offers)
+	}))
+	defer api.Close()
+	m, reg := newThreeFTestMetrics(t)
+	m.now = func() time.Time { return time.Unix(123, 0) }
+	s := &Solver{
+		api:     newAPIClient(api.URL, fakeSigner{}, big.NewInt(1), time.Second, logr.Discard()),
+		log:     logr.Discard(),
+		offers:  newOfferTracker(),
+		metrics: m,
+	}
+	for range 3 {
+		if !s.reconcileOffers(t.Context(), []Target{{Adapter: adapter}}) {
+			t.Fatal("reconcile reported incomplete")
+		}
+	}
+	requireThreeFEvent(t, reg, threeFEventFill, "success", 2, 123)
 }

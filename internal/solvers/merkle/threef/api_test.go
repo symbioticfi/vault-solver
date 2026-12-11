@@ -472,3 +472,35 @@ func TestAuctionRateBasisUsesExactJSONBeforeFloatRounding(t *testing.T) {
 		})
 	}
 }
+
+func TestClientRoutesPerChain(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		chainID uint64
+		want    string
+	}{
+		{"legacy route", 0, "/v1/offer"},
+		{"per-chain route", 8453, "/v2/chains/8453/offer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.Path
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte("[]"))
+			}))
+			t.Cleanup(server.Close)
+			t.Setenv("TEST_3F_KEY", "secret-one")
+			c, err := newClient(apiConfig{URL: server.URL, APIKeyEnv: "TEST_3F_KEY", Broker: testBroker, ChainID: tc.chainID}) //nolint:gosec // APIKeyEnv names an environment variable, never a credential.
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Offers(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("path = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

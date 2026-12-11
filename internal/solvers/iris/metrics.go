@@ -12,6 +12,7 @@ import (
 type metrics struct {
 	quotes   *prometheus.CounterVec
 	duration *prometheus.HistogramVec
+	taken    prometheus.Counter
 }
 
 func newMetrics(m *observability.Metrics) *metrics {
@@ -26,8 +27,11 @@ func newMetrics(m *observability.Metrics) *metrics {
 			Name: "iris_quote_duration_seconds", Help: "IRIS quote handler latency, including on-chain signing for firm quotes.",
 			Buckets: []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 20, 25, 30},
 		}, []string{"kind"}),
+		taken: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "iris_quotes_taken_total", Help: "Quotes borrowers took on Iris with the account as solver, counted from process start.",
+		}),
 	}
-	m.Registerer().MustRegister(out.quotes, out.duration)
+	m.Registerer().MustRegister(out.quotes, out.duration, out.taken)
 	return out
 }
 
@@ -37,4 +41,10 @@ func (m *metrics) observe(kind, outcome string, elapsed time.Duration) {
 	}
 	m.quotes.WithLabelValues(kind, outcome).Inc()
 	m.duration.WithLabelValues(kind).Observe(elapsed.Seconds())
+}
+
+func (m *metrics) take() {
+	if m != nil {
+		m.taken.Inc()
+	}
 }

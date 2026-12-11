@@ -82,7 +82,7 @@ func TestOfferExpiryBuffer(t *testing.T) {
 		want       time.Duration
 		wantErr    bool
 	}{
-		{"default covers solve slack and the mint lease", "", 4 * time.Hour, false},
+		{"default covers the solve window, as the non-Merkle solver's does", "", 2 * time.Hour, false},
 		{"configured", "offerExpiryBuffer: 90m\n", 90 * time.Minute, false},
 		{"not a duration", "offerExpiryBuffer: soon\n", 0, true},
 		{"not positive", "offerExpiryBuffer: 0s\n", 0, true},
@@ -91,6 +91,25 @@ func TestOfferExpiryBuffer(t *testing.T) {
 			cfg, err := parseConfig(configNode(t, validConfig+tc.line))
 			if (err != nil) != tc.wantErr || cfg.offerExpiryBuffer != tc.want {
 				t.Fatalf("buffer = %s, err = %v", cfg.offerExpiryBuffer, err)
+			}
+		})
+	}
+}
+
+func TestSolveStartLock(t *testing.T) {
+	for _, tc := range []struct {
+		name, line string
+		want       time.Duration
+		wantErr    bool
+	}{
+		{"default", "", 5 * time.Minute, false},
+		{"configured", "solveStartLock: 2m\n", 2 * time.Minute, false},
+		{"not positive", "solveStartLock: 0s\n", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseConfig(configNode(t, validConfig+tc.line))
+			if (err != nil) != tc.wantErr || cfg.solveStartLock != tc.want {
+				t.Fatalf("lock = %s, err = %v", cfg.solveStartLock, err)
 			}
 		})
 	}

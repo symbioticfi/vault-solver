@@ -2,7 +2,6 @@ package chain
 
 import (
 	"context"
-	"slices"
 	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -50,29 +49,53 @@ func (d *Decimals) Get(ctx context.Context, token common.Address) (int, error) {
 	if len(res) != 1 {
 		return 0, errors.Errorf("erc20.decimals() for %s: multicall returned %d results, want 1", token, len(res))
 	}
-	if !res[0].Success {
-		return 0, errors.Errorf("erc20.decimals() reverted for %s: %s", token, plainReverts.Describe(res[0].ReturnData))
+	v, err := decimalValue(token, res[0])
+	if err == nil {
+		d.store(token, v)
 	}
-	v, err := decodeDecimals(res[0].ReturnData)
-	if err != nil {
-		return 0, err
-	}
-	d.store(token, v)
-	return v, nil
+	return v, err
 }
 
-// GetMany returns decimals for several tokens, reading every uncached one in a SINGLE multicall (so
-// resolving N new tokens costs one round-trip, not N). Cached tokens are served without any call. It
-// is lenient per token: a token whose decimals() reverts is simply omitted from the result (the caller
-// fails that item closed) rather than failing the whole batch — only a transport error is returned.
+// DecimalResult holds either a cached/decoded value or the failure of this token's getter.
+type DecimalResult struct {
+	Value int
+	Err   error
+}
+
+// LookupMany reads every uncached token once in a single multicall. It exposes each
+// contract failure so strict consumers can reject a route with the original reason.
+// A malformed aggregate or a transport failure invalidates the entire operation.
+func (d *Decimals) LookupMany(ctx context.Context, tokens []common.Address) (map[common.Address]DecimalResult, error) {
+	return d.lookupMany(ctx, tokens, true)
+}
+
+// GetMany returns only cached and successfully decoded values. Optional metadata
+// consumers tolerate missing sub-results and retry unresolved tokens on a later read.
 func (d *Decimals) GetMany(ctx context.Context, tokens []common.Address) (map[common.Address]int, error) {
-	out := make(map[common.Address]int, len(tokens))
+	results, err := d.lookupMany(ctx, tokens, false)
+	if err != nil {
+		return nil, err
+	}
+	values := make(map[common.Address]int, len(results))
+	for token, result := range results {
+		if result.Err == nil {
+			values[token] = result.Value
+		}
+	}
+	return values, nil
+}
+
+func (d *Decimals) lookupMany(ctx context.Context, tokens []common.Address, requireCount bool) (map[common.Address]DecimalResult, error) {
+	out := make(map[common.Address]DecimalResult, len(tokens))
 	var miss []common.Address
 	d.mu.Lock()
 	for _, t := range tokens {
-		if v, ok := d.cache[t]; ok {
-			out[t] = v
-		} else if !slices.Contains(miss, t) {
+		if _, seen := out[t]; seen {
+			continue
+		}
+		value, cached := d.cache[t]
+		out[t] = DecimalResult{Value: value}
+		if !cached {
 			miss = append(miss, t)
 		}
 	}
@@ -82,25 +105,36 @@ func (d *Decimals) GetMany(ctx context.Context, tokens []common.Address) (map[co
 	}
 
 	calls := make([]Call, len(miss))
+	data := erc20B.PackDecimals()
 	for i, t := range miss {
-		calls[i] = Call{Target: t, AllowFailure: true, Data: erc20B.PackDecimals()}
+		calls[i] = Call{Target: t, AllowFailure: true, Data: data}
 	}
 	res, err := d.chain.Multicall(ctx, calls)
 	if err != nil {
 		return nil, err
 	}
-	for i, t := range miss {
-		if i >= len(res) || !res[i].Success {
-			continue // token's decimals() reverted — omit; caller skips that market (fail closed)
-		}
-		v, derr := decodeDecimals(res[i].ReturnData)
-		if derr != nil {
+	if requireCount && len(res) != len(calls) {
+		return nil, errors.Errorf("erc20.decimals() multicall returned %d results, want %d", len(res), len(calls))
+	}
+	for i, call := range calls {
+		if i >= len(res) {
+			delete(out, call.Target)
 			continue
 		}
-		d.store(t, v)
-		out[t] = v
+		value, readErr := decimalValue(call.Target, res[i])
+		if readErr == nil {
+			d.store(call.Target, value)
+		}
+		out[call.Target] = DecimalResult{Value: value, Err: readErr}
 	}
 	return out, nil
+}
+
+func decimalValue(token common.Address, result CallResult) (int, error) {
+	if !result.Success {
+		return 0, errors.Errorf("erc20.decimals() reverted for %s: %s", token, plainReverts.Describe(result.ReturnData))
+	}
+	return decodeDecimals(result.ReturnData)
 }
 
 func (d *Decimals) store(token common.Address, v int) {
