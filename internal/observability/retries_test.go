@@ -115,3 +115,73 @@ func TestRetryableKeepsTheError(t *testing.T) {
 		t.Fatalf("Retryable changed the error: %v", err)
 	}
 }
+
+func TestRetriesGapStartsANewStreak(t *testing.T) {
+	ctx, logs := retriesContext(t)
+	now := time.Unix(0, 0)
+	retries := &Retries{now: func() time.Time { return now }}
+	blip := errors.New("rpc: timeout")
+
+	// Two blips with skipped attempts between them are not one outage.
+	retries.Fail(ctx, blip, "quote refresh")
+	now = now.Add(10 * time.Minute)
+	retries.Fail(ctx, blip, "quote refresh")
+	assertLevels(t, logs, zap.InfoLevel, zap.InfoLevel)
+
+	// A slow loop's consecutive failures stay one streak when the tracker knows its interval.
+	slow := &Retries{Interval: 5 * time.Minute, now: func() time.Time { return now }}
+	slow.Fail(ctx, blip, "discover: list auctions")
+	now = now.Add(5 * time.Minute)
+	slow.Fail(ctx, blip, "discover: list auctions")
+	assertLevels(t, logs, zap.InfoLevel, zap.ErrorLevel)
+}
+
+func TestRetriesRecoveryNamesTheOperation(t *testing.T) {
+	ctx, logs := retriesContext(t)
+	now := time.Unix(0, 0)
+	retries := &Retries{now: func() time.Time { return now }}
+	for range 3 {
+		retries.Fail(ctx, errors.New("500"), "poll open orders")
+		now = now.Add(time.Minute)
+	}
+	logs.TakeAll()
+	retries.Ok(ctx)
+	got := logs.TakeAll()
+	if len(got) != 1 || got[0].ContextMap()["operation"] != "poll open orders" {
+		t.Fatalf("recovery = %+v", got)
+	}
+}
+
+func TestRetriesObserve(t *testing.T) {
+	ctx, logs := retriesContext(t)
+	now := time.Unix(0, 0)
+	retries := &Retries{now: func() time.Time { return now }}
+	retries.Observe(ctx, Retryable(errors.New("read")), "iteration failed")
+	retries.Observe(ctx, errors.New("broadcast"), "iteration failed")
+	now = now.Add(retryEscalation)
+	retries.Observe(ctx, Retryable(errors.New("read")), "iteration failed")
+	assertLevels(t, logs, zap.InfoLevel, zap.ErrorLevel, zap.ErrorLevel)
+
+	retries.Observe(ctx, nil, "iteration failed")
+	now = now.Add(time.Second)
+	retries.Observe(ctx, Retryable(errors.New("read")), "iteration failed")
+	assertLevels(t, logs, zap.InfoLevel, zap.InfoLevel) // recovery, then a fresh streak
+}
+
+func TestKeyedRetriesKeepAStreakPerKey(t *testing.T) {
+	ctx, logs := retriesContext(t)
+	now := time.Unix(0, 0)
+	keyed := &KeyedRetries{now: func() time.Time { return now }}
+	outage := errors.New("list offers: 500")
+	for range 3 {
+		keyed.For("a").Fail(ctx, outage, "list offers")
+		keyed.For("b").Ok(ctx) // another adapter's success does not end a's streak
+		now = now.Add(time.Minute)
+	}
+	assertLevels(t, logs, zap.InfoLevel, zap.InfoLevel, zap.ErrorLevel)
+
+	keyed.For("b").Fail(ctx, outage, "list offers") // nor does a's report hide b's failures
+	if got := logs.TakeAll(); len(got) != 1 || got[0].ContextMap()["failures"] != int64(1) {
+		t.Fatalf("b's first failure = %+v", got)
+	}
+}

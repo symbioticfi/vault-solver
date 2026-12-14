@@ -107,15 +107,14 @@ func (w *wsClient) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// A connection that was healthy for a while resets the backoff and ends a failure streak.
-		healthy := time.Since(start) > w.cfg.BackoffMax
-		if healthy {
-			reconnects.Ok(ctx)
-		}
+		// Only a clean end ends a failure streak: a connection that comes up and then drops keeps failing.
 		if err != nil {
 			reconnects.Fail(ctx, err, "ws connection ended; reconnecting")
+		} else {
+			reconnects.Ok(ctx)
 		}
-		if healthy {
+		// Reset backoff if the last connection was healthy for a while.
+		if time.Since(start) > w.cfg.BackoffMax {
 			backoff = w.cfg.BackoffInitial
 		}
 		select {

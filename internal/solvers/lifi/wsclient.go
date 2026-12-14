@@ -63,9 +63,10 @@ func (f *orderFeed) run(
 		}
 		if ready {
 			backoff = initialWSBackoff
-			reconnects.Ok(ctx)
 		}
+		// Only a clean disconnect ends a streak: a feed that connects and then drops keeps failing.
 		if ready && normalDisconnect(err) {
+			reconnects.Ok(ctx)
 			observability.Log(ctx).Info(
 				"order feed disconnected; reconnecting", "error", err.Error(), "backoff", backoff.String())
 		} else {

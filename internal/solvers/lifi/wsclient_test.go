@@ -179,15 +179,15 @@ func TestOrderFeedDisconnectLogLevel(t *testing.T) {
 		status    int
 		reset     bool
 		ready     bool
-		routine   bool // routine disconnects log at Info; the rest count as retried failures
+		wantInfo  bool // a routine disconnect at Info; the rest count as retried failures
 	}{
-		{name: "normal closure", closeCode: websocket.CloseNormalClosure, ready: true, routine: true},
-		{name: "going away", closeCode: websocket.CloseGoingAway, ready: true, routine: true},
-		{name: "unexpected EOF", ready: true, routine: true},
-		{name: "no status", closeCode: websocket.CloseNoStatusReceived, ready: true, routine: true},
-		{name: "service restart", closeCode: websocket.CloseServiceRestart, ready: true, routine: true},
-		{name: "try again later", closeCode: websocket.CloseTryAgainLater, ready: true, routine: true},
-		{name: "connection reset", reset: true, ready: true, routine: true},
+		{name: "normal closure", closeCode: websocket.CloseNormalClosure, ready: true, wantInfo: true},
+		{name: "going away", closeCode: websocket.CloseGoingAway, ready: true, wantInfo: true},
+		{name: "unexpected EOF", ready: true, wantInfo: true},
+		{name: "no status", closeCode: websocket.CloseNoStatusReceived, ready: true, wantInfo: true},
+		{name: "service restart", closeCode: websocket.CloseServiceRestart, ready: true, wantInfo: true},
+		{name: "try again later", closeCode: websocket.CloseTryAgainLater, ready: true, wantInfo: true},
+		{name: "connection reset", reset: true, ready: true, wantInfo: true},
 		{name: "early EOF"},
 		{name: "early connection reset", reset: true},
 		{name: "early normal closure", closeCode: websocket.CloseNormalClosure},
@@ -247,8 +247,8 @@ func TestOrderFeedDisconnectLogLevel(t *testing.T) {
 				close(readStarted)
 			}}, func(context.Context, orderMessage) {})
 			_, retried := event["failures"]
-			if event == nil || retried == tc.routine || event["error"] == nil || event["backoff"] != "1s" {
-				t.Fatalf("disconnect log = %v, want routine=%v with error and backoff", event, tc.routine)
+			if event == nil || retried == tc.wantInfo || event["error"] == nil || event["backoff"] != "1s" {
+				t.Fatalf("disconnect log = %v, want Info=%v with error and backoff", event, tc.wantInfo)
 			}
 		})
 	}

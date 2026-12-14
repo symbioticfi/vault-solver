@@ -355,11 +355,7 @@ func runFillLoop[T any](ctx context.Context, e *Engine, next func(context.Contex
 			fill, startErr = start(ctx, work)
 		}
 		if ctx.Err() == nil {
-			if err == nil {
-				reads.Ok(ctx)
-			} else {
-				reads.Fail(ctx, err, "Merkle award iteration failed")
-			}
+			reads.Observe(ctx, observability.Retryable(err), "Merkle award iteration failed")
 			if startErr != nil {
 				observability.Log(ctx).Error(startErr, "Merkle award iteration failed")
 			}

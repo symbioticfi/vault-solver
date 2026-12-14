@@ -80,9 +80,10 @@ type Solver struct {
 	// point back at it (spec §12). Process-local and best effort; a miss changes nothing.
 	links *observability.SpanLinks
 	// Retried reads of the discover and reconcile passes; a failure keeps the last known state.
+	// Per-adapter reads keep a streak for each adapter, keyed by its address.
 	auctionListings observability.Retries
-	offerListings   observability.Retries
-	exposureReads   observability.Retries
+	offerListings   observability.KeyedRetries
+	exposureReads   observability.KeyedRetries
 }
 
 func deduplicateAdapters(adapters []common.Address) []common.Address {
@@ -142,6 +143,10 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		operations: operations,
 		links:      observability.NewSpanLinks(),
 	}
+	// The reads run on the discover cadence, which can be longer than the escalation window.
+	s.auctionListings.Interval = cfg.Intervals.Discover
+	s.offerListings.Interval = cfg.Intervals.Discover
+	s.exposureReads.Interval = cfg.Intervals.Discover
 	// Seed the offer nonce sequence from the wall clock so it stays monotonic across restarts.
 	s.nonceSeq.Store(uint64(time.Now().UnixNano()))
 	return s, nil
@@ -189,7 +194,7 @@ func (s *Solver) Run(ctx context.Context) error {
 		s.redeemAll(ctx)
 	}
 
-	var adapterRefreshes observability.Retries
+	adapterRefreshes := observability.Retries{Interval: s.cfg.Intervals.Discover}
 	for {
 		select {
 		case <-ctx.Done():
@@ -221,17 +226,18 @@ func (s *Solver) reconcileOffers(ctx context.Context, targets []Target) bool {
 
 	now := time.Now()
 	complete := true
-	listed := true
 	for _, t := range targets {
+		listings := s.offerListings.For(t.Adapter.Hex())
 		offers, err := s.api.listOffers(ctx, t.Adapter)
 		if err != nil {
-			complete, listed = false, false
+			complete = false
 			if stageErr == nil {
 				stageErr = err
 			}
-			s.offerListings.Fail(ctx, err, "reconcile offers: list offers", "adapter", t.Adapter.Hex())
+			listings.Fail(ctx, err, "reconcile offers: list offers", "adapter", t.Adapter.Hex())
 			continue
 		}
+		listings.Ok(ctx)
 		live := make(map[int64]offerState)
 		funded := make(map[int64]bool)
 		for _, o := range offers {
@@ -308,9 +314,6 @@ func (s *Solver) reconcileOffers(ctx context.Context, targets []Target) bool {
 		}
 		s.offers.reconcileAdapter(t.Adapter, live)
 		s.observeFills(ctx, t.Adapter, funded)
-	}
-	if listed {
-		s.offerListings.Ok(ctx)
 	}
 	return complete
 }
@@ -391,18 +394,16 @@ func (s *Solver) discoverAndOffer(ctx context.Context) {
 		st, lerr := s.reader.liquidityAndExposure(ctx, t.Adapter)
 		if lerr != nil {
 			liquidityReadsFailed++
-			s.exposureReads.Fail(ctx, lerr, "offer: liquidity/exposure", "adapter", t.Adapter.Hex())
+			s.exposureReads.For(t.Adapter.Hex()).Fail(ctx, lerr, "offer: liquidity/exposure", "adapter", t.Adapter.Hex())
 			continue
 		}
+		s.exposureReads.For(t.Adapter.Hex()).Ok(ctx)
 		s.offers.dropFunded(t.Adapter, st.requests)
 		observability.Log(ctx).V(1).Info("adapter liquidity",
 			"adapter", t.Adapter.Hex(), "fundable", st.fundable.String(), "openRequests", st.openCount,
 			"maxAssets", st.maxAssets.String(), "minAssets", st.minAssets.String(),
 			"minYieldPpm", st.minYieldPpm.String())
 		offerings = append(offerings, &adapterOffering{target: t, st: st})
-	}
-	if liquidityReadsFailed == 0 {
-		s.exposureReads.Ok(ctx)
 	}
 	now := time.Now()
 	s.offers.pruneExpired(now)
@@ -668,18 +669,16 @@ func (s *Solver) reconcile(ctx context.Context) {
 		st, err := s.reader.liquidityAndExposure(ctx, t.Adapter)
 		if err != nil {
 			complete = false
-			s.exposureReads.Fail(ctx, err, "reconcile", "adapter", t.Adapter.Hex())
+			s.exposureReads.For(t.Adapter.Hex()).Fail(ctx, err, "reconcile", "adapter", t.Adapter.Hex())
 			continue
 		}
+		s.exposureReads.For(t.Adapter.Hex()).Ok(ctx)
 		successfulReads++
 		totalOpen += st.openCount
 		observability.Log(ctx).Info("reconcile", "adapter", t.Adapter.Hex(),
 			"openRequests", st.openCount, "fundable", st.fundable.String())
 	}
 	s.observeTargetDerivedState(threeFStateActiveRequests, totalOpen, complete)
-	if complete {
-		s.exposureReads.Ok(ctx)
-	}
 	outcome := observability.ExternalOperationSuccess
 	switch {
 	case len(s.targets) != 0 && successfulReads == 0:

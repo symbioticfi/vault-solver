@@ -45,7 +45,8 @@ type apiMonitor struct {
 	monitorPoll time.Duration
 	tracer      *observability.Tracer
 
-	snap      atomic.Pointer[snapshot]
+	snap atomic.Pointer[snapshot]
+
 	refreshes observability.Retries
 }
 

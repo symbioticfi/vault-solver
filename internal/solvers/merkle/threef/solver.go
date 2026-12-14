@@ -73,14 +73,8 @@ func (s *Solver) Run(ctx context.Context) error {
 			var err error
 			changed, err = s.tickOffers(run)
 			cancel()
-			switch {
-			case err == nil:
-				offers.Ok(ctx)
-			case errors.Is(err, context.Canceled):
-			case observability.IsRetryable(err):
-				offers.Fail(ctx, err, "3f offer iteration failed")
-			default:
-				observability.Log(ctx).Error(err, "3f offer iteration failed")
+			if !errors.Is(err, context.Canceled) {
+				offers.Observe(ctx, err, "3f offer iteration failed")
 			}
 		}
 		// A pass that changed offers is followed at once by another, which reads everything again:
