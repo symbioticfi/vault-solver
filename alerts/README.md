@@ -40,8 +40,7 @@ Validate edits with a local `promtool` (the committed tests are verified with Pr
 make test-alerts
 ```
 
-Set `PROMTOOL=/path/to/promtool` when it is not on `PATH`. CI runs the same target with a pinned,
-checksum-verified official Prometheus `v3.15.0` binary.
+Set `PROMTOOL=/path/to/promtool` when it is not on `PATH`.
 
 The unit cases cover single sibling races/caps, sustained signals and pending time, peer-fill
 suppression, EOA and namespace isolation, actual expiry versus retry exhaustion, counter resets,
