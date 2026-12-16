@@ -13,6 +13,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/symbioticfi/vault-solver/api/threef"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 var (
@@ -55,10 +56,10 @@ func TestIdentity(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/v1/facilitator/offer-address" {
-					_ = json.NewEncoder(w).Encode(map[string]any{"facilitator": tc.broker, "offerAddress": tc.account})
+					testutil.WriteJSON(t, w, map[string]any{"facilitator": tc.broker, "offerAddress": tc.account})
 					return
 				}
-				_ = json.NewEncoder(w).Encode([]map[string]any{{"maker": testAccount.Hex(), "submissionsEnabled": tc.enabled, "isDefault": true}})
+				testutil.WriteJSON(t, w, []map[string]any{{"maker": testAccount.Hex(), "submissionsEnabled": tc.enabled, "isDefault": true}})
 			})
 			if err := c.Identity(t.Context(), testAccount); (err != nil) != tc.wantErr {
 				t.Fatalf("Identity error: %v", err)
@@ -80,10 +81,10 @@ func TestIdentitySendsSingleAPIKeyHeader(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/v1/facilitator/offer-address" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"facilitator": testBroker.Hex(), "offerAddress": testAccount.Hex()})
+			testutil.WriteJSON(t, w, map[string]any{"facilitator": testBroker.Hex(), "offerAddress": testAccount.Hex()})
 			return
 		}
-		_ = json.NewEncoder(w).Encode([]map[string]any{{"maker": testAccount.Hex(), "submissionsEnabled": true, "isDefault": true}})
+		testutil.WriteJSON(t, w, []map[string]any{{"maker": testAccount.Hex(), "submissionsEnabled": true, "isDefault": true}})
 	})
 	if err := c.Identity(t.Context(), testAccount); err != nil {
 		t.Fatal(err)

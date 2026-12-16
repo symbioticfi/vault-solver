@@ -1,7 +1,6 @@
 package bridgefacilitator
 
 import (
-	"encoding/json"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -13,10 +12,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/testutil"
+	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/symbioticfi/vault-solver/internal/chain"
 	"github.com/symbioticfi/vault-solver/internal/observability/metricstest"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 func newThreeFTestMetrics(t *testing.T) (*threeFMetrics, *prometheus.Registry) {
@@ -96,7 +96,7 @@ func TestThreeFBacklogNonemptySinceTimestampTracksAuthoritativeTransitions(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := testutil.GatherAndCompare(reg, strings.NewReader(`# HELP threef_backlog_nonempty_since_timestamp Unix timestamp when this process first observed a continuous non-empty 3F backlog in complete authoritative snapshots by view; 0 before the first authoritative non-empty observation or after an authoritative empty snapshot. Pair with solver_bot_workflow_last_observation_timestamp; resets on process restart; not an item age.
+	if err := promtest.GatherAndCompare(reg, strings.NewReader(`# HELP threef_backlog_nonempty_since_timestamp Unix timestamp when this process first observed a continuous non-empty 3F backlog in complete authoritative snapshots by view; 0 before the first authoritative non-empty observation or after an authoritative empty snapshot. Pair with solver_bot_workflow_last_observation_timestamp; resets on process restart; not an item age.
 # TYPE threef_backlog_nonempty_since_timestamp gauge
 threef_backlog_nonempty_since_timestamp{view="active_requests"} 0
 threef_backlog_nonempty_since_timestamp{view="redeemable"} 0
@@ -403,9 +403,9 @@ func TestDiscoverAndOfferMalformedOfferRetainsLastCompleteMetric(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/v1/auction":
-					_ = json.NewEncoder(w).Encode([]any{})
+					testutil.WriteJSON(t, w, []any{})
 				case "/v1/offer":
-					_ = json.NewEncoder(w).Encode([]map[string]any{{
+					testutil.WriteJSON(t, w, []map[string]any{{
 						"id": 1, "auctionId": 2, "status": tc.status, "maker": "0x00000000000000000000000000000000000000a0",
 						"requestId": "0x00000000000000000000000000000000000000b0", "asset": nil, "vault": nil,
 						"amount": tc.amount, "expectedReturn": "1", "nonce": "1", "expiration": tc.expiration, "signature": nil,
@@ -474,7 +474,7 @@ func TestReconcileOffersCountsNewFills(t *testing.T) {
 		}
 		listing++
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(offers)
+		testutil.WriteJSON(t, w, offers)
 	}))
 	defer api.Close()
 	m, reg := newThreeFTestMetrics(t)

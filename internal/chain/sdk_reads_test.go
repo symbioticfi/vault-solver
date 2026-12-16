@@ -21,6 +21,7 @@ import (
 	"github.com/symbioticfi/merkle-executor/sdk/protocolio"
 	"github.com/symbioticfi/merkle-executor/sdk/recipes"
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 var _ recipes.BatchReader = (*Client)(nil)
@@ -40,7 +41,7 @@ func TestSDKBatchAggregatesPinnedGettersAndKeepsSimulationCaller(t *testing.T) {
 			return
 		}
 		if q.Method != "eth_call" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": "0x1"})
+			testutil.WriteJSON(t, w, map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": "0x1"})
 			return
 		}
 		calls.Add(1)
@@ -82,7 +83,7 @@ func TestSDKBatchAggregatesPinnedGettersAndKeepsSimulationCaller(t *testing.T) {
 			}
 			result = []byte{3}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": hexutil.Bytes(result)})
+		testutil.WriteJSON(t, w, map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": hexutil.Bytes(result)})
 	}))
 	defer server.Close()
 	client, err := Dial(t.Context(), []string{server.URL}, "", common.HexToAddress("0x99").Hex(), 0)
@@ -127,7 +128,7 @@ func TestSDKCodeOverridePreservesFullCallAndNumericBlock(t *testing.T) {
 			}
 			result = "0x0a"
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result})
+		testutil.WriteJSON(t, w, map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result})
 	}))
 	defer server.Close()
 	client, err := Dial(t.Context(), []string{server.URL}, "", common.HexToAddress("0x99").Hex(), 0)

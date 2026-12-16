@@ -1,11 +1,12 @@
 package discounts
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 func TestListDiscountsRequiresCapacityObservationBlock(t *testing.T) {
@@ -36,7 +37,7 @@ func TestListDiscountsRequiresCapacityObservationBlock(t *testing.T) {
 					item["blockNumber"] = tc.block
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"protocol": "0x0000000000000000000000000000000000000bbb", "discounts": []any{item}})
+				testutil.WriteJSON(t, w, map[string]any{"protocol": "0x0000000000000000000000000000000000000bbb", "discounts": []any{item}})
 			}))
 			t.Cleanup(srv.Close)
 			list, err := NewClient(srv.URL).ListDiscounts(t.Context())

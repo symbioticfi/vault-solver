@@ -21,6 +21,7 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 	"github.com/symbioticfi/vault-solver/internal/chain"
 	"github.com/symbioticfi/vault-solver/internal/solver"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 type factorySigner struct{ address common.Address }
@@ -119,9 +120,9 @@ func TestFactoryDiscoversSharedSignerWithoutStartingWork(t *testing.T) {
 					results[i] = map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result}
 				}
 				if batch {
-					_ = json.NewEncoder(w).Encode(results)
+					testutil.WriteJSON(t, w, results)
 				} else {
-					_ = json.NewEncoder(w).Encode(results[0])
+					testutil.WriteJSON(t, w, results[0])
 				}
 			}))
 			defer server.Close()
@@ -181,7 +182,7 @@ func TestFactoryRejectsStrategyObjectsAndDuplicatesBeforeRPC(t *testing.T) {
 					t.Error("invalid config triggered RPC", q.Method)
 					return
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": "0x1"})
+				testutil.WriteJSON(t, w, map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": "0x1"})
 			}))
 			defer server.Close()
 			client, err := chain.Dial(t.Context(), []string{server.URL}, "", common.HexToAddress("0x99").Hex(), 0)
