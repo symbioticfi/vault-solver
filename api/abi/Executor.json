@@ -515,7 +515,7 @@
   },
   {
     "type": "function",
-    "name": "fillWithPreCalls",
+    "name": "fillWithPermit",
     "inputs": [
       {
         "name": "order",
@@ -746,31 +746,19 @@
         "internalType": "bytes"
       },
       {
-        "name": "preCalls",
-        "type": "tuple[]",
-        "internalType": "struct IExecutor.PreCall[]",
-        "components": [
-          {
-            "name": "target",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "value",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "data",
-            "type": "bytes",
-            "internalType": "bytes"
-          },
-          {
-            "name": "allowFailure",
-            "type": "bool",
-            "internalType": "bool"
-          }
-        ]
+        "name": "v",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "r",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "s",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "outputs": [],
@@ -829,7 +817,7 @@
   },
   {
     "type": "function",
-    "name": "supportsPreCalls",
+    "name": "supportsPermit",
     "inputs": [],
     "outputs": [
       {

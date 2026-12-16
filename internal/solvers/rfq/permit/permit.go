@@ -14,7 +14,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/go-errors/errors"
 
-	"github.com/symbioticfi/vault-solver/api/bindings/erc20"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/rfqbackendinternal"
 	"github.com/symbioticfi/vault-solver/internal/chain"
@@ -26,7 +25,6 @@ import (
 
 var (
 	executorBinding = executor.NewExecutor()
-	tokenBinding    = erc20.NewERC20()
 	decoder         = liquidlane.RevertDecoder(&executor.ExecutorMetaData)
 )
 
@@ -60,11 +58,11 @@ type multicaller interface {
 }
 
 // Client checks Executor capabilities before polling. Only an opted-in solver
-// has a private API client. The spender is always read from the Executor.
+// has a private API client. The Executor owns the token permit call.
 type Client struct {
 	filler, caller common.Address
 	configured     common.Address
-	reactor        common.Address
+	verified       bool
 	chain          multicaller
 	api            *rfqbackendinternal.APIClient
 }
@@ -103,8 +101,9 @@ func (c *Client) Initialize(ctx context.Context) (bool, error) {
 	if c == nil {
 		return false, nil
 	}
+	c.verified = false
 	const maxCallers = 256
-	calls := []chain.Call{{Target: c.filler, Data: executorBinding.PackSupportsPreCalls(), AllowFailure: true}}
+	calls := []chain.Call{{Target: c.filler, Data: executorBinding.PackSupportsPermit(), AllowFailure: true}}
 	if c.api != nil {
 		calls = append(calls, chain.Call{Target: c.filler, Data: executorBinding.PackREACTOR(), AllowFailure: true})
 		for i := range maxCallers {
@@ -123,20 +122,20 @@ func (c *Client) Initialize(ctx context.Context) (bool, error) {
 		if c.api == nil && len(probe.ReturnData) == 0 {
 			return false, nil
 		}
-		return false, errors.Errorf("executor supportsPreCalls reverted: %s", decoder.Describe(probe.ReturnData))
+		return false, errors.Errorf("executor supportsPermit reverted: %s", decoder.Describe(probe.ReturnData))
 	}
 	if len(probe.ReturnData) != 32 {
-		return false, errors.Errorf("executor supportsPreCalls returned %d bytes, expected 32", len(probe.ReturnData))
+		return false, errors.Errorf("executor supportsPermit returned %d bytes, expected 32", len(probe.ReturnData))
 	}
-	supported, err := executorBinding.UnpackSupportsPreCalls(probe.ReturnData)
+	supported, err := executorBinding.UnpackSupportsPermit(probe.ReturnData)
 	if err != nil {
-		return false, errors.Errorf("decode executor supportsPreCalls: %w", err)
+		return false, errors.Errorf("decode executor supportsPermit: %w", err)
 	}
 	if c.api == nil {
 		return supported, nil
 	}
 	if !supported {
-		return false, errors.New("supportsPermit requires executor supportsPreCalls to be true")
+		return false, errors.New("executor supportsPermit returned false")
 	}
 	if !results[1].Success {
 		return false, errors.Errorf("executor REACTOR reverted: %s", decoder.Describe(results[1].ReturnData))
@@ -160,7 +159,7 @@ func (c *Client) Initialize(ctx context.Context) (bool, error) {
 			return false, errors.Errorf("decode executor callers(%d): %w", i, err)
 		}
 		if caller == c.caller {
-			c.reactor = reactor
+			c.verified = true
 			return true, nil
 		}
 	}
@@ -169,9 +168,8 @@ func (c *Client) Initialize(ctx context.Context) (bool, error) {
 
 // Authorization exists only for the current fill attempt.
 type Authorization struct {
-	reactor common.Address
-	v       uint8
-	r, s    [32]byte
+	v    uint8
+	r, s [32]byte
 }
 
 // Resolve fails closed for a flagged order. Do not include response bodies,
@@ -180,7 +178,7 @@ func (c *Client) Resolve(ctx context.Context, orderID string, required bool) (*A
 	if !required {
 		return nil, nil
 	}
-	if c == nil || c.api == nil || c.reactor == (common.Address{}) {
+	if c == nil || c.api == nil || !c.verified {
 		return nil, errors.New("order requires a permit but executor permit support has not been enabled and verified")
 	}
 	if orderID == "" {
@@ -199,10 +197,10 @@ func (c *Client) Resolve(ctx context.Context, orderID string, required bool) (*A
 		}
 		return nil, errors.Errorf("permit endpoint returned HTTP %d without a usable signature", response.StatusCode)
 	}
-	return parseSignature(c.reactor, result.PermitSignature)
+	return parseSignature(result.PermitSignature)
 }
 
-func parseSignature(reactor common.Address, signature string) (*Authorization, error) {
+func parseSignature(signature string) (*Authorization, error) {
 	if len(signature) != 132 || !strings.HasPrefix(signature, "0x") {
 		return nil, errors.New("permitSignature must contain exactly 65 hex-encoded bytes")
 	}
@@ -216,21 +214,14 @@ func parseSignature(reactor common.Address, signature string) (*Authorization, e
 	if !crypto.ValidateSignatureValues(sig[64]-27, new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64]), true) {
 		return nil, errors.New("permitSignature r or s is not canonical")
 	}
-	return &Authorization{reactor: reactor, v: sig[64], r: [32]byte(sig[:32]), s: [32]byte(sig[32:64])}, nil
+	return &Authorization{v: sig[64], r: [32]byte(sig[:32]), s: [32]byte(sig[32:64])}, nil
 }
 
-// PackFill builds only the ERC-2612 call derived from this signed order and
-// the verified Reactor. A previously consumed permit may revert. Reactor still
-// enforces sufficient allowance when it collects the input immediately after.
+// PackFill appends only the signature. The Executor derives the permit terms
+// from the signed order and its immutable Reactor.
 func (a *Authorization) PackFill(order executor.IReactorOrder, protocolSig []byte, swaps []executor.IReactorSwapInput, discounts []executor.IReactorDiscountSwapInput, data []byte) ([]byte, error) {
 	if a == nil {
 		return executorBinding.TryPackFill(order, protocolSig, swaps, discounts, data)
 	}
-	request := order.Request
-	input, err := tokenBinding.TryPackPermit(order.Swapper, a.reactor, request.AmountIn, request.Deadline, a.v, a.r, a.s)
-	if err != nil {
-		return nil, errors.Errorf("pack ERC-2612 permit: %w", err)
-	}
-	preCalls := []executor.IExecutorPreCall{{Target: request.TokenIn, Value: new(big.Int), Data: input, AllowFailure: true}}
-	return executorBinding.TryPackFillWithPreCalls(order, protocolSig, swaps, discounts, data, preCalls)
+	return executorBinding.TryPackFillWithPermit(order, protocolSig, swaps, discounts, data, a.v, a.r, a.s)
 }

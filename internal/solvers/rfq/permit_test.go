@@ -3,19 +3,15 @@ package rfq
 import (
 	"bytes"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
-	"github.com/symbioticfi/vault-solver/api/bindings/erc20"
-	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 )
@@ -103,33 +99,20 @@ func TestNativePermitFill(t *testing.T) {
 				}
 				return
 			}
-			selector := crypto.Keccak256([]byte("fillWithPreCalls" + strings.TrimSuffix(strings.TrimPrefix(fillSignature, "fill"), ")") + ",(address,uint256,bytes,bool)[])"))[:4]
+			selector := crypto.Keccak256([]byte("fillWithPermit" + strings.TrimSuffix(strings.TrimPrefix(fillSignature, "fill"), ")") + ",uint8,bytes32,bytes32)"))[:4]
 			if len(req.Data) < 4 || !bytes.Equal(req.Data[:4], selector) {
 				t.Fatal("did not submit a typed permit fill")
 			}
-			args, err := executorABI.Methods["fillWithPreCalls"].Inputs.Unpack(req.Data[4:])
+			args, err := executorABI.Methods["fillWithPermit"].Inputs.Unpack(req.Data[4:])
 			if err != nil {
 				t.Fatal(err)
+			}
+			if len(args) != 8 || args[5] != uint8(28) || args[6] != [32]byte(bytes.Repeat([]byte{0x11}, 32)) || args[7] != [32]byte(bytes.Repeat([]byte{0x22}, 32)) {
+				t.Fatal("permit signature mismatch")
 			}
 			got, err := executorABI.Methods["fill"].Inputs.Pack(args[:5]...)
 			if err != nil || !bytes.Equal(ordinary[4:], got) {
 				t.Fatalf("signed order or native calls changed: %v", err)
-			}
-			calls := *abi.ConvertType(args[5], new([]executor.IExecutorPreCall)).(*[]executor.IExecutorPreCall)
-			if len(calls) != 1 || calls[0].Target != order.Request.TokenIn || calls[0].Value.Sign() != 0 || !calls[0].AllowFailure {
-				t.Fatal("expected one optional, zero-value call to the input token")
-			}
-			data := calls[0].Data
-			if len(data) != 4+32*7 || !bytes.Equal(data[:4], common.FromHex("0xd505accf")) {
-				t.Fatal("incorrect ERC-2612 selector or payload")
-			}
-			values, err := erc20.NewERC20().GetABI().Methods["permit"].Inputs.Unpack(data[4:])
-			if err != nil {
-				t.Fatal(err)
-			}
-			if values[0] != order.Swapper || values[1] != reactor || values[2].(*big.Int).Cmp(order.Request.AmountIn) != 0 || values[3].(*big.Int).Cmp(order.Request.Deadline) != 0 ||
-				values[4] != uint8(28) || values[5] != [32]byte(bytes.Repeat([]byte{0x11}, 32)) || values[6] != [32]byte(bytes.Repeat([]byte{0x22}, 32)) {
-				t.Fatal("permit owner, spender, amount, deadline or signature mismatch")
 			}
 		})
 	}

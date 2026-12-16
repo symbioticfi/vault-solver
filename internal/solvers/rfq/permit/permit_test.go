@@ -29,11 +29,11 @@ func TestInitializeRequiresCapabilitySpenderAndKeeper(t *testing.T) {
 	}{
 		{"authorized", true, true, ""},
 		{"legacy", false, false, ""},
-		{"legacy enabled", true, false, "supportsPreCalls reverted"},
+		{"legacy enabled", true, false, "supportsPermit reverted"},
 		{"opt out", false, true, ""},
-		{"disabled by contract", true, false, "supportsPreCalls to be true"},
+		{"disabled by contract", true, false, "supportsPermit returned false"},
 		{"bad response", false, false, "returned 1 bytes"},
-		{"bad revert", false, false, "supportsPreCalls reverted"},
+		{"bad revert", false, false, "supportsPermit reverted"},
 		{"rpc error", false, false, "probe executor"},
 		{"wrong spender", true, false, "differs from configured"},
 		{"zero spender", true, false, "invalid REACTOR"},
@@ -46,7 +46,7 @@ func TestInitializeRequiresCapabilitySpenderAndKeeper(t *testing.T) {
 					data   []byte
 					answer common.Address
 				}{
-					{executorBinding.PackSupportsPreCalls(), common.HexToAddress("0x1")},
+					{executorBinding.PackSupportsPermit(), common.HexToAddress("0x1")},
 					{executorBinding.PackREACTOR(), reactor},
 					{executorBinding.PackCallers(big.NewInt(0)), filler},
 					{executorBinding.PackCallers(big.NewInt(1)), caller},
@@ -91,7 +91,7 @@ func TestInitializeRequiresCapabilitySpenderAndKeeper(t *testing.T) {
 			if explicit != test.explicit || (test.want == "" && err != nil) || (test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want))) {
 				t.Fatalf("explicit %t, got %v want %s", explicit, err, test.want)
 			}
-			if (c.reactor == reactor) != (test.enabled && test.explicit) {
+			if c.verified != (test.enabled && test.explicit) {
 				t.Fatal("executor spender was not bound to a verified keeper and reactor")
 			}
 		})
@@ -101,12 +101,12 @@ func TestInitializeRequiresCapabilitySpenderAndKeeper(t *testing.T) {
 func TestSignatureMustBeCanonical(t *testing.T) {
 	raw := strings.Repeat("01", 64)
 	for _, value := range []string{"", "0x", "0X" + raw + "1b", "0x" + raw + "0", "0x" + raw + "01", "0x" + raw + "1d", "0x" + raw + "1c00", "0x" + strings.Repeat("xx", 64) + "1c", "0x" + strings.Repeat("ff", 64) + "1c", "0x" + strings.Repeat("00", 64) + "1c"} {
-		if _, err := parseSignature(common.HexToAddress("1"), value); err == nil {
+		if _, err := parseSignature(value); err == nil {
 			t.Fatal("accepted a malformed permit")
 		}
 	}
 	for _, v := range []string{"1b", "1c"} {
-		if _, err := parseSignature(common.HexToAddress("1"), "0x"+raw+v); err != nil {
+		if _, err := parseSignature("0x" + raw + v); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -136,7 +136,7 @@ func TestResolveRequiresPrivateSuccessfulResponse(t *testing.T) {
 				_, _ = w.Write([]byte(test.body))
 			}))
 			defer server.Close()
-			r := &Client{api: newAPI(server.URL), filler: filler, reactor: common.HexToAddress("9")}
+			r := &Client{api: newAPI(server.URL), filler: filler, verified: true}
 			auth, err := r.Resolve(t.Context(), id, true)
 			if auth != nil || err == nil || strings.Contains(err.Error(), "sensitive") {
 				t.Fatal("unusable permit accepted or leaked")

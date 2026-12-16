@@ -22,23 +22,22 @@ push path; orders are found exclusively by polling the backend.
   backend, then drives each order through `queued → submitting → submitted → {filled|expired|failed}`.
 - **Execution** — builds `Executor.fill(Order, protocolSig, Swap[], DiscountSwapInput[], bytes)` and
   sends it; `Reactor` validates and funds the input arrays, then calls `Executor.execute()`.
-  Native solvers probe `supportsPreCalls()` on startup. Legacy Executors run the
+  Native solvers probe `supportsPermit()` on startup. Legacy Executors run the
   direct and discounted funding arrays themselves and require empty extra calls.
   Upgraded Executors require explicit callback swaps for every native fill, even
   when permit support is disabled. Merkle mode always supplies explicit recipes.
 - **ERC-2612** — `internal/solvers/rfq/permit` handles native and Merkle orders.
   Only opted-in filling instances advertise `supportsPermit`. They confirm
-  pre-call support, read the immutable `REACTOR()` spender and verify the keeper
+  permit support, read the immutable `REACTOR()` spender and verify the keeper
   appears in the first 256 Executor callers at startup. An open award marked
   `hasPermit` requires a fresh `GET /api-internal/v1/orders/{orderId}/permit?filler=<executor>`
   during submission. The solver accepts only a canonical 65-byte signature with
-  v 27 or 28 and constructs a single zero-value ERC-2612 pre-call using the signed
-  token, owner, amount and deadline and the verified Reactor. It submits
-  `Executor.fillWithPreCalls` with the original five arguments and that pre-call.
-  The call allows failure in case the permit was already consumed. Reactor still
-  requires sufficient allowance to collect the input. Missing or malformed
-  signatures block submission. The signature is absent from public orders, the
-  order journal and diagnostics. See [rollout instructions](../README.md).
+  v 27 or 28 and calls `Executor.fillWithPermit` with the original five arguments
+  followed by `v`, `r` and `s`. The Executor calls the input token's `permit` with
+  the signed owner, amount and deadline, using its immutable Reactor as spender.
+  An already consumed permit can settle if the Reactor has sufficient allowance.
+  Missing or malformed signatures block submission. The signature is absent from
+  public orders, the order journal and diagnostics. See [rollout instructions](../README.md).
 - **State** — in-memory only: `orders` (state machine) and `attempts`.
 
 The `/quote` request inventory (`adapters[]`) still matches the TS `solverQuoteRequestSchema`, but the

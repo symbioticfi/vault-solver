@@ -29,13 +29,13 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 			t.Error("permit query did not use awarded executor")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"permitSignature":"0x` + strings.Repeat("11", 64) + `1b"}`))
+		_, _ = w.Write([]byte(`{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1b"}`))
 	}))
 	defer endpoint.Close()
 	s.permits = permittest.New(t, endpoint.URL, original, common.HexToAddress("0x852"), true)
 	fixture := s.Workflow.Chain.(*connectortest.Chain)
-	method := executor.NewExecutor().GetABI().Methods["fillWithPreCalls"]
-	fixture.OuterSelector = [4]byte(method.ID)
+	method := executor.NewExecutor().GetABI().Methods["fillWithPermit"]
+	fixture.OuterSelector = [4]byte{0x07, 0xa3, 0xff, 0x9f} // fillWithPermit
 	intent, err := s.pollAwards(t.Context(), true)
 	if err != nil || intent == nil {
 		t.Fatalf("permit fill missing: %v, skipped %v", err, s.skipped)
@@ -43,13 +43,19 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 	if s.Workflow.Filler != original || fixture.RecipeCaller != original || fixture.OuterCalls != 1 || !bytes.Equal(intent.Data, fixture.OuterData) {
 		t.Fatal("permit simulation changed the recipe identity or target")
 	}
+	if len(intent.Data) < 4 || !bytes.Equal(intent.Data[:4], fixture.OuterSelector[:]) {
+		t.Fatal("wrong fillWithPermit selector")
+	}
 	args, err := method.Inputs.Unpack(intent.Data[4:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := *abi.ConvertType(args[5], new([]executor.IExecutorPreCall)).(*[]executor.IExecutorPreCall)
-	if len(calls) != 1 || calls[0].Target != connectortest.TokenIn || !calls[0].AllowFailure || calls[0].Value.Sign() != 0 {
-		t.Fatal("incorrect permit pre-call")
+	if len(args) != 8 || args[5] != uint8(27) || args[6] != [32]byte(bytes.Repeat([]byte{0x11}, 32)) || args[7] != [32]byte(bytes.Repeat([]byte{0x22}, 32)) {
+		t.Fatal("permit signature mismatch")
+	}
+	signed, err := orderTupleArgs.Pack(args[0])
+	if err != nil || !bytes.Equal(signed, common.FromHex(backend.rows[0].GetEncodedOrder())) || !bytes.Equal(args[1].([]byte), common.FromHex(backend.rows[0].GetProtocolSignature())) {
+		t.Fatalf("permit changed the signed order or protocol signature: %v", err)
 	}
 	encoded, err := executorCallsArgs.Unpack(args[4].([]byte))
 	if err != nil {

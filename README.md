@@ -113,7 +113,7 @@ own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts
 must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted by the owner).
 `backendSharedSecretEnv` names the environment variable used to verify the `x-rfq-shared-secret`
 header on `POST /quote`. Set it to `"internal"` when the quote port is restricted by private network policy.
-At startup a native filler checks the Executor's `supportsPreCalls()` flag.
+At startup a native filler checks the Executor's `supportsPermit()` flag.
 Legacy Executors run swaps from the funding arrays, so the solver leaves extra
 calls empty. On upgraded Executors the solver includes one explicit callback
 per swap, including orders using existing allowances.
@@ -131,14 +131,15 @@ and underlying authorization error.
 drain outstanding fills and stop every instance using the proxy. Upgrade the
 Executor, make the backend's internal order permit endpoint accessible to the
 solver, then restart the updated solver with `supportsPermit: true` in its
-config. Startup checks pre-call support, the keeper allowlist and the on-chain
+config. Startup checks permit support, the keeper allowlist and the on-chain
 `REACTOR()` address, which must match `reactor` if configured. A quote-only
 instance cannot opt in. Drain again before disabling permit orders or changing
 the implementation. Restart after every upgrade or rollback because the
 solver selects the callback format at startup.
 
-For an order carrying a permit, the Executor submits the exact token allowance
-immediately before the Reactor collects the input, all in one transaction.
+For a permit order the solver calls `Executor.fillWithPermit` with the usual
+fill arguments and the signature's `v`, `r` and `s`. The Executor authorizes the
+Reactor for the exact signed input amount immediately before the transfer.
 If someone already submitted the signature, the fill can proceed using the
 existing allowance. The signed filler, transaction target and recipe caller
 all remain the Executor.
