@@ -817,19 +817,6 @@
   },
   {
     "type": "function",
-    "name": "supportsPermit",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "bool",
-        "internalType": "bool"
-      }
-    ],
-    "stateMutability": "pure"
-  },
-  {
-    "type": "function",
     "name": "transferOwnership",
     "inputs": [
       {

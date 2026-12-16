@@ -42,7 +42,6 @@ type orderBackend interface {
 
 // executable is the resolved, typed payload needed to build a fill (from the backend executable view).
 type executable struct {
-	hasPermit    bool
 	quoteID      string
 	encodedOrder []byte
 	signature    []byte
@@ -58,8 +57,7 @@ type executable struct {
 // in award order, because the shared nonce lane admits one at a time. Per-order work is guarded by an
 // in-flight set so the two goroutines never handle the same order at once.
 type executionService struct {
-	permits           *permit.Client
-	explicitSwaps     bool
+	permits           permit.Resolver
 	chainID           int64
 	tokenMetadata     *chain.Decimals
 	executor          common.Address
@@ -429,7 +427,7 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 	}
 	traceAdapter(ctx, selected.Legs)
 
-	auth, err := e.permits.Resolve(ctx, orderID, exec.hasPermit)
+	auth, err := e.permits.Resolve(ctx, orderID)
 	if err != nil {
 		observability.Decline(ctx, "fill_skipped", err.Error())
 		observability.Log(ctx).V(1).Info("permit unavailable, waiting for the next executable order refresh", "reason", err.Error())
@@ -643,7 +641,7 @@ func (e *executionService) buildFillCalldata(
 		backendErrorLogger(observability.Log(ctx), err).Error(err, "resolve discounts (will retry)")
 		return nil, time.Time{}, false
 	}
-	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps, e.explicitSwaps, auth)
+	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps, auth)
 	if err != nil {
 		e.fail(ctx, orderID, "encode fill: "+err.Error())
 		return nil, time.Time{}, false
@@ -698,8 +696,8 @@ func (e *executionService) resolveExecutable(ctx context.Context, local *orderRe
 	if bo == nil {
 		return nil, nil
 	}
-	if bo.HasPermit && bo.OrderID != local.OrderID {
-		return nil, errors.Errorf("permit order ID %q does not match requested order ID %q", bo.OrderID, local.OrderID)
+	if bo.OrderID != local.OrderID {
+		return nil, errors.Errorf("executable order ID %q does not match requested order ID %q", bo.OrderID, local.OrderID)
 	}
 	return executableFromBackend(bo)
 }
@@ -1135,7 +1133,6 @@ func executableFromBackend(bo *backendOrder) (*executable, error) {
 		return nil, errors.Errorf("decode protocolSignature: %w", err)
 	}
 	return &executable{
-		hasPermit:    bo.HasPermit,
 		quoteID:      bo.QuoteID,
 		encodedOrder: encoded,
 		signature:    sig,

@@ -113,7 +113,7 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 			return merkle.ResolveRoute(connector, rwa, asset)
 		}
 	} else if !cfg.QuoteOnly {
-		exec.permits, err = permit.New(cfg.Settings, cfg.BackendURL, cfg.Executor, deps.Chain, deps.Signer)
+		exec.permits, err = permit.New(cfg.Reactor, cfg.BackendURL, cfg.Executor, deps.Chain, deps.Signer)
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +154,6 @@ func buildServices(
 		tokenMetadata = rdr.ll.TokenMetadata()
 	}
 	quotes := &quoteService{
-		supportsPermit:   !cfg.QuoteOnly && cfg.SupportsPermit,
 		tokenMetadata:    tokenMetadata,
 		discountsEnabled: cfg.usesDiscounts(),
 		chainID:          chainID,
@@ -208,12 +207,10 @@ func (s *Solver) Run(ctx context.Context) error {
 		if err := s.merkle.Initialize(ctx); err != nil {
 			return errors.Errorf("rfq: initialize recipe executor: %w", err)
 		}
-	} else {
-		explicit, err := s.exec.permits.Initialize(ctx)
-		if err != nil {
+	} else if !s.cfg.QuoteOnly {
+		if err := s.exec.permits.Initialize(ctx); err != nil {
 			return errors.Errorf("rfq: %w", err)
 		}
-		s.exec.explicitSwaps = explicit
 	}
 	// Resolve each configured adapter's vault + collateral once at startup (config carries only adapter
 	// addresses; both are fixed for the adapter's lifetime) for quotes and recovery. Runs

@@ -19,9 +19,7 @@ var _ MappedNullable = &PublicQuoteResponseQuotesInner{}
 
 // PublicQuoteResponseQuotesInner struct for PublicQuoteResponseQuotesInner
 type PublicQuoteResponseQuotesInner struct {
-	Solver PublicQuoteResponseQuotesInnerSolver `json:"solver"`
-	// The solver can submit an ERC-2612 permit before the transfer. Token support must be checked separately.
-	SupportsPermit       *bool                                       `json:"supportsPermit,omitempty"`
+	Solver               PublicQuoteResponseQuotesInnerSolver        `json:"solver"`
 	Quote                PublicQuoteResponseQuotesInnerQuote         `json:"quote"`
 	SignatureData        PublicQuoteResponseQuotesInnerSignatureData `json:"signatureData"`
 	AdditionalProperties map[string]interface{}
@@ -71,38 +69,6 @@ func (o *PublicQuoteResponseQuotesInner) GetSolverOk() (*PublicQuoteResponseQuot
 // SetSolver sets field value
 func (o *PublicQuoteResponseQuotesInner) SetSolver(v PublicQuoteResponseQuotesInnerSolver) {
 	o.Solver = v
-}
-
-// GetSupportsPermit returns the SupportsPermit field value if set, zero value otherwise.
-func (o *PublicQuoteResponseQuotesInner) GetSupportsPermit() bool {
-	if o == nil || IsNil(o.SupportsPermit) {
-		var ret bool
-		return ret
-	}
-	return *o.SupportsPermit
-}
-
-// GetSupportsPermitOk returns a tuple with the SupportsPermit field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *PublicQuoteResponseQuotesInner) GetSupportsPermitOk() (*bool, bool) {
-	if o == nil || IsNil(o.SupportsPermit) {
-		return nil, false
-	}
-	return o.SupportsPermit, true
-}
-
-// HasSupportsPermit returns a boolean if a field has been set.
-func (o *PublicQuoteResponseQuotesInner) HasSupportsPermit() bool {
-	if o != nil && !IsNil(o.SupportsPermit) {
-		return true
-	}
-
-	return false
-}
-
-// SetSupportsPermit gets a reference to the given bool and assigns it to the SupportsPermit field.
-func (o *PublicQuoteResponseQuotesInner) SetSupportsPermit(v bool) {
-	o.SupportsPermit = &v
 }
 
 // GetQuote returns the Quote field value
@@ -164,9 +130,6 @@ func (o PublicQuoteResponseQuotesInner) MarshalJSON() ([]byte, error) {
 func (o PublicQuoteResponseQuotesInner) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["solver"] = o.Solver
-	if !IsNil(o.SupportsPermit) {
-		toSerialize["supportsPermit"] = o.SupportsPermit
-	}
 	toSerialize["quote"] = o.Quote
 	toSerialize["signatureData"] = o.SignatureData
 
@@ -196,7 +159,6 @@ func (o *PublicQuoteResponseQuotesInner) UnmarshalJSON(data []byte) (err error) 
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "solver")
-		delete(additionalProperties, "supportsPermit")
 		delete(additionalProperties, "quote")
 		delete(additionalProperties, "signatureData")
 		o.AdditionalProperties = additionalProperties

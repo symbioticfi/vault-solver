@@ -46,7 +46,6 @@ type quoteService struct {
 	tokenPolicy  tokenpolicy.Policy
 	// minAmountsIn holds per-input-token minimum request sizes in base units; a token absent from the
 	// map (or a nil map) has no minimum.
-	supportsPermit   bool
 	discountsEnabled bool
 	minAmountsIn     map[common.Address]*big.Int
 	strategy         types.Strategy
@@ -213,8 +212,6 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 		TokenIn:   lowerAddr(req.TokenIn),
 		TokenOut:  lowerAddr(req.TokenOut),
 		QuoteID:   q.QuoteID,
-
-		SupportsPermit: qs.supportsPermit,
 	}
 	return quoteDecision{
 		response: response,

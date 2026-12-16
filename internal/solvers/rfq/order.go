@@ -69,38 +69,34 @@ func decodeOrder(encoded []byte) (executor.IReactorOrder, error) {
 	return *out, nil
 }
 
-// Legacy native Executors run both funding arrays automatically. Upgraded
-// Executors use the arrays for Reactor funding and run only explicit callbacks.
+// Reactor uses the funding arrays. Executor runs each swap once via explicit callbacks.
 func encodeFill(
 	order executor.IReactorOrder,
 	protocolSig []byte,
 	swaps []executor.IReactorSwapInput,
 	discountSwaps []executor.IReactorDiscountSwapInput,
-	explicit bool,
 	auth *permit.Authorization,
 ) ([]byte, error) {
-	var calls []executorCall
-	if explicit {
-		for _, input := range swaps {
-			swap := input.Swap
-			call, err := execution.Swap(input.Adapter, swap.Recipient, swap.TokenIn, swap.AmountIn, swap.AmountOut)
-			if err != nil {
-				return nil, err
-			}
-			calls = append(calls, call)
+	calls := make([]executorCall, 0, len(swaps)+len(discountSwaps))
+	for _, input := range swaps {
+		swap := input.Swap
+		call, err := execution.Swap(input.Adapter, swap.Recipient, swap.TokenIn, swap.AmountIn, swap.AmountOut)
+		if err != nil {
+			return nil, err
 		}
-		for _, input := range discountSwaps {
-			swap := input.DiscountSwap
-			call, err := execution.Discount(&discounts.Signed{
-				Adapter: input.Adapter, Terms: discounts.SignedTerms(swap.Discount),
-				SignerSignature: swap.SignerSignature, ProtocolDeadline: swap.ProtocolDeadline,
-				ProtocolSignature: input.ProtocolSignature,
-			}, input.Recipient, input.AmountIn)
-			if err != nil {
-				return nil, err
-			}
-			calls = append(calls, call)
+		calls = append(calls, call)
+	}
+	for _, input := range discountSwaps {
+		swap := input.DiscountSwap
+		call, err := execution.Discount(&discounts.Signed{
+			Adapter: input.Adapter, Terms: discounts.SignedTerms(swap.Discount),
+			SignerSignature: swap.SignerSignature, ProtocolDeadline: swap.ProtocolDeadline,
+			ProtocolSignature: input.ProtocolSignature,
+		}, input.Recipient, input.AmountIn)
+		if err != nil {
+			return nil, err
 		}
+		calls = append(calls, call)
 	}
 	executorData, err := executorCallsArgs.Pack(calls)
 	if err != nil {

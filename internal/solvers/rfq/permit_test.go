@@ -12,32 +12,36 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
-	"github.com/symbioticfi/vault-solver/api/rfqbackend"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 )
 
-func TestPermitQuoteRequiresOptIn(t *testing.T) {
-	const enable = "supportsPermit: true\n"
-	for _, bad := range []string{enable + "quoteOnly: true\n", enable + "reactor: \"0x0000000000000000000000000000000000000010\"\n", enable + "reactor: \"0x0000000000000000000000000000000000000000\"\n"} {
-		if _, err := parseCfg(t, minimalConfig+oneAdapter+bad); err == nil {
-			t.Fatal("invalid permit settings accepted")
+func TestPermitReactorPinAndQuoteShape(t *testing.T) {
+	for _, bad := range []string{"0x0000000000000000000000000000000000000010", "0x0000000000000000000000000000000000000000", "invalid"} {
+		if _, err := parseCfg(t, minimalConfig+oneAdapter+"reactor: '"+bad+"'\n"); err == nil {
+			t.Fatal("invalid reactor pin accepted")
 		}
 	}
-	for _, settings := range []string{"", enable} {
+	for _, settings := range []string{"", "quoteOnly: true\n"} {
 		cfg, err := parseCfg(t, minimalConfig+oneAdapter+settings)
 		if err != nil {
 			t.Fatal(err)
 		}
 		srv := testServer()
-		q, _ := buildServices(cfg, 1, newStore(srv.quotes.now), nil, nil, srv.quotes.laneAvailable, srv.quotes.strategy, srv.quotes.log)
-		srv.quotes.supportsPermit = q.supportsPermit
-		rr := do(t, srv.handler(), http.MethodPost, "/quote", testSecret, validQuoteBody())
+		srv.quotes, _ = buildServices(cfg, 1, newStore(srv.quotes.now), nil, nil, srv.quotes.laneAvailable, srv.quotes.strategy, srv.quotes.log)
+		srv.quotes.resolveRoute = testNativeQuoteRoute
+		body := validQuoteBody()
+		body.Adapters[0].Adapter = cfg.Adapters[0].Adapter.Hex()
+		rr := do(t, srv.handler(), http.MethodPost, "/quote", testSecret, body)
 		var response map[string]any
 		if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
-		got, ok := response["supportsPermit"].(bool)
-		if rr.Code != http.StatusOK || ok != (settings != "") || ok && !got || response["filler"] != lowerAddr(cfg.Executor) {
+		for key := range response {
+			if strings.Contains(strings.ToLower(key), "permit") {
+				t.Fatalf("unexpected permit field on solver quote: %s", key)
+			}
+		}
+		if rr.Code != http.StatusOK || response["filler"] != lowerAddr(cfg.Executor) || response["quoteId"] != body.QuoteID {
 			t.Fatalf("unexpected response %s", rr.Body.String())
 		}
 	}
@@ -45,20 +49,24 @@ func TestPermitQuoteRequiresOptIn(t *testing.T) {
 
 func TestNativePermitFill(t *testing.T) {
 	reactor := common.HexToAddress("0x852")
+	signed := `{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1c"}`
 	for _, tc := range []struct {
-		name                        string
-		enabled, flagged, available bool
-		lookups, sends              int
+		name           string
+		status         int
+		body           string
+		lookups, sends int
 	}{
-		{"normal", true, false, false, 0, 1},
-		{"opt out", false, false, false, 0, 1},
-		{"disabled", false, true, true, 0, 0},
-		{"unavailable", true, true, false, 1, 0},
-		{"permit", true, true, true, 1, 1},
+		{"ordinary", 200, `{"permitSignature":null}`, 1, 1},
+		{"mismatched ID", 200, signed, 0, 0},
+		{"missing field", 200, `{}`, 1, 0},
+		{"unavailable", 404, `{}`, 1, 0},
+		{"permit", 200, signed, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, be := fillFixtures(t)
-			be.executable.HasPermit = orderFromModel(&rfqbackend.OrdersResponseOrdersInner{HasPermit: &tc.flagged}).HasPermit
+			if tc.name == "mismatched ID" {
+				be.executable.OrderID = "o2"
+			}
 			txm := &fakeTxm{result: confirmedTxResult()}
 			e := newExec(t, st, be, txm)
 			var lookups atomic.Int32
@@ -67,16 +75,12 @@ func TestNativePermitFill(t *testing.T) {
 				if r.URL.Path != "/api-internal/v1/orders/o1/permit" || r.URL.Query().Get("filler") != lowerAddr(e.executor) {
 					t.Error("wrong private lookup")
 				}
-				if !tc.available {
-					w.WriteHeader(http.StatusNotFound)
-					return
-				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1c"}`))
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer endpoint.Close()
-			e.permits = permittest.New(t, endpoint.URL, e.executor, reactor, tc.enabled)
-			e.explicitSwaps = true
+			e.permits = permittest.New(t, endpoint.URL, e.executor, reactor)
 			syncCycle(t.Context(), e)
 			if int(lookups.Load()) != tc.lookups || txm.calls != tc.sends {
 				t.Fatalf("permit lookups %d, sends %d", lookups.Load(), txm.calls)
@@ -86,14 +90,14 @@ func TestNativePermitFill(t *testing.T) {
 			}
 			req := txm.lastReq
 			order := sampleOrder()
-			ordinary, err := encodeFill(order, []byte{0xab, 0xcd}, directSwaps(baseFillPlan(), tIn, e.executor), nil, true, nil)
+			ordinary, err := encodeFill(order, []byte{0xab, 0xcd}, directSwaps(baseFillPlan(), tIn, e.executor), nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if req.To != e.executor {
 				t.Fatal("wrong outer target")
 			}
-			if !tc.flagged {
+			if tc.name == "ordinary" {
 				if !bytes.Equal(req.Data, ordinary) {
 					t.Fatal("ordinary upgraded fill changed")
 				}

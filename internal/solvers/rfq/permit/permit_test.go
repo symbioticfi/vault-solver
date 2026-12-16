@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/internal/chain"
 )
 
@@ -19,59 +20,56 @@ func (f multicallFunc) Multicall(ctx context.Context, calls []chain.Call) ([]cha
 	return f(ctx, calls)
 }
 
-func TestInitializeRequiresCapabilitySpenderAndKeeper(t *testing.T) {
+func TestInitializeRequiresPermitEntrypointSpenderAndKeeper(t *testing.T) {
 	filler, reactor, caller := common.HexToAddress("0x11"), common.HexToAddress("0x12"), common.HexToAddress("0x13")
 	for _, test := range []struct {
-		name     string
-		enabled  bool
-		explicit bool
-		want     string
+		name, want string
 	}{
-		{"authorized", true, true, ""},
-		{"legacy", false, false, ""},
-		{"legacy enabled", true, false, "supportsPermit reverted"},
-		{"opt out", false, true, ""},
-		{"disabled by contract", true, false, "supportsPermit returned false"},
-		{"bad response", false, false, "returned 1 bytes"},
-		{"bad revert", false, false, "supportsPermit reverted"},
-		{"rpc error", false, false, "probe executor"},
-		{"wrong spender", true, false, "differs from configured"},
-		{"zero spender", true, false, "invalid REACTOR"},
-		{"missing caller", true, false, "not authorized"},
+		{"authorized", ""},
+		{"legacy", "expected NotCaller"},
+		{"accepted", "accepted fillWithPermit"},
+		{"bad revert", "expected NotCaller"},
+		{"bad response", "decode executor REACTOR"},
+		{"rpc error", "probe executor"},
+		{"wrong spender", "differs from configured"},
+		{"zero spender", "invalid REACTOR"},
+		{"missing caller", "not authorized"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mock := multicallFunc(func(_ context.Context, calls []chain.Call) ([]chain.CallResult, error) {
 				responses := make([]chain.CallResult, len(calls))
+				if len(calls) < 4 || !calls[0].AllowFailure || calls[0].Target != filler ||
+					!bytes.HasPrefix(calls[0].Data, []byte{0x07, 0xa3, 0xff, 0x9f}) {
+					t.Fatal("expected an unprivileged fillWithPermit probe")
+				}
+				if _, err := executorBinding.GetABI().Methods["fillWithPermit"].Inputs.Unpack(calls[0].Data[4:]); err != nil {
+					t.Fatal(err)
+				}
+				responses[0].ReturnData = executor.ExecutorNotCallerErrorID().Bytes()[:4]
 				checks := []struct {
 					data   []byte
 					answer common.Address
 				}{
-					{executorBinding.PackSupportsPermit(), common.HexToAddress("0x1")},
 					{executorBinding.PackREACTOR(), reactor},
 					{executorBinding.PackCallers(big.NewInt(0)), filler},
 					{executorBinding.PackCallers(big.NewInt(1)), caller},
 				}
-				if !test.enabled {
-					checks = checks[:1]
-					if len(calls) != 1 {
-						t.Fatal("disabled solver should only check callback mode")
-					}
-				}
 				for i, expected := range checks {
-					if !calls[i].AllowFailure || calls[i].Target != filler || !bytes.Equal(calls[i].Data, expected.data) {
-						t.Fatalf("wrong call %d", i)
+					call := calls[i+1]
+					if !call.AllowFailure || call.Target != filler || !bytes.Equal(call.Data, expected.data) {
+						t.Fatalf("wrong call %d", i+1)
 					}
-					responses[i] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(expected.answer.Bytes(), 32)}
+					responses[i+1] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(expected.answer.Bytes(), 32)}
 				}
 				switch test.name {
-				case "legacy", "legacy enabled":
+				case "legacy":
 					responses[0] = chain.CallResult{}
-				case "disabled by contract":
-					responses[0].ReturnData = make([]byte, 32)
-				case "bad response":
-					responses[0].ReturnData = []byte{1}
+				case "accepted":
+					responses[0].Success = true
 				case "bad revert":
-					responses[0] = chain.CallResult{ReturnData: []byte{1}}
+					responses[0].ReturnData = []byte{1}
+				case "bad response":
+					responses[1].ReturnData = []byte{1}
 				case "rpc error":
 					return nil, context.DeadlineExceeded
 				case "wrong spender":
@@ -84,15 +82,17 @@ func TestInitializeRequiresCapabilitySpenderAndKeeper(t *testing.T) {
 				return responses, nil
 			})
 			c := &Client{configured: reactor, filler: filler, caller: caller, chain: mock}
-			if test.enabled {
-				c.api = newAPI("http://localhost")
+			err := c.Initialize(t.Context())
+			if (test.want == "" && err != nil) || (test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want))) {
+				t.Fatalf("got %v want %s", err, test.want)
 			}
-			explicit, err := c.Initialize(t.Context())
-			if explicit != test.explicit || (test.want == "" && err != nil) || (test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want))) {
-				t.Fatalf("explicit %t, got %v want %s", explicit, err, test.want)
-			}
-			if c.verified != (test.enabled && test.explicit) {
+			if c.verified != (test.want == "") {
 				t.Fatal("executor spender was not bound to a verified keeper and reactor")
+			}
+			if !c.verified {
+				if _, err := c.Resolve(t.Context(), "award"); err == nil {
+					t.Fatal("unverified executor reached permit lookup")
+				}
 			}
 		})
 	}
@@ -124,6 +124,9 @@ func TestResolveRequiresPrivateSuccessfulResponse(t *testing.T) {
 		{"server error", 500, `{"error":"sensitive"}`},
 		{"malformed", 200, `{"permitSignature":"sensitive"}`},
 		{"empty", 200, `{}`},
+		{"missing value", 200, `{"permitSignature":""}`},
+		{"null response", 200, `null`},
+		{"redirect", 302, `{"permitSignature":null}`},
 		{"wrong type", 200, `{"permitSignature":{"sensitive":true}}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -137,7 +140,7 @@ func TestResolveRequiresPrivateSuccessfulResponse(t *testing.T) {
 			}))
 			defer server.Close()
 			r := &Client{api: newAPI(server.URL), filler: filler, verified: true}
-			auth, err := r.Resolve(t.Context(), id, true)
+			auth, err := r.Resolve(t.Context(), id)
 			if auth != nil || err == nil || strings.Contains(err.Error(), "sensitive") {
 				t.Fatal("unusable permit accepted or leaked")
 			}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -20,11 +21,9 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 	sender := &fillertest.Sender{}
 	s, backend, capacity := awardSolver(t, sender)
 	original := s.Workflow.Filler
-	backend.rows[0].SetHasPermit(true)
-	if intent, err := s.pollAwards(t.Context(), true); err != nil || intent != nil {
-		t.Fatalf("permit submitted without permit support: %v", err)
-	}
+	var lookups atomic.Int32
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookups.Add(1)
 		if r.URL.Path != "/api-internal/v1/orders/award/permit" || r.URL.Query().Get("filler") != strings.ToLower(original.Hex()) {
 			t.Error("permit query did not use awarded executor")
 		}
@@ -32,12 +31,15 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 		_, _ = w.Write([]byte(`{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1b"}`))
 	}))
 	defer endpoint.Close()
-	s.permits = permittest.New(t, endpoint.URL, original, common.HexToAddress("0x852"), true)
+	s.permits = permittest.New(t, endpoint.URL, original, common.HexToAddress("0x852"))
+	if intent, err := s.pollAwards(t.Context(), false); err != nil || intent != nil || lookups.Load() != 0 {
+		t.Fatalf("reservation requested a permit: %v", err)
+	}
 	fixture := s.Workflow.Chain.(*connectortest.Chain)
 	method := executor.NewExecutor().GetABI().Methods["fillWithPermit"]
 	fixture.OuterSelector = [4]byte{0x07, 0xa3, 0xff, 0x9f} // fillWithPermit
 	intent, err := s.pollAwards(t.Context(), true)
-	if err != nil || intent == nil {
+	if err != nil || intent == nil || lookups.Load() != 1 {
 		t.Fatalf("permit fill missing: %v, skipped %v", err, s.skipped)
 	}
 	if s.Workflow.Filler != original || fixture.RecipeCaller != original || fixture.OuterCalls != 1 || !bytes.Equal(intent.Data, fixture.OuterData) {
@@ -73,5 +75,27 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 	}
 	if held := s.Reservations(nil)[capacity]; held == nil || held.Int64() != 456 {
 		t.Fatalf("wrong reserved capacity %v", held)
+	}
+}
+
+func TestMerkleOrdinaryApprovalRequiresExplicitNull(t *testing.T) {
+	s, _, _ := awardSolver(t, &fillertest.Sender{})
+	var lookups atomic.Int32
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if lookups.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"permitSignature":null}`))
+	}))
+	defer endpoint.Close()
+	s.permits = permittest.New(t, endpoint.URL, s.Workflow.Filler, common.HexToAddress("0x852"))
+	if intent, err := s.pollAwards(t.Context(), true); err != nil || intent != nil || lookups.Load() != 1 {
+		t.Fatalf("malformed permit response reached fill: %v", err)
+	}
+	intent, err := s.pollAwards(t.Context(), true)
+	if err != nil || intent == nil || lookups.Load() != 2 || !bytes.HasPrefix(intent.Data, executorBinding.GetABI().Methods["fill"].ID) {
+		t.Fatalf("ordinary fill missing: %v, skipped %v", err, s.skipped)
 	}
 }

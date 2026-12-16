@@ -41,7 +41,7 @@ type orderBackend interface {
 type Solver struct {
 	*filler.Engine
 
-	permits     *permit.Client
+	permits     permit.Resolver
 	backend     orderBackend
 	tokenPolicy tokenpolicy.Policy
 	// observeOrderPoll reports the same successful refresh that keeps quotes available.
@@ -78,9 +78,9 @@ func New(cfg Config, deps solver.Deps, observeOrderPoll func(time.Time)) (*Solve
 	if err != nil {
 		return nil, err
 	}
-	var permits *permit.Client
-	if cfg.Permit.SupportsPermit {
-		permits, err = permit.New(cfg.Permit, cfg.BackendURL, cfg.Executor, deps.Chain, deps.Signer)
+	var permits permit.Resolver
+	if !cfg.QuoteOnly {
+		permits, err = permit.New(cfg.Reactor, cfg.BackendURL, cfg.Executor, deps.Chain, deps.Signer)
 		if err != nil {
 			return nil, err
 		}
@@ -95,10 +95,14 @@ func (s *Solver) RequiresMerkleTxManager() bool { return s.Sends() }
 
 func (s *Solver) Run(ctx context.Context) error {
 	// CanQuote cannot become ready until the first successful poll below.
-	if _, err := s.permits.Initialize(ctx); err != nil {
+	if !s.Sends() {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if err := s.permits.Initialize(ctx); err != nil {
 		return errors.Errorf("rfq-merkle: %w", err)
 	}
-	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok || !s.Sends() {
+	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok {
 		return s.RunAwardBatches(ctx, sender, s.pollAwardBatch)
 	}
 	return s.Engine.Run(ctx, s.pollAwards)
@@ -130,7 +134,7 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 	}
 	var auth *permit.Authorization
 	if !reserve {
-		auth, err = s.permits.Resolve(ctx, row.OrderId, row.GetHasPermit())
+		auth, err = s.permits.Resolve(ctx, row.OrderId)
 		if err != nil {
 			return nil, err
 		}

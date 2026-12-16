@@ -113,10 +113,8 @@ own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts
 must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted by the owner).
 `backendSharedSecretEnv` names the environment variable used to verify the `x-rfq-shared-secret`
 header on `POST /quote`. Set it to `"internal"` when the quote port is restricted by private network policy.
-At startup a native filler checks the Executor's `supportsPermit()` flag.
-Legacy Executors run swaps from the funding arrays, so the solver leaves extra
-calls empty. On upgraded Executors the solver includes one explicit callback
-per swap, including orders using existing allowances.
+Native fills include one explicit adapter callback per swap, including orders
+using existing allowances.
 Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
 the available capacity. Strategy quote declines include their reason in the solver logs.
@@ -127,15 +125,19 @@ External mode also fails startup unless that executor has direct `owner`/`market
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,
 and underlying authorization error.
 
-**Optional ERC-2612 fills.** Permit orders are disabled by default. To enable them,
-drain outstanding fills and stop every instance using the proxy. Upgrade the
-Executor, make the backend's internal order permit endpoint accessible to the
-solver, then restart the updated solver with `supportsPermit: true` in its
-config. Startup checks permit support, the keeper allowlist and the on-chain
-`REACTOR()` address, which must match `reactor` if configured. A quote-only
-instance cannot opt in. Drain again before disabling permit orders or changing
-the implementation. Restart after every upgrade or rollback because the
-solver selects the callback format at startup.
+**ERC-2612 fills.** Every native and Merkle filler requires an upgraded
+Executor and private access to the backend order permit endpoint. Before
+upgrading or rolling back, drain outstanding fills and stop every instance
+using the proxy. Deploy the backend endpoint and upgrade the Executor before
+starting the updated solver. Startup verifies the caller guard on
+`fillWithPermit`, the keeper allowlist and the on-chain `REACTOR()` address,
+which must match `reactor` if configured. Quote-only processes skip these
+checks and never poll orders.
+
+For each fill attempt, the solver requests the assigned order's
+`permitSignature` from the private endpoint. An explicit null selects the
+ordinary `Executor.fill` path. An unavailable or malformed response stops
+the attempt.
 
 For a permit order the solver calls `Executor.fillWithPermit` with the usual
 fill arguments and the signature's `v`, `r` and `s`. The Executor authorizes the

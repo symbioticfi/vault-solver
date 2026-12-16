@@ -7,38 +7,43 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/internal/chain"
 	"github.com/symbioticfi/vault-solver/internal/signer"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 )
 
-type executor struct {
+// Ordinary models the private endpoint returning an explicit null.
+type Ordinary struct{}
+
+func (Ordinary) Initialize(context.Context) error                               { return nil }
+func (Ordinary) Resolve(context.Context, string) (*permit.Authorization, error) { return nil, nil }
+
+type keeper struct {
 	signer.Signer
 
 	reactor common.Address
 }
 
-func (executor) Address() common.Address { return common.HexToAddress("0x551") }
+func (keeper) Address() common.Address { return common.HexToAddress("0x551") }
 
-func (e executor) Multicall(_ context.Context, calls []chain.Call) ([]chain.CallResult, error) {
+func (k keeper) Multicall(_ context.Context, calls []chain.Call) ([]chain.CallResult, error) {
 	results := make([]chain.CallResult, len(calls))
-	for i, value := range []common.Address{common.HexToAddress("0x1"), e.reactor, e.Address()} {
-		if i < len(results) {
-			results[i] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(value.Bytes(), 32)}
-		}
-	}
+	results[0].ReturnData = executor.ExecutorNotCallerErrorID().Bytes()[:4]
+	results[1] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(k.reactor.Bytes(), 32)}
+	results[2] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(k.Address().Bytes(), 32)}
 	return results, nil
 }
 
-func New(t *testing.T, backend string, filler, reactor common.Address, enabled bool) *permit.Client {
+func New(t *testing.T, backend string, filler, reactor common.Address) *permit.Client {
 	t.Helper()
-	e := executor{reactor: reactor}
-	client, err := permit.New(permit.Settings{SupportsPermit: enabled}, backend, filler, e, e)
+	k := keeper{reactor: reactor}
+	client, err := permit.New(reactor, backend, filler, k, k)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if explicit, err := client.Initialize(t.Context()); err != nil || !explicit {
-		t.Fatalf("executor probe: explicit %t, err %v", explicit, err)
+	if err := client.Initialize(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	return client
 }

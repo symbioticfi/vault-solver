@@ -20,7 +20,7 @@ var _ MappedNullable = &OrderPermitResponse{}
 // OrderPermitResponse struct for OrderPermitResponse
 type OrderPermitResponse struct {
 	// ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline.
-	PermitSignature      string `json:"permitSignature" validate:"regexp=^0x[a-fA-F0-9]{128}1[bBcC]$"`
+	PermitSignature      NullableString `json:"permitSignature" validate:"nullableRegexp=^0x[a-fA-F0-9]{128}1[bBcC]$"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -30,7 +30,7 @@ type _OrderPermitResponse OrderPermitResponse
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewOrderPermitResponse(permitSignature string) *OrderPermitResponse {
+func NewOrderPermitResponse(permitSignature NullableString) *OrderPermitResponse {
 	this := OrderPermitResponse{}
 	this.PermitSignature = permitSignature
 	return &this
@@ -45,27 +45,29 @@ func NewOrderPermitResponseWithDefaults() *OrderPermitResponse {
 }
 
 // GetPermitSignature returns the PermitSignature field value
+// If the value is explicit nil, the zero value for string will be returned
 func (o *OrderPermitResponse) GetPermitSignature() string {
-	if o == nil {
+	if o == nil || o.PermitSignature.Get() == nil {
 		var ret string
 		return ret
 	}
 
-	return o.PermitSignature
+	return *o.PermitSignature.Get()
 }
 
 // GetPermitSignatureOk returns a tuple with the PermitSignature field value
 // and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
 func (o *OrderPermitResponse) GetPermitSignatureOk() (*string, bool) {
 	if o == nil {
 		return nil, false
 	}
-	return &o.PermitSignature, true
+	return o.PermitSignature.Get(), o.PermitSignature.IsSet()
 }
 
 // SetPermitSignature sets field value
 func (o *OrderPermitResponse) SetPermitSignature(v string) {
-	o.PermitSignature = v
+	o.PermitSignature.Set(&v)
 }
 
 func (o OrderPermitResponse) MarshalJSON() ([]byte, error) {
@@ -78,7 +80,7 @@ func (o OrderPermitResponse) MarshalJSON() ([]byte, error) {
 
 func (o OrderPermitResponse) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
-	toSerialize["permitSignature"] = o.PermitSignature
+	toSerialize["permitSignature"] = o.PermitSignature.Get()
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value

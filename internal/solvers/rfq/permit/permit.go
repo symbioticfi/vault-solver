@@ -3,6 +3,7 @@
 package permit
 
 import (
+	"bytes"
 	"context"
 	"math/big"
 	"net/http"
@@ -28,37 +29,32 @@ var (
 	decoder         = liquidlane.RevertDecoder(&executor.ExecutorMetaData)
 )
 
-// Settings enables permit orders and optionally pins the Executor's immutable Reactor.
-type Settings struct {
-	SupportsPermit bool
-	Reactor        common.Address
-}
-
-func Parse(enabled bool, reactor string, filler common.Address, quoteOnly bool) (Settings, error) {
-	cfg := Settings{SupportsPermit: enabled}
-	if reactor != "" {
-		var err error
-		if cfg.Reactor, err = parse.Address(reactor, "reactor"); err != nil {
-			return Settings{}, err
-		}
+// ParseReactor validates the optional pin for the Executor's immutable spender.
+func ParseReactor(raw string, filler common.Address) (common.Address, error) {
+	if raw == "" {
+		return common.Address{}, nil
 	}
-	switch {
-	case enabled && quoteOnly:
-		return Settings{}, errors.New("supportsPermit requires a filling solver")
-	case enabled && filler == (common.Address{}):
-		return Settings{}, errors.New("supportsPermit requires a nonzero executor")
-	case enabled && reactor != "" && (cfg.Reactor == (common.Address{}) || cfg.Reactor == filler):
-		return Settings{}, errors.New("configured permit reactor must be nonzero and distinct from executor")
+	reactor, err := parse.NonZeroAddress(raw, "reactor")
+	if err != nil {
+		return common.Address{}, err
 	}
-	return cfg, nil
+	if reactor == filler {
+		return common.Address{}, errors.New("configured reactor must differ from executor")
+	}
+	return reactor, nil
 }
 
 type multicaller interface {
 	Multicall(ctx context.Context, calls []chain.Call) ([]chain.CallResult, error)
 }
 
-// Client checks Executor capabilities before polling. Only an opted-in solver
-// has a private API client. The Executor owns the token permit call.
+// Resolver verifies the Executor before use and looks up each attempted fill.
+type Resolver interface {
+	Initialize(ctx context.Context) error
+	Resolve(ctx context.Context, orderID string) (*Authorization, error)
+}
+
+// Client is initialized once before polling. Concurrent lookups share no signature state.
 type Client struct {
 	filler, caller common.Address
 	configured     common.Address
@@ -67,19 +63,17 @@ type Client struct {
 	api            *rfqbackendinternal.APIClient
 }
 
-func New(cfg Settings, backend string, filler common.Address, reader multicaller, keeper signer.Signer) (*Client, error) {
+func New(reactor common.Address, backend string, filler common.Address, reader multicaller, keeper signer.Signer) (*Client, error) {
 	if reader == nil {
-		return nil, errors.New("Executor capability probe requires the host chain")
+		return nil, errors.New("Executor verification requires the host chain")
 	}
-	c := &Client{chain: reader, filler: filler, configured: cfg.Reactor}
-	if cfg.SupportsPermit {
-		if keeper == nil || keeper.Address() == (common.Address{}) {
-			return nil, errors.New("supportsPermit requires the host signer")
-		}
-		c.caller = keeper.Address()
-		c.api = newAPI(backend)
+	if filler == (common.Address{}) {
+		return nil, errors.New("Executor address is zero")
 	}
-	return c, nil
+	if keeper == nil || keeper.Address() == (common.Address{}) {
+		return nil, errors.New("Executor verification requires the host signer")
+	}
+	return &Client{chain: reader, filler: filler, configured: reactor, caller: keeper.Address(), api: newAPI(backend)}, nil
 }
 
 func newAPI(backend string) *rfqbackendinternal.APIClient {
@@ -93,77 +87,62 @@ func newAPI(backend string) *rfqbackendinternal.APIClient {
 	return rfqbackendinternal.NewAPIClient(cfg)
 }
 
-// Initialize returns whether native swaps need explicit callback calls, even
-// when permits are disabled. Legacy Executors revert on the unknown selector.
-// Fetch all enabled checks at one head, matching the bounded caller scan in
-// the UniswapX solver. Initialization finishes before any order or quote.
-func (c *Client) Initialize(ctx context.Context) (bool, error) {
-	if c == nil {
-		return false, nil
-	}
+// Initialize checks the entrypoint, spender and keeper at one head. Multicall3
+// has no caller privileges, so an empty fillWithPermit must revert with NotCaller.
+// Legacy Executors revert without that error and would run native swaps twice.
+func (c *Client) Initialize(ctx context.Context) error {
 	c.verified = false
 	const maxCallers = 256
-	calls := []chain.Call{{Target: c.filler, Data: executorBinding.PackSupportsPermit(), AllowFailure: true}}
-	if c.api != nil {
-		calls = append(calls, chain.Call{Target: c.filler, Data: executorBinding.PackREACTOR(), AllowFailure: true})
-		for i := range maxCallers {
-			calls = append(calls, chain.Call{Target: c.filler, Data: executorBinding.PackCallers(big.NewInt(int64(i))), AllowFailure: true})
-		}
+	empty := executor.IReactorOrder{Request: executor.IReactorRequest{
+		AmountIn: new(big.Int), Nonce: new(big.Int), Deadline: new(big.Int),
+	}}
+	probe := executorBinding.PackFillWithPermit(empty, nil, nil, nil, nil, 0, [32]byte{}, [32]byte{})
+	calls := make([]chain.Call, 2+maxCallers)
+	calls[0] = chain.Call{Target: c.filler, Data: probe, AllowFailure: true}
+	calls[1] = chain.Call{Target: c.filler, Data: executorBinding.PackREACTOR(), AllowFailure: true}
+	for i := range maxCallers {
+		calls[i+2] = chain.Call{Target: c.filler, Data: executorBinding.PackCallers(big.NewInt(int64(i))), AllowFailure: true}
 	}
 	results, err := c.chain.Multicall(ctx, calls)
 	if err != nil {
-		return false, errors.Errorf("probe executor %s: %w", c.filler.Hex(), decoder.Explain(err))
+		return errors.Errorf("probe executor %s: %w", c.filler.Hex(), decoder.Explain(err))
 	}
 	if len(results) != len(calls) {
-		return false, errors.Errorf("probe executor: got %d results for %d checks", len(results), len(calls))
+		return errors.Errorf("probe executor: got %d results for %d checks", len(results), len(calls))
 	}
-	probe := results[0]
-	if !probe.Success {
-		if c.api == nil && len(probe.ReturnData) == 0 {
-			return false, nil
-		}
-		return false, errors.Errorf("executor supportsPermit reverted: %s", decoder.Describe(probe.ReturnData))
+	if results[0].Success {
+		return errors.New("executor accepted fillWithPermit from Multicall3")
 	}
-	if len(probe.ReturnData) != 32 {
-		return false, errors.Errorf("executor supportsPermit returned %d bytes, expected 32", len(probe.ReturnData))
-	}
-	supported, err := executorBinding.UnpackSupportsPermit(probe.ReturnData)
-	if err != nil {
-		return false, errors.Errorf("decode executor supportsPermit: %w", err)
-	}
-	if c.api == nil {
-		return supported, nil
-	}
-	if !supported {
-		return false, errors.New("executor supportsPermit returned false")
+	if !bytes.Equal(results[0].ReturnData, executor.ExecutorNotCallerErrorID().Bytes()[:4]) {
+		return errors.Errorf("executor fillWithPermit expected NotCaller(), got %s", decoder.Describe(results[0].ReturnData))
 	}
 	if !results[1].Success {
-		return false, errors.Errorf("executor REACTOR reverted: %s", decoder.Describe(results[1].ReturnData))
+		return errors.Errorf("executor REACTOR reverted: %s", decoder.Describe(results[1].ReturnData))
 	}
 	reactor, err := executorBinding.UnpackREACTOR(results[1].ReturnData)
 	if err != nil {
-		return false, errors.Errorf("decode executor REACTOR: %w", err)
+		return errors.Errorf("decode executor REACTOR: %w", err)
 	}
 	if reactor == (common.Address{}) || reactor == c.filler {
-		return false, errors.Errorf("invalid REACTOR %s on executor %s", reactor.Hex(), c.filler.Hex())
+		return errors.Errorf("invalid REACTOR %s on executor %s", reactor.Hex(), c.filler.Hex())
 	}
 	if c.configured != (common.Address{}) && reactor != c.configured {
-		return false, errors.Errorf("executor REACTOR %s differs from configured reactor %s", reactor.Hex(), c.configured.Hex())
+		return errors.Errorf("executor REACTOR %s differs from configured reactor %s", reactor.Hex(), c.configured.Hex())
 	}
 	for i, result := range results[2:] {
 		if !result.Success {
-			return false, errors.Errorf("keeper %s is not authorized: executor callers(%d) reverted: %s", c.caller.Hex(), i, decoder.Describe(result.ReturnData))
+			return errors.Errorf("keeper %s is not authorized: executor callers(%d) reverted: %s", c.caller.Hex(), i, decoder.Describe(result.ReturnData))
 		}
 		caller, err := executorBinding.UnpackCallers(result.ReturnData)
 		if err != nil {
-			return false, errors.Errorf("decode executor callers(%d): %w", i, err)
+			return errors.Errorf("decode executor callers(%d): %w", i, err)
 		}
 		if caller == c.caller {
 			c.verified = true
-			return true, nil
+			return nil
 		}
 	}
-	return false, errors.Errorf("keeper %s missing from first %d executor callers", c.caller.Hex(), maxCallers)
+	return errors.Errorf("keeper %s missing from first %d executor callers", c.caller.Hex(), maxCallers)
 }
 
 // Authorization exists only for the current fill attempt.
@@ -172,14 +151,11 @@ type Authorization struct {
 	r, s [32]byte
 }
 
-// Resolve fails closed for a flagged order. Do not include response bodies,
-// generated decoder errors or signature material in logs or tracing.
-func (c *Client) Resolve(ctx context.Context, orderID string, required bool) (*Authorization, error) {
-	if !required {
-		return nil, nil
-	}
-	if c == nil || c.api == nil || !c.verified {
-		return nil, errors.New("order requires a permit but executor permit support has not been enabled and verified")
+// Resolve accepts only an explicit null as an ordinary approval. Do not include
+// response bodies, generated decoder errors or signature material in diagnostics.
+func (c *Client) Resolve(ctx context.Context, orderID string) (*Authorization, error) {
+	if !c.verified {
+		return nil, errors.New("executor verification has not succeeded")
 	}
 	if orderID == "" {
 		return nil, errors.New("permit order ID is empty")
@@ -197,7 +173,14 @@ func (c *Client) Resolve(ctx context.Context, orderID string, required bool) (*A
 		}
 		return nil, errors.Errorf("permit endpoint returned HTTP %d without a usable signature", response.StatusCode)
 	}
-	return parseSignature(result.PermitSignature)
+	signature, present := result.GetPermitSignatureOk()
+	if !present {
+		return nil, errors.New("permit response is missing permitSignature")
+	}
+	if signature == nil {
+		return nil, nil
+	}
+	return parseSignature(*signature)
 }
 
 func parseSignature(signature string) (*Authorization, error) {

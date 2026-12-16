@@ -36,6 +36,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector/connectortest"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 )
 
@@ -671,6 +672,7 @@ func TestAnvilSplitConnectorOrder(t *testing.T) {
 					},
 				},
 				backend: f.backend,
+				permits: permittest.Ordinary{},
 			}
 			if err := solver.Initialize(t.Context()); err != nil {
 				t.Fatal(err)

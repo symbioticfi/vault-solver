@@ -25,7 +25,6 @@ type rawConfig struct {
 	ListenAddr             string             `yaml:"listenAddr"`
 	QuoteOnly              bool               `yaml:"quoteOnly"`
 	Executor               string             `yaml:"executor"`
-	SupportsPermit         bool               `yaml:"supportsPermit"`
 	Reactor                string             `yaml:"reactor"`
 	LiquidityLens          string             `yaml:"liquidityLens"`
 	PollIntervalMs         int                `yaml:"pollIntervalMs"`
@@ -49,8 +48,6 @@ type rawStrategyConfig struct {
 
 // Config is the validated, typed RFQ solver configuration.
 type Config struct {
-	permit.Settings
-
 	// RecipeExecutors selects connector pricing and Merkle fills instead of native adapters.
 	RecipeExecutors []common.Address
 	// Curator provides the Merkle permission tree for route discovery and execution.
@@ -66,6 +63,8 @@ type Config struct {
 	// Executor is the Executor contract (the on-chain filler identity; the bot EOA must be an authorized
 	// caller — added to the Executor's callers allowlist via setCallers by its owner).
 	Executor common.Address
+	// Reactor optionally pins the Executor spender at startup.
+	Reactor common.Address
 	// LiquidityLens is the optional FrontendLiquidityLens address. When set, LiquidLane swappable headroom
 	// is read from the lens's cross-adapter deallocation-cascade estimate instead of each adapter's own
 	// getMaxAssets(tokenToRedeem); zero falls back to the adapter getter.
@@ -188,7 +187,7 @@ func parseConfig(node yaml.Node) (*Config, error) {
 		}
 		cfg.MaxNonceRetries = *raw.MaxNonceRetries
 	}
-	if cfg.Settings, err = permit.Parse(raw.SupportsPermit, raw.Reactor, executor, raw.QuoteOnly); err != nil {
+	if cfg.Reactor, err = permit.ParseReactor(raw.Reactor, executor); err != nil {
 		return nil, err
 	}
 	if raw.LiquidityLens != "" {
@@ -252,5 +251,5 @@ func (c *Config) restrictsToAdapters() bool {
 }
 
 func (c *Config) merkleConfig() merklerfq.Config {
-	return merklerfq.Config{BackendURL: c.BackendURL, Executor: c.Executor, RecipeExecutors: c.RecipeExecutors, Curator: c.Curator, QuoteOnly: c.QuoteOnly, TokenPolicy: c.TokenPolicy, Permit: c.Settings}
+	return merklerfq.Config{BackendURL: c.BackendURL, Executor: c.Executor, RecipeExecutors: c.RecipeExecutors, Curator: c.Curator, QuoteOnly: c.QuoteOnly, TokenPolicy: c.TokenPolicy, Reactor: c.Reactor}
 }

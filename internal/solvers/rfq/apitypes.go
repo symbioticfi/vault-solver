@@ -62,9 +62,6 @@ type quoteResponse struct {
 	TokenIn   string `json:"tokenIn"`
 	TokenOut  string `json:"tokenOut"`
 	QuoteID   string `json:"quoteId"`
-
-	// An absent flag keeps legacy fillers on the approved-token path.
-	SupportsPermit bool `json:"supportsPermit,omitempty"`
 }
 
 const (

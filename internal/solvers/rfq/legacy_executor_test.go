@@ -50,7 +50,13 @@ func TestNativeFillAgainstDeployedLegacyExecutor(t *testing.T) {
 			if tc.discounted {
 				discounted = []executor.IReactorDiscountSwapInput{{Adapter: discountAdapter, Recipient: target, AmountIn: new(big.Int), DiscountSwap: executor.ILiquidLaneAdapterDiscountSwap{Discount: executor.ILiquidLaneAdapterDiscount{Discount: new(big.Int), Nonce: new(big.Int), Deadline: new(big.Int)}, ProtocolDeadline: new(big.Int)}}}
 			}
-			packed, err := encodeFill(order, nil, swaps, discounted, false, nil)
+			// Only this historical fixture uses the empty callback. The current solver
+			// rejects this implementation at startup, before attempting either fill.
+			empty, err := executorCallsArgs.Pack([]executorCall{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			packed, err := executor.NewExecutor().TryPackFill(order, nil, swaps, discounted, empty)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -69,6 +75,10 @@ func TestNativeFillAgainstDeployedLegacyExecutor(t *testing.T) {
 				t.Fatal(err)
 			}
 			db.SetCode(target, common.FromHex(fixture.RuntimeCode), tracing.CodeChangeUnspecified)
+			probe := executor.NewExecutor().PackFillWithPermit(order, nil, nil, nil, nil, 0, [32]byte{}, [32]byte{})
+			if out, _, err := runtime.Call(target, probe, &runtime.Config{State: db, GasLimit: 1000000}); err == nil || len(out) != 0 {
+				t.Fatalf("legacy fillWithPermit must revert with no NotCaller selector, got %x, err %v", out, err)
+			}
 			// Accept one call, record it, and revert on a second call. Returning uint256
 			// zero satisfies both adapter swap overloads without moving any real funds.
 			oneShot := common.FromHex("0x5f54156009575f5ffd5b60015f555f5f5260205ff3")

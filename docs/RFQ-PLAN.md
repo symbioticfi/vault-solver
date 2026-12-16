@@ -22,21 +22,21 @@ push path; orders are found exclusively by polling the backend.
   backend, then drives each order through `queued → submitting → submitted → {filled|expired|failed}`.
 - **Execution** — builds `Executor.fill(Order, protocolSig, Swap[], DiscountSwapInput[], bytes)` and
   sends it; `Reactor` validates and funds the input arrays, then calls `Executor.execute()`.
-  Native solvers probe `supportsPermit()` on startup. Legacy Executors run the
-  direct and discounted funding arrays themselves and require empty extra calls.
-  Upgraded Executors require explicit callback swaps for every native fill, even
-  when permit support is disabled. Merkle mode always supplies explicit recipes.
+  Native fills include an explicit adapter callback for each direct and
+  discounted funding input. Merkle fills include explicit recipe calls.
 - **ERC-2612** — `internal/solvers/rfq/permit` handles native and Merkle orders.
-  Only opted-in filling instances advertise `supportsPermit`. They confirm
-  permit support, read the immutable `REACTOR()` spender and verify the keeper
-  appears in the first 256 Executor callers at startup. An open award marked
-  `hasPermit` requires a fresh `GET /api-internal/v1/orders/{orderId}/permit?filler=<executor>`
-  during submission. The solver accepts only a canonical 65-byte signature with
-  v 27 or 28 and calls `Executor.fillWithPermit` with the original five arguments
-  followed by `v`, `r` and `s`. The Executor calls the input token's `permit` with
+  At startup each filling instance expects `NotCaller()` from an unprivileged
+  Multicall3 simulation of `fillWithPermit`, verifies the immutable `REACTOR()`
+  spender and checks the first 256 Executor callers for the keeper. These checks
+  reject legacy Executors that would run explicit callback swaps twice.
+  Each fill attempt makes a fresh `GET /api-internal/v1/orders/{orderId}/permit?filler=<executor>`.
+  An explicit `{"permitSignature":null}` selects ordinary `fill`. Otherwise
+  the solver requires a canonical 65-byte signature with v 27 or 28 and calls
+  `Executor.fillWithPermit` with the original five arguments followed by
+  `v`, `r` and `s`. The Executor calls the input token's `permit` with
   the signed owner, amount and deadline, using its immutable Reactor as spender.
   An already consumed permit can settle if the Reactor has sufficient allowance.
-  Missing or malformed signatures block submission. The signature is absent from
+  Missing fields, invalid signatures or failed lookups block submission. The signature is absent from
   public orders, the order journal and diagnostics. See [rollout instructions](../README.md).
 - **State** — in-memory only: `orders` (state machine) and `attempts`.
 
@@ -408,7 +408,6 @@ solvers:
       listenAddr: ":42073"                              # quote HTTP server (poll-only; no /notify)
       executor:             "0x…"                       # Executor (bot EOA is an authorized caller — setCallers allowlist)
       reactor:              "0x…"                       # Optional pin for Executor.REACTOR()
-      supportsPermit:       false                       # Opt in only on an upgraded Executor
       pollIntervalMs: 3000
       quoteTimeoutMs: 900
       orderLimit: 20

@@ -32,7 +32,7 @@
       "fetch": "json",
       "url": "https://swap.symbiotic.fi/api/v1/openapi.json",
       "expectedDrift": {
-        "reason": "The solver consumes the staged permit fields on the public order and quote contracts. Re-vendor the full document after promotion, then drop this entry.",
+        "reason": "The vendored API includes staged quote permitData and the optional order permitSignature. Re-vendor the full document after promotion, then drop this entry.",
         "liveDigest": "sha256:8413b3e2f0cdec65d38bb7c6eabdeb08527075e2b3419e7f47ba035c97ba7a2c"
       },
       "refresh": "make refresh-rfq-openapi && make refresh-rfq-client",
@@ -45,7 +45,7 @@
       "fetch": "json",
       "url": "https://swap.symbiotic.fi/api/v1/openapi-internal.json",
       "expectedDrift": {
-        "reason": "The solver consumes the staged internal order permit endpoint. Re-vendor the full document after promotion, then drop this entry.",
+        "reason": "Every fill attempt uses the staged private endpoint for a nullable permitSignature. Re-vendor the full document after promotion, then drop this entry.",
         "liveDigest": "sha256:1c45d8d2c6c2e9e14c7e659b2ad58cf466a24de49871c96f3fcc1302dc254c8d"
       },
       "refresh": "make refresh-rfq-internal-openapi && make refresh-rfq-internal-client",

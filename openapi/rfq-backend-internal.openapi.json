@@ -315,7 +315,7 @@
         "tags": [
           "RFQ"
         ],
-        "description": "Returns the ERC-2612 signature for an open, unexpired order assigned to the given filler. Returns 404 when unavailable.",
+        "description": "Returns the ERC-2612 signature or null for an open, unexpired order assigned to the given filler. Returns 404 for missing, expired, closed or unassigned orders.",
         "parameters": [
           {
             "name": "orderId",
@@ -843,9 +843,16 @@
         "type": "object",
         "properties": {
           "permitSignature": {
-            "type": "string",
-            "pattern": "^0x[a-fA-F0-9]{128}1[bBcC]$",
-            "description": "ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline."
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^0x[a-fA-F0-9]{128}1[bBcC]$",
+                "description": "ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
