@@ -19,9 +19,11 @@ var _ MappedNullable = &PublicQuoteResponseQuotesInnerQuote{}
 
 // PublicQuoteResponseQuotesInnerQuote struct for PublicQuoteResponseQuotesInnerQuote
 type PublicQuoteResponseQuotesInnerQuote struct {
-	QuoteId              string                                          `json:"quoteId" validate:"regexp=^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"`
-	AggregatedOutputs    []CreateOrderRequestQuoteAggregatedOutputsInner `json:"aggregatedOutputs"`
-	OrderInfo            PublicQuoteResponseQuotesInnerQuoteOrderInfo    `json:"orderInfo"`
+	QuoteId           string                                                      `json:"quoteId" validate:"regexp=^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"`
+	AggregatedOutputs []PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner `json:"aggregatedOutputs"`
+	// Slippage tolerance in percent for a composed quote.
+	SlippageTolerance    *float32                                     `json:"slippageTolerance,omitempty"`
+	OrderInfo            PublicQuoteResponseQuotesInnerQuoteOrderInfo `json:"orderInfo"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -31,7 +33,7 @@ type _PublicQuoteResponseQuotesInnerQuote PublicQuoteResponseQuotesInnerQuote
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewPublicQuoteResponseQuotesInnerQuote(quoteId string, aggregatedOutputs []CreateOrderRequestQuoteAggregatedOutputsInner, orderInfo PublicQuoteResponseQuotesInnerQuoteOrderInfo) *PublicQuoteResponseQuotesInnerQuote {
+func NewPublicQuoteResponseQuotesInnerQuote(quoteId string, aggregatedOutputs []PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner, orderInfo PublicQuoteResponseQuotesInnerQuoteOrderInfo) *PublicQuoteResponseQuotesInnerQuote {
 	this := PublicQuoteResponseQuotesInnerQuote{}
 	this.QuoteId = quoteId
 	this.AggregatedOutputs = aggregatedOutputs
@@ -72,9 +74,9 @@ func (o *PublicQuoteResponseQuotesInnerQuote) SetQuoteId(v string) {
 }
 
 // GetAggregatedOutputs returns the AggregatedOutputs field value
-func (o *PublicQuoteResponseQuotesInnerQuote) GetAggregatedOutputs() []CreateOrderRequestQuoteAggregatedOutputsInner {
+func (o *PublicQuoteResponseQuotesInnerQuote) GetAggregatedOutputs() []PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner {
 	if o == nil {
-		var ret []CreateOrderRequestQuoteAggregatedOutputsInner
+		var ret []PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner
 		return ret
 	}
 
@@ -83,7 +85,7 @@ func (o *PublicQuoteResponseQuotesInnerQuote) GetAggregatedOutputs() []CreateOrd
 
 // GetAggregatedOutputsOk returns a tuple with the AggregatedOutputs field value
 // and a boolean to check if the value has been set.
-func (o *PublicQuoteResponseQuotesInnerQuote) GetAggregatedOutputsOk() ([]CreateOrderRequestQuoteAggregatedOutputsInner, bool) {
+func (o *PublicQuoteResponseQuotesInnerQuote) GetAggregatedOutputsOk() ([]PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -91,8 +93,40 @@ func (o *PublicQuoteResponseQuotesInnerQuote) GetAggregatedOutputsOk() ([]Create
 }
 
 // SetAggregatedOutputs sets field value
-func (o *PublicQuoteResponseQuotesInnerQuote) SetAggregatedOutputs(v []CreateOrderRequestQuoteAggregatedOutputsInner) {
+func (o *PublicQuoteResponseQuotesInnerQuote) SetAggregatedOutputs(v []PublicQuoteResponseQuotesInnerQuoteAggregatedOutputsInner) {
 	o.AggregatedOutputs = v
+}
+
+// GetSlippageTolerance returns the SlippageTolerance field value if set, zero value otherwise.
+func (o *PublicQuoteResponseQuotesInnerQuote) GetSlippageTolerance() float32 {
+	if o == nil || IsNil(o.SlippageTolerance) {
+		var ret float32
+		return ret
+	}
+	return *o.SlippageTolerance
+}
+
+// GetSlippageToleranceOk returns a tuple with the SlippageTolerance field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *PublicQuoteResponseQuotesInnerQuote) GetSlippageToleranceOk() (*float32, bool) {
+	if o == nil || IsNil(o.SlippageTolerance) {
+		return nil, false
+	}
+	return o.SlippageTolerance, true
+}
+
+// HasSlippageTolerance returns a boolean if a field has been set.
+func (o *PublicQuoteResponseQuotesInnerQuote) HasSlippageTolerance() bool {
+	if o != nil && !IsNil(o.SlippageTolerance) {
+		return true
+	}
+
+	return false
+}
+
+// SetSlippageTolerance gets a reference to the given float32 and assigns it to the SlippageTolerance field.
+func (o *PublicQuoteResponseQuotesInnerQuote) SetSlippageTolerance(v float32) {
+	o.SlippageTolerance = &v
 }
 
 // GetOrderInfo returns the OrderInfo field value
@@ -131,6 +165,9 @@ func (o PublicQuoteResponseQuotesInnerQuote) ToMap() (map[string]interface{}, er
 	toSerialize := map[string]interface{}{}
 	toSerialize["quoteId"] = o.QuoteId
 	toSerialize["aggregatedOutputs"] = o.AggregatedOutputs
+	if !IsNil(o.SlippageTolerance) {
+		toSerialize["slippageTolerance"] = o.SlippageTolerance
+	}
 	toSerialize["orderInfo"] = o.OrderInfo
 
 	for key, value := range o.AdditionalProperties {
@@ -160,6 +197,7 @@ func (o *PublicQuoteResponseQuotesInnerQuote) UnmarshalJSON(data []byte) (err er
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "quoteId")
 		delete(additionalProperties, "aggregatedOutputs")
+		delete(additionalProperties, "slippageTolerance")
 		delete(additionalProperties, "orderInfo")
 		o.AdditionalProperties = additionalProperties
 	}

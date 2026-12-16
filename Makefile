@@ -42,6 +42,10 @@ RFQ_INTERNAL_OPENAPI_URL ?= https://swap.symbiotic.fi/api/v1/openapi-internal.js
 # JSON endpoint — the spec is embedded inline in the page, so refresh-lifi-openapi pulls the HTML and
 # extracts it via hack/scalar-openapi-extract.py (see that target).
 LIFI_OPENAPI_URL ?= https://order-dev.li.fi/docs
+LIFI_ROUTING_OPENAPI_URL ?= https://docs.li.fi/api-reference/get-a-quote-for-a-token-transfer.md
+# The EVM swap docs link the latest full OpenAPI attachment.
+KYBERSWAP_OPENAPI_URL ?= https://docs.kyberswap.com/developer-guide/aggregator-api/aggregator-api-specification/evm-swaps
+KYBERSWAP_ROUTER_ABI_URL ?= https://eth.blockscout.com/api/v2/smart-contracts/0x6131b5fae19ea4f9d964eac0408e4408b66337b5
 UNISWAPX_OPENAPI_URL ?= https://raw.githubusercontent.com/Uniswap/uniswapx-service/main/swagger.json
 # Circle publishes one OpenAPI document (YAML) for the whole CCTP attestation API, v1 and v2.
 CIRCLE_ATTESTATION_OPENAPI_URL ?= https://developers.circle.com/openapi/cctp.yaml
@@ -84,7 +88,8 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
             LiquidLaneAdapter:liquidlane/adapter LiquidLaneConnector:liquidlane/connector \
             Executor:rfq/executor Reactor:rfq/reactor \
             LiquidLaneLifiExecutor:lifi/executor LiquidLaneUniswapXExecutor:uniswapx/executor \
-            ILifiInputSettler:lifi/inputsettler \
+            ILifiInputSettler:lifi/inputsettler GenericSwapFacetV3:lifi/swapfacet FeeForwarder:lifi/feeforwarder \
+            MetaAggregationRouterV2:kyberswap/router \
             IAdapterFactory:adapterfactory UniversalDelegator:delegator IVaultV2:vaultv2 IERC4626:erc4626 \
             SymbioticOevSolver:oev/callback RedStoneExecutor:oev/executor Morpho:oev/morpho \
             AdaptiveCurveIrm:oev/irm MorphoOracle:oev/oracle \
@@ -98,6 +103,10 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
 # api/abi/ (not in ABIS/CORE_MIRROR_ABIS/refresh-abi). RedStoneExecutor avoids the rfq Executor
 # name clash; solver ERC-20 reads (asset/balanceOf) reuse erc4626, the generic chain.Decimals reader
 # uses erc20.
+# GenericSwapFacetV3 and FeeForwarder are pruned to the LI.FI swap and fee methods
+# from the verified Ethereum ABIs used by the RFQ composed route validator.
+# MetaAggregationRouterV2 is pruned to swap from the verified Ethereum ABI used
+# by the KyberSwap composed route validator. Refresh it with refresh-kyberswap-abi.
 # api/abi/IrisBlm.json is hand-vendored to IBlm.bondRequirement(Quote) from iris-core
 # src/interfaces/IBlm.sol: IRIS ships no ABI artifact and the solver only reads the requirement.
 # api/abi/Iris.json is hand-vendored to the Take event of the deployed Iris contract (verified source on
@@ -191,6 +200,28 @@ refresh-rfq-internal-openapi: ## Re-pull the RFQ backend internal OpenAPI spec (
 .PHONY: refresh-lifi-openapi
 refresh-lifi-openapi: ## Re-pull the LI.FI order-server OpenAPI spec (LIFI_OPENAPI_URL=...)
 	$(call refresh_openapi,$(LIFI_OPENAPI_URL),openapi/lifi-order.openapi.json,python3 hack/scalar-openapi-extract.py)
+
+.PHONY: refresh-lifi-routing-openapi
+refresh-lifi-routing-openapi: ## Re-pull the LI.FI executable /v1/quote OpenAPI spec
+	@set -euo pipefail; tmp="$$(mktemp openapi/.refresh.XXXXXX)"; \
+		trap 'rm -f "$$tmp"' EXIT; \
+		curl -fsSL --max-time 90 "$(LIFI_ROUTING_OPENAPI_URL)" | python3 hack/mintlify-openapi-extract.py > "$$tmp"; \
+		mv "$$tmp" openapi/lifi-routing.openapi.yaml
+
+.PHONY: refresh-kyberswap-openapi refresh-kyberswap-abi
+refresh-kyberswap-openapi: ## Re-pull the KyberSwap EVM swap OpenAPI spec
+	@set -euo pipefail; tmp="$$(mktemp openapi/.refresh.XXXXXX)"; \
+		trap 'rm -f "$$tmp"' EXIT; \
+		curl -fsSL --max-time 90 '$(KYBERSWAP_OPENAPI_URL)' | \
+		python3 hack/kyberswap-openapi-extract.py > "$$tmp"; \
+		mv "$$tmp" openapi/kyberswap.openapi.yaml
+
+refresh-kyberswap-abi: ## Re-pull the verified KyberSwap Ethereum router swap ABI
+	@set -euo pipefail; tmp="$$(mktemp api/abi/.refresh.XXXXXX)"; \
+		trap 'rm -f "$$tmp"' EXIT; \
+		curl -fsSL --max-time 90 '$(KYBERSWAP_ROUTER_ABI_URL)' | \
+		jq -e 'select(.is_verified and .name == "MetaAggregationRouterV2") | [.abi[] | select(.type == "function" and .name == "swap")] | select(length == 1)' > "$$tmp"; \
+		mv "$$tmp" api/abi/MetaAggregationRouterV2.json
 
 .PHONY: refresh-uniswapx-openapi
 refresh-uniswapx-openapi: ## Re-pull the UniswapX order-pool OpenAPI spec
@@ -298,6 +329,27 @@ refresh-lifi-client: ## Generate the LI.FI order-server client (openapi-generato
 	@rm -f api/lifiorder/*.go
 	$(call gen_openapi_client,openapi/lifi-order.openapi.json,api/lifiorder,lifiorder)
 
+.PHONY: refresh-lifi-routing-client
+refresh-lifi-routing-client: ## Generate the LI.FI executable quote client from the vendored spec
+	@rm -f api/lifirouting/*.go
+	$(call gen_openapi_client,openapi/lifi-routing.openapi.yaml,api/lifirouting,lifirouting)
+
+.PHONY: refresh-kyberswap-client
+comma := ,
+# The signed routeSummary must make the round trip as opaque JSON. Current
+# responses use numeric timestamps and object pool metadata despite string
+# properties in some of the published models. The spec also has nonstandard
+# response keys such as '400: Bad Request (4001)'. Mapping the inline models
+# suppresses generation of those models but retains their reference names.
+refresh-kyberswap-client: ## Generate the KyberSwap EVM swap client from the vendored spec
+	@rm -f api/kyberswap/*.go
+	$(call gen_openapi_client,openapi/kyberswap.openapi.yaml,api/kyberswap,kyberswap,--skip-validate-spec --type-mappings integer=int64 --schema-mappings GetRouteSuccess_data_routeSummary=json.RawMessage$(comma)BuildRoutePostBody_routeSummary=json.RawMessage --import-mappings json.RawMessage=encoding/json)
+	@printf '%s\n' '// Code generated by make refresh-kyberswap-client. DO NOT EDIT.' \
+		'package kyberswap' '' 'import "encoding/json"' '' \
+		'type GetRouteSuccessDataRouteSummary = json.RawMessage' \
+		'type BuildRoutePostBodyRouteSummary = json.RawMessage' > api/kyberswap/model_route_summary.go
+	gofmt -w api/kyberswap/model_route_summary.go
+
 .PHONY: refresh-uniswapx-client
 # The normalized spec is a build intermediate (gitignored), not a second vendored copy.
 UNISWAPX_NORMALIZED_SPEC = openapi/.uniswapx-service.normalized.openapi.json
@@ -324,7 +376,7 @@ refresh-morpho-graphql-client: ## Generate the Morpho GraphQL client (genqlient)
 	@gofmt -w api/morphographql/generated.go
 
 .PHONY: openapi-client
-openapi-client: refresh-3f-client refresh-rfq-client refresh-rfq-internal-client refresh-lifi-client refresh-uniswapx-client refresh-circle-attestation-client ## Generate all OpenAPI clients
+openapi-client: refresh-3f-client refresh-rfq-client refresh-rfq-internal-client refresh-lifi-client refresh-lifi-routing-client refresh-kyberswap-client refresh-uniswapx-client refresh-circle-attestation-client ## Generate all OpenAPI clients
 
 .PHONY: graphql-client
 graphql-client: refresh-morpho-graphql-client ## Generate GraphQL clients

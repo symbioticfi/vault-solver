@@ -19,16 +19,20 @@ var _ MappedNullable = &QuoteRequest{}
 
 // QuoteRequest struct for QuoteRequest
 type QuoteRequest struct {
-	TokenInChainId       int64                      `json:"tokenInChainId"`
-	TokenOutChainId      int64                      `json:"tokenOutChainId"`
-	TokenIn              string                     `json:"tokenIn" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	TokenOut             string                     `json:"tokenOut" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	Type                 string                     `json:"type"`
-	Amount               string                     `json:"amount" validate:"regexp=^\\d+$"`
-	Swapper              string                     `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	RoutingPreference    *string                    `json:"routingPreference,omitempty"`
-	PermitAmount         *string                    `json:"permitAmount,omitempty"`
-	SolverIds            []string                   `json:"solverIds,omitempty"`
+	TokenInChainId    int64    `json:"tokenInChainId"`
+	TokenOutChainId   int64    `json:"tokenOutChainId"`
+	TokenIn           string   `json:"tokenIn" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	TokenOut          string   `json:"tokenOut" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	Type              string   `json:"type"`
+	Amount            string   `json:"amount" validate:"regexp=^\\d+$"`
+	Swapper           string   `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	RoutingPreference *string  `json:"routingPreference,omitempty"`
+	PermitAmount      *string  `json:"permitAmount,omitempty"`
+	SolverIds         []string `json:"solverIds,omitempty"`
+	// Use provider-selected slippage for a composed quote. Omit slippageTolerance.
+	AutoSlippage *string `json:"autoSlippage,omitempty"`
+	// Manual slippage tolerance in percent, with at most two decimal places. For composed quotes only. Omit autoSlippage.
+	SlippageTolerance    *float32                   `json:"slippageTolerance,omitempty"`
 	Outputs              []QuoteRequestOutputsInner `json:"outputs"`
 	AdditionalProperties map[string]interface{}
 }
@@ -328,6 +332,70 @@ func (o *QuoteRequest) SetSolverIds(v []string) {
 	o.SolverIds = v
 }
 
+// GetAutoSlippage returns the AutoSlippage field value if set, zero value otherwise.
+func (o *QuoteRequest) GetAutoSlippage() string {
+	if o == nil || IsNil(o.AutoSlippage) {
+		var ret string
+		return ret
+	}
+	return *o.AutoSlippage
+}
+
+// GetAutoSlippageOk returns a tuple with the AutoSlippage field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *QuoteRequest) GetAutoSlippageOk() (*string, bool) {
+	if o == nil || IsNil(o.AutoSlippage) {
+		return nil, false
+	}
+	return o.AutoSlippage, true
+}
+
+// HasAutoSlippage returns a boolean if a field has been set.
+func (o *QuoteRequest) HasAutoSlippage() bool {
+	if o != nil && !IsNil(o.AutoSlippage) {
+		return true
+	}
+
+	return false
+}
+
+// SetAutoSlippage gets a reference to the given string and assigns it to the AutoSlippage field.
+func (o *QuoteRequest) SetAutoSlippage(v string) {
+	o.AutoSlippage = &v
+}
+
+// GetSlippageTolerance returns the SlippageTolerance field value if set, zero value otherwise.
+func (o *QuoteRequest) GetSlippageTolerance() float32 {
+	if o == nil || IsNil(o.SlippageTolerance) {
+		var ret float32
+		return ret
+	}
+	return *o.SlippageTolerance
+}
+
+// GetSlippageToleranceOk returns a tuple with the SlippageTolerance field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *QuoteRequest) GetSlippageToleranceOk() (*float32, bool) {
+	if o == nil || IsNil(o.SlippageTolerance) {
+		return nil, false
+	}
+	return o.SlippageTolerance, true
+}
+
+// HasSlippageTolerance returns a boolean if a field has been set.
+func (o *QuoteRequest) HasSlippageTolerance() bool {
+	if o != nil && !IsNil(o.SlippageTolerance) {
+		return true
+	}
+
+	return false
+}
+
+// SetSlippageTolerance gets a reference to the given float32 and assigns it to the SlippageTolerance field.
+func (o *QuoteRequest) SetSlippageTolerance(v float32) {
+	o.SlippageTolerance = &v
+}
+
 // GetOutputs returns the Outputs field value
 func (o *QuoteRequest) GetOutputs() []QuoteRequestOutputsInner {
 	if o == nil {
@@ -378,6 +446,12 @@ func (o QuoteRequest) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.SolverIds) {
 		toSerialize["solverIds"] = o.SolverIds
 	}
+	if !IsNil(o.AutoSlippage) {
+		toSerialize["autoSlippage"] = o.AutoSlippage
+	}
+	if !IsNil(o.SlippageTolerance) {
+		toSerialize["slippageTolerance"] = o.SlippageTolerance
+	}
 	toSerialize["outputs"] = o.Outputs
 
 	for key, value := range o.AdditionalProperties {
@@ -415,6 +489,8 @@ func (o *QuoteRequest) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "routingPreference")
 		delete(additionalProperties, "permitAmount")
 		delete(additionalProperties, "solverIds")
+		delete(additionalProperties, "autoSlippage")
+		delete(additionalProperties, "slippageTolerance")
 		delete(additionalProperties, "outputs")
 		o.AdditionalProperties = additionalProperties
 	}

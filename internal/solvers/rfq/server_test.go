@@ -123,6 +123,9 @@ func TestServer_QuoteOK(t *testing.T) {
 	if resp.AmountOut != "1000000" { // 1.0 USDC oracle, no quote discount
 		t.Fatalf("amountOut = %s, want 1000000", resp.AmountOut)
 	}
+	if strings.Contains(rr.Body.String(), "estimatedAmountOut") {
+		t.Fatalf("direct quote unexpectedly returned an estimated output: %s", rr.Body.String())
+	}
 	if resp.Filler != "0x0000000000000000000000000000000000000010" {
 		t.Fatalf("filler = %s, want lowercased executor", resp.Filler)
 	}
@@ -202,12 +205,15 @@ func TestServer_QuoteSchemaValidation(t *testing.T) {
 	// Huma validates the request against the struct tags and returns 422 (RFC 9457) on a schema violation.
 	h := testServer().handler()
 	cases := map[string]func(*quoteRequest){
-		"bad protocol":    func(q *quoteRequest) { q.Protocol = "v2" },
-		"bad type":        func(q *quoteRequest) { q.Type = "EXACT_OUTPUT" },
-		"zero outputs":    func(q *quoteRequest) { q.NumOutputs = 0 },
-		"bad swapper":     func(q *quoteRequest) { q.Swapper = "nope" },
-		"bad amount":      func(q *quoteRequest) { q.Amount = "abc" },
-		"bad adapter dec": func(q *quoteRequest) { q.Adapters[0].AssetDecimals = 999 },
+		"bad protocol":         func(q *quoteRequest) { q.Protocol = "v2" },
+		"bad type":             func(q *quoteRequest) { q.Type = "EXACT_OUTPUT" },
+		"zero outputs":         func(q *quoteRequest) { q.NumOutputs = 0 },
+		"bad swapper":          func(q *quoteRequest) { q.Swapper = "nope" },
+		"bad amount":           func(q *quoteRequest) { q.Amount = "abc" },
+		"bad adapter dec":      func(q *quoteRequest) { q.Adapters[0].AssetDecimals = 999 },
+		"negative slippage":    func(q *quoteRequest) { q.MaxSlippageBps = new(int64(-1)) },
+		"slippage above cap":   func(q *quoteRequest) { q.MaxSlippageBps = new(int64(501)) },
+		"noncanonical minimum": func(q *quoteRequest) { q.MinimumAmountOut = new("0100") },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -225,8 +231,23 @@ func TestServer_ServesOpenAPISpec(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("/openapi.json = %d, want 200", rr.Code)
 	}
-	if body := rr.Body.String(); !strings.Contains(body, "\"openapi\"") || !strings.Contains(body, "/quote") {
-		t.Fatalf("/openapi.json missing expected content")
+	spec := rr.Body.String()
+	for _, required := range []string{`"openapi"`, "/quote", `"amountOut"`, `"estimatedAmountOut"`, `"maxSlippageBps"`, `"minimumAmountOut"`, `"slippageTolerance"`} {
+		if !strings.Contains(spec, required) {
+			t.Fatalf("solver OpenAPI missing %s", required)
+		}
+	}
+	if strings.Contains(spec, `"conversion"`) {
+		t.Fatal("solver OpenAPI still exposes conversion metadata")
+	}
+}
+
+func TestServer_QuoteRejectsConflictingSlippageControls(t *testing.T) {
+	body := validQuoteBody()
+	body.MaxSlippageBps, body.MinimumAmountOut = new(int64(0)), new("998000")
+	rr := do(t, testServer().handler(), http.MethodPost, "/quote", testSecret, body)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "mutually exclusive") {
+		t.Fatalf("private quote with conflicting controls = %d: %s", rr.Code, rr.Body.String())
 	}
 }
 

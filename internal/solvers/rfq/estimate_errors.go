@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-errors/errors"
 
+	"github.com/symbioticfi/vault-solver/api/bindings/lifi/swapfacet"
 	"github.com/symbioticfi/vault-solver/api/bindings/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/reactor"
@@ -28,7 +29,7 @@ const (
 // revertDecoder names every revert RFQ calls can surface: Reactor, Executor and connector errors,
 // the LiquidLane core contracts, Error(string) and Panic.
 var revertDecoder = liquidlane.RevertDecoder(
-	&reactor.ReactorMetaData, &executor.ExecutorMetaData, &connector.LiquidLaneConnectorMetaData)
+	&reactor.ReactorMetaData, &executor.ExecutorMetaData, &connector.LiquidLaneConnectorMetaData, &swapfacet.GenericSwapFacetV3MetaData)
 
 // classifyEstimateRevert uses the vendored contracts' generated decoders. Exact ABI lengths stop
 // malformed data from being treated as terminal proof; generated UnpackError requires four bytes.

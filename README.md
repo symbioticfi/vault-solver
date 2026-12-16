@@ -113,13 +113,50 @@ own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts
 must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted by the owner).
 `backendSharedSecretEnv` names the environment variable used to verify the `x-rfq-shared-secret`
 header on `POST /quote`. Set it to `"internal"` when the quote port is restricted by private network policy.
-Native mode uses the deployed Executor callback that executes its swap arrays;
-extra callback calls remain empty. Native fills size and validate each leg at the adapter's
+Native mode uses the deployed Executor callback that executes its swap arrays before any configured
+conversion calls. Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
 the available capacity. Strategy quote declines include their reason in the solver logs.
 Merkle mode uses the generic-call Executor and
 encodes its recipe calls explicitly. Keep each deployment on its matching mode;
 upgrading the solver does not require replacing native adapters or Executors.
+On Ethereum mainnet, a native internal solver using the default strategy can enable
+`kyberSwapRouting` for configured RWA, settlement, and destination token triples.
+The [annotated configuration](config/rfq.example.yaml) shows mF-ONE → USDC → USDT
+for the hosted KPK solver. Enable the same triple on the backend. Direct USDC
+quotes use the existing Liquid Lane path.
+
+Set `apiKeyEnv` to the environment variable that holds the KyberSwap key and
+configure the production gateway `https://api.kyberswap.com/swap`. The two
+routing requests share `timeoutMs`. Set it below `quoteTimeoutMs` and keep the
+backend solver and auction timeouts above both. The example uses 2500 ms for
+routing, 3000 ms for the solver quote and 3500 ms for the backend. The public
+rate-limited endpoint is available for local fork tests. [KyberSwap EVM API](https://docs.kyberswap.com/developer-guide/aggregator-api/aggregator-api-specification/evm-swaps)
+
+For a composed quote, the solver returns the executable final-token minimum as
+`amountOut` and the route estimate as `estimatedAmountOut`, both in token base
+units. `slippageTolerance` gives the tolerance as a percentage. Initial quotes
+use a manual `maxSlippageBps` when supplied, including zero. KyberSwap Auto uses
+the pair's configured `autoSlippageBps`. The USDC → USDT example uses KyberSwap's
+recommended 5 bps for stablecoin pairs. [KyberSwap slippage guidance](https://github.com/KyberNetwork/kyberswap-mcp/blob/main/src/utils/slippage.ts)
+
+The Executor receives the settlement token and uses an exact router allowance.
+The Reactor delivers the signed final output in the same transaction. The user
+needs sell-token approval to the Reactor before signing. The solver gets a
+fresh route against the signed minimum during order creation and on every fill
+attempt, including after a restart. KyberSwap derives the build tolerance
+from the current estimate and checks the actual calldata minimum before use.
+The solver retries unavailable, expired or underpriced routes while the signed
+order remains open. A revert rolls back the redemption and conversion.
+
+Operators can select LI.FI by replacing `kyberSwapRouting` with `lifiRouting`.
+LI.FI Auto uses the provider's tolerance, bounded at 500 bps. Manual quotes
+check the provider's committed tolerance against the requested cap. Configure one to
+eight `lifiRouting.exchanges` entries with a pinned target, spender and function
+selector. The legacy single-exchange fields still work. The solver queries the
+configured exchanges in parallel and checks eligible routes in minimum-output
+order. [LI.FI exchange allowlist](https://github.com/lifinance/contracts/blob/main/config/whitelist.json)
+
 External mode also fails startup unless that executor has direct `owner`/`marketMaker`/`isFiller`
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,
 and underlying authorization error.

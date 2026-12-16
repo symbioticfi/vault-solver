@@ -1,0 +1,148 @@
+{
+  "abi": [
+    {
+      "inputs": [
+        {
+          "internalType": "contract FixtureERC20",
+          "name": "settlementToken_",
+          "type": "address"
+        }
+      ],
+      "stateMutability": "nonpayable",
+      "type": "constructor"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "uint256",
+          "name": "output",
+          "type": "uint256"
+        },
+        {
+          "internalType": "uint256",
+          "name": "minimum",
+          "type": "uint256"
+        }
+      ],
+      "name": "BelowMinimum",
+      "type": "error"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "contract FixtureERC20",
+          "name": "outputToken",
+          "type": "address"
+        },
+        {
+          "internalType": "address",
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "internalType": "uint256",
+          "name": "input",
+          "type": "uint256"
+        },
+        {
+          "internalType": "uint256",
+          "name": "output",
+          "type": "uint256"
+        },
+        {
+          "internalType": "uint256",
+          "name": "minimum",
+          "type": "uint256"
+        }
+      ],
+      "name": "convert",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "components": [
+            {
+              "components": [
+                {
+                  "internalType": "address",
+                  "name": "tokenToRedeem",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "discount",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "address",
+                  "name": "signer",
+                  "type": "address"
+                },
+                {
+                  "internalType": "address",
+                  "name": "protocol",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "nonce",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint48",
+                  "name": "deadline",
+                  "type": "uint48"
+                }
+              ],
+              "internalType": "struct ComposedSettlementFixture.Discount",
+              "name": "discount",
+              "type": "tuple"
+            },
+            {
+              "internalType": "bytes",
+              "name": "signerSignature",
+              "type": "bytes"
+            },
+            {
+              "internalType": "uint48",
+              "name": "protocolDeadline",
+              "type": "uint48"
+            }
+          ],
+          "internalType": "struct ComposedSettlementFixture.DiscountSwap",
+          "name": "",
+          "type": "tuple"
+        },
+        {
+          "internalType": "bytes",
+          "name": "",
+          "type": "bytes"
+        },
+        {
+          "internalType": "address",
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "internalType": "uint256",
+          "name": "amountIn",
+          "type": "uint256"
+        }
+      ],
+      "name": "swap",
+      "outputs": [
+        {
+          "internalType": "uint256",
+          "name": "amountOut",
+          "type": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    }
+  ],
+  "bytecode": "0x60a0604052348015600e575f5ffd5b5060405161049c38038061049c833981016040819052602b91603b565b6001600160a01b03166080526066565b5f60208284031215604a575f5ffd5b81516001600160a01b0381168114605f575f5ffd5b9392505050565b6080516104186100845f395f8181609401526101f101526104185ff3fe608060405234801561000f575f5ffd5b5060043610610034575f3560e01c806379701821146100385780638fa5c6711461004d575b5f5ffd5b61004b610046366004610295565b610072565b005b61006061005b3660046102e2565b6101bc565b60405190815260200160405180910390f35b6040516323b872dd60e01b8152336004820152306024820152604481018490527f00000000000000000000000000000000000000000000000000000000000000006001600160a01b0316906323b872dd906064016020604051808303815f875af11580156100e2573d5f5f3e3d5ffd5b505050506040513d601f19601f820116820180604052508101906101069190610397565b61010e575f5ffd5b60405163a9059cbb60e01b81526001600160a01b0385811660048301526024820184905286169063a9059cbb906044016020604051808303815f875af115801561015a573d5f5f3e3d5ffd5b505050506040513d601f19601f8201168201806040525081019061017e9190610397565b610186575f5ffd5b808210156101b55760405163bd49034f60e01b8152600481018390526024810182905260440160405180910390fd5b5050505050565b5f6101c8600a836103bd565b60405163a9059cbb60e01b81526001600160a01b038581166004830152602482018390529192507f00000000000000000000000000000000000000000000000000000000000000009091169063a9059cbb906044016020604051808303815f875af1158015610239573d5f5f3e3d5ffd5b505050506040513d601f19601f8201168201806040525081019061025d9190610397565b610265575f5ffd5b95945050505050565b6001600160a01b0381168114610282575f5ffd5b50565b80356102908161026e565b919050565b5f5f5f5f5f60a086880312156102a9575f5ffd5b85356102b48161026e565b945060208601356102c48161026e565b94979496505050506040830135926060810135926080909101359150565b5f5f5f5f5f608086880312156102f6575f5ffd5b853567ffffffffffffffff81111561030c575f5ffd5b8601610100818903121561031e575f5ffd5b9450602086013567ffffffffffffffff811115610339575f5ffd5b8601601f81018813610349575f5ffd5b803567ffffffffffffffff81111561035f575f5ffd5b886020828401011115610370575f5ffd5b6020919091019450925061038660408701610285565b949793965091946060013592915050565b5f602082840312156103a7575f5ffd5b815180151581146103b6575f5ffd5b9392505050565b818103818111156103dc57634e487b7160e01b5f52601160045260245ffd5b9291505056fea2646970667358221220985a7e74e8322c0fc565f266f601368bda7d20c3692da51034f14ce4d03e3c2c64736f6c634300081c0033"
+}

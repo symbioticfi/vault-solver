@@ -14,6 +14,8 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/parse"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	merklerfq "github.com/symbioticfi/vault-solver/internal/solvers/merkle/rfq"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/kyberroute"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/lifiroute"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 )
 
@@ -38,6 +40,8 @@ type rawConfig struct {
 	Curator                merklehost.Curator `yaml:"curator"`
 	Adapters               []string           `yaml:"adapters"`
 	Strategy               rawStrategyConfig  `yaml:"strategy"`
+	LIFIRouting            *lifiroute.Config  `yaml:"lifiRouting"`
+	KyberSwapRouting       *kyberroute.Config `yaml:"kyberSwapRouting"`
 }
 
 type rawStrategyConfig struct {
@@ -99,8 +103,10 @@ type Config struct {
 	// scoped to, and the candidate universe used to build each fresh fill plan. Config carries only adapter addresses;
 	// each entry's Vault (adapter.vault()) and Asset (vault.asset()) are resolved on-chain at startup
 	// (see reader.resolveVaults) and are fixed for the adapter's lifetime. Empty disables direct fill planning.
-	Adapters []recoveryVault
-	Strategy StrategyConfig
+	Adapters         []recoveryVault
+	Strategy         StrategyConfig
+	LIFIRouting      *lifiroute.Config
+	KyberSwapRouting *kyberroute.Config
 }
 
 type StrategyConfig struct {
@@ -166,6 +172,8 @@ func parseConfig(node yaml.Node) (*Config, error) {
 		MaxNonceRetries:        defaultMaxNonceRetries,
 		SolverMode:             mode,
 		TokenPolicy:            tokenPolicy,
+		LIFIRouting:            raw.LIFIRouting,
+		KyberSwapRouting:       raw.KyberSwapRouting,
 		Strategy: StrategyConfig{
 			Name:   parse.OrDefault(raw.Strategy.Name, defaultStrategyName),
 			Config: raw.Strategy.Config,
@@ -233,6 +241,17 @@ func parseConfig(node yaml.Node) (*Config, error) {
 		}
 		if err := cfg.merkleConfig().Validate(); err != nil {
 			return nil, err
+		}
+	}
+	if cfg.LIFIRouting != nil && cfg.KyberSwapRouting != nil {
+		return nil, errors.New("lifiRouting and kyberSwapRouting are mutually exclusive")
+	}
+	if mode != solverModeInternal || len(cfg.RecipeExecutors) != 0 || cfg.Strategy.Name != defaultStrategyName {
+		switch {
+		case cfg.KyberSwapRouting != nil:
+			return nil, errors.New("kyberSwapRouting requires a native internal RFQ solver with the default strategy")
+		case cfg.LIFIRouting != nil:
+			return nil, errors.New("lifiRouting requires a native internal RFQ solver with the default strategy")
 		}
 	}
 	if mode == solverModeExternal && len(cfg.Adapters) == 0 && len(cfg.RecipeExecutors) == 0 {

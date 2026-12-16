@@ -19,8 +19,10 @@ var _ MappedNullable = &PublishDiscountRequest{}
 
 // PublishDiscountRequest struct for PublishDiscountRequest
 type PublishDiscountRequest struct {
-	Discount             PublishDiscountRequestDiscount `json:"discount"`
-	Signature            string                         `json:"signature" validate:"regexp=^0x(?:[a-fA-F0-9]{2})+$"`
+	Discount  PublishDiscountRequestDiscount `json:"discount"`
+	Signature string                         `json:"signature" validate:"regexp=^0x(?:[a-fA-F0-9]{2})+$"`
+	// Remaining signed connector discounts in ascending oracle range order.
+	AdditionalDiscounts  []PublishDiscountRequestAdditionalDiscountsInner `json:"additionalDiscounts,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -93,6 +95,38 @@ func (o *PublishDiscountRequest) SetSignature(v string) {
 	o.Signature = v
 }
 
+// GetAdditionalDiscounts returns the AdditionalDiscounts field value if set, zero value otherwise.
+func (o *PublishDiscountRequest) GetAdditionalDiscounts() []PublishDiscountRequestAdditionalDiscountsInner {
+	if o == nil || IsNil(o.AdditionalDiscounts) {
+		var ret []PublishDiscountRequestAdditionalDiscountsInner
+		return ret
+	}
+	return o.AdditionalDiscounts
+}
+
+// GetAdditionalDiscountsOk returns a tuple with the AdditionalDiscounts field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *PublishDiscountRequest) GetAdditionalDiscountsOk() ([]PublishDiscountRequestAdditionalDiscountsInner, bool) {
+	if o == nil || IsNil(o.AdditionalDiscounts) {
+		return nil, false
+	}
+	return o.AdditionalDiscounts, true
+}
+
+// HasAdditionalDiscounts returns a boolean if a field has been set.
+func (o *PublishDiscountRequest) HasAdditionalDiscounts() bool {
+	if o != nil && !IsNil(o.AdditionalDiscounts) {
+		return true
+	}
+
+	return false
+}
+
+// SetAdditionalDiscounts gets a reference to the given []PublishDiscountRequestAdditionalDiscountsInner and assigns it to the AdditionalDiscounts field.
+func (o *PublishDiscountRequest) SetAdditionalDiscounts(v []PublishDiscountRequestAdditionalDiscountsInner) {
+	o.AdditionalDiscounts = v
+}
+
 func (o PublishDiscountRequest) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -105,6 +139,9 @@ func (o PublishDiscountRequest) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["discount"] = o.Discount
 	toSerialize["signature"] = o.Signature
+	if !IsNil(o.AdditionalDiscounts) {
+		toSerialize["additionalDiscounts"] = o.AdditionalDiscounts
+	}
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -133,6 +170,7 @@ func (o *PublishDiscountRequest) UnmarshalJSON(data []byte) (err error) {
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "discount")
 		delete(additionalProperties, "signature")
+		delete(additionalProperties, "additionalDiscounts")
 		o.AdditionalProperties = additionalProperties
 	}
 
