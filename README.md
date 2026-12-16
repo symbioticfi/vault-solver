@@ -1114,9 +1114,8 @@ dashboard templates, new service/store or telemetry deployment are included in t
 nonce consumption without peer fills, order expirations after nonce retry exhaustion, and repeated
 fee ceilings. They group sibling pods by sender EOA and separate other senders in the same namespace.
 Their windows, thresholds and pending durations are file-driven monitoring policy; tune them before
-loading. The repository ships tests and operator instructions in [`alerts/README.md`](alerts/README.md),
-and CI runs `make test-alerts`. The rules still need provisioning through the existing monitoring
-stack; shipping the file does not activate notifications.
+loading. Run `make test-alerts` locally and follow the [operator instructions](alerts/README.md)
+to provision the rules through the existing monitoring stack.
 
 ## Configuration
 
