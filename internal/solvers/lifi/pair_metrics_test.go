@@ -21,6 +21,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/observability/metricstest"
 	"github.com/symbioticfi/vault-solver/internal/solvers/lifi/strategies/types"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 )
 
@@ -106,7 +107,7 @@ func TestStandingPairMetricsCountAcknowledgedChangesAndActualRetryFailures(t *te
 		for _, q := range request.Quotes {
 			ranges += len(q.Ranges)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "quotesAdded": ranges})
+		testutil.WriteJSON(t, w, map[string]any{"status": "success", "quotesAdded": ranges})
 	}))
 	defer server.Close()
 	s.orders = newOrderClient(server.URL, "test-key", time.Second, s.chainID)

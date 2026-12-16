@@ -27,6 +27,7 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 	"github.com/symbioticfi/vault-solver/internal/chain"
 	"github.com/symbioticfi/vault-solver/internal/solver"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 func TestFactoryPlannerUsesRecipeReadinessIndependentlyOfRequestID(t *testing.T) {
@@ -190,7 +191,7 @@ func newRecipeHost(t *testing.T, ready, requestID uint64, simulation string, fix
 			t.Error("host requested another permission artifact")
 		}
 		metadata := map[string]any{"chainId": 1, "adapter": adapter.Hex(), "root": root.Hex(), "account": account.Hex(), "leaves": leaves}
-		_ = json.NewEncoder(w).Encode(map[string]any{"bundle": map[string]any{"chainId": 1, "adapter": adapter.Hex(), "account": account.Hex(), "root": root.Hex(), "leaves": hashes, "metadata": metadata}})
+		testutil.WriteJSON(t, w, map[string]any{"bundle": map[string]any{"chainId": 1, "adapter": adapter.Hex(), "account": account.Hex(), "root": root.Hex(), "leaves": hashes, "metadata": metadata}})
 	}))
 	t.Cleanup(curator.Close)
 	binding := executorbinding.NewRecipeExecutor()
@@ -355,9 +356,9 @@ func newRecipeHost(t *testing.T, ready, requestID uint64, simulation string, fix
 			results[i] = response
 		}
 		if batch {
-			_ = json.NewEncoder(w).Encode(results)
+			testutil.WriteJSON(t, w, results)
 		} else {
-			_ = json.NewEncoder(w).Encode(results[0])
+			testutil.WriteJSON(t, w, results[0])
 		}
 	}))
 	t.Cleanup(rpcServer.Close)

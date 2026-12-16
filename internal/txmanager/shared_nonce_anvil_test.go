@@ -154,11 +154,11 @@ func TestAnvilThreeSameKeyReplicasExecuteDistinctOrdersAtMinedNonce(t *testing.T
 		t.Fatal("replicas did not meet the nonce race barrier")
 	}
 	winner := waitForPoolTransaction(t, rpcClient, sgnr.Address(), 0, func(poolTransaction) bool { return true })
-	winnerIndex := -1
+	var winnerResult <-chan Result
 	losers := make([]int, 0, 2)
 	for i, m := range managers {
 		if requests[i].To == common.HexToAddress(winner.To) {
-			winnerIndex = i
+			winnerResult = results[i]
 			continue
 		}
 		raced := waitForTxResult(t, results[i])
@@ -171,8 +171,8 @@ func TestAnvilThreeSameKeyReplicasExecuteDistinctOrdersAtMinedNonce(t *testing.T
 		}
 		losers = append(losers, i)
 	}
-	if winnerIndex < 0 || len(losers) != 2 {
-		t.Fatalf("unexpected initial race: winner %d losers %v", winnerIndex, losers)
+	if winnerResult == nil || len(losers) != 2 {
+		t.Fatalf("unexpected initial race: winner %s losers %v", winner.To, losers)
 	}
 	// A fresh losing decision before mining keeps the lowest nonce and fresh market fees. A
 	// rejected bid cannot establish the winning fee floor, so it yields without evicting the winner.
@@ -193,7 +193,7 @@ func TestAnvilThreeSameKeyReplicasExecuteDistinctOrdersAtMinedNonce(t *testing.T
 	assertAnvilPoolNonceAbsent(t, rpcClient, sgnr.Address(), 1)
 	mineAnvilBlock(t, rpcClient)
 	mineAnvilBlock(t, rpcClient)
-	assertAnvilReconciliationOutcome(t, waitForTxResult(t, results[winnerIndex]), common.HexToHash(winner.Hash))
+	assertAnvilReconciliationOutcome(t, waitForTxResult(t, winnerResult), common.HexToHash(winner.Hash))
 	assertAnvilCanonicalTransaction(t, ethClient, common.HexToHash(winner.Hash), 0)
 	// Fresh business-state checks omit the completed order and rebuild each remaining order. The
 	// canonical nonce advances only after mining, so all three distinct orders execute in order.

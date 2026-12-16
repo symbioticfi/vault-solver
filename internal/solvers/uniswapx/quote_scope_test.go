@@ -24,6 +24,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/observability/metricstest"
 	defaultstrategy "github.com/symbioticfi/vault-solver/internal/solvers/uniswapx/strategies/default"
 	"github.com/symbioticfi/vault-solver/internal/solvers/uniswapx/strategies/types"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 )
 
@@ -46,7 +47,7 @@ func TestQuoteScopeRequiresExactInventoryDirection(t *testing.T) {
 			// Failed optional metadata keeps trusted membership without invented decimals/symbols.
 			response["error"] = map[string]any{"code": -32000, "message": "optional metadata unavailable"}
 		}
-		_ = json.NewEncoder(w).Encode(response)
+		testutil.WriteJSON(t, w, response)
 	}))
 	defer server.Close()
 	client, err := chain.Dial(t.Context(), []string{server.URL}, "", "0x0000000000000000000000000000000000000011", time.Second)

@@ -59,9 +59,6 @@ type awardPass struct {
 	reserve bool
 }
 
-func (*Solver) Name() string                    { return Name }
-func (*Solver) RequiresTxManager() bool         { return false }
-func (s *Solver) RequiresMerkleTxManager() bool { return s.Sends() }
 func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	cfg, err := parseConfig(raw)
 	if err != nil {
@@ -82,6 +79,10 @@ func New(cfg Config, deps solver.Deps, observeOrderPoll func(time.Time)) (*Solve
 	engine.Workflow.Reverts = connector.RevertDecoder(&executor.ExecutorMetaData, &reactor.ReactorMetaData)
 	return &Solver{Engine: engine, backend: newBackendClient(cfg.BackendURL), tokenPolicy: cfg.TokenPolicy, observeOrderPoll: observeOrderPoll}, nil
 }
+
+func (*Solver) Name() string                    { return Name }
+func (*Solver) RequiresTxManager() bool         { return false }
+func (s *Solver) RequiresMerkleTxManager() bool { return s.Sends() }
 
 func (s *Solver) Run(ctx context.Context) error {
 	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok || !s.Sends() {

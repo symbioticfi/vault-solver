@@ -1,7 +1,6 @@
 package rfq
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 func TestBackendReadsAwardedExecutableOrders(t *testing.T) {
@@ -27,7 +27,7 @@ func TestBackendReadsAwardedExecutableOrders(t *testing.T) {
 			if query.Get("cursor") == "" || repeat {
 				cursor = "page-two"
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"orders": []rfqbackend.OrdersResponseOrdersInner{row}, "cursor": cursor})
+			testutil.WriteJSON(t, w, map[string]any{"orders": []rfqbackend.OrdersResponseOrdersInner{row}, "cursor": cursor})
 		}))
 		rows, err := newBackendClient(server.URL).orders(t.Context(), filler)
 		server.Close()

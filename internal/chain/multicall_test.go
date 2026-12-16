@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 func TestMulticallWithTimeUsesOneLatestCall(t *testing.T) {
@@ -95,7 +96,7 @@ func TestMulticallWithTimeUsesOneLatestCall(t *testing.T) {
 					t.Errorf("unexpected separate RPC read: %s", request.Method)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(response)
+				testutil.WriteJSON(t, w, response)
 			}))
 			defer server.Close()
 			client, err := Dial(t.Context(), []string{server.URL}, "", multicall.Hex(), defaultRPCAttemptTimeout)

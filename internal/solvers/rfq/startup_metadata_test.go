@@ -17,6 +17,7 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/erc20"
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 	"github.com/symbioticfi/vault-solver/internal/chain"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 func TestRunServesWhileOptionalStartupSymbolRPCBlocked(t *testing.T) {
@@ -55,7 +56,7 @@ func TestRunServesWhileOptionalStartupSymbolRPCBlocked(t *testing.T) {
 			}
 			response["result"] = hexutil.Encode(encoded)
 		}
-		_ = json.NewEncoder(w).Encode(response)
+		testutil.WriteJSON(t, w, response)
 	}))
 	defer rpc.Close()
 	defer close(release)

@@ -60,7 +60,10 @@ func TestQuoteDetailRequiresValidatedDirection(t *testing.T) {
 							t.Fatalf("unproven detail %s leaked: %v", field, event)
 						}
 					}
-					encoded, _ := json.Marshal(event)
+					encoded, err := json.Marshal(event)
+					if err != nil {
+						t.Fatal(err)
+					}
 					if strings.Contains(string(encoded), "0x0000000000000000000000000000000000009999") {
 						t.Fatalf("unvalidated dependency error leaked token: %v", event)
 					}

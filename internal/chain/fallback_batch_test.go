@@ -16,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/protocolio"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 func TestSDKBatchReceiptFailover(t *testing.T) {
@@ -43,7 +44,7 @@ func TestSDKBatchReceiptFailover(t *testing.T) {
 						ID json.RawMessage `json:"id"`
 					}
 					_ = json.Unmarshal(body, &request)
-					_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": "0x1"})
+					testutil.WriteJSON(t, w, map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": "0x1"})
 					return
 				}
 				if r.Header.Get(erpcRetryEmptyHeader) != "false" {
@@ -81,7 +82,7 @@ func TestSDKBatchReceiptFailover(t *testing.T) {
 						responses[0]["id"] = 3
 					}
 				}
-				_ = json.NewEncoder(w).Encode(responses)
+				testutil.WriteJSON(t, w, responses)
 			}
 			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(w, r, false) }))
 			defer primary.Close()
@@ -159,9 +160,9 @@ func TestFallbackTransportBatchInspectionEnvelope(t *testing.T) {
 				t.Fatal(err)
 			}
 			var fallbackHits int
-			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(responses) }))
+			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { testutil.WriteJSON(t, w, responses) }))
 			defer primary.Close()
-			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fallbackHits++; _ = json.NewEncoder(w).Encode(responses) }))
+			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fallbackHits++; testutil.WriteJSON(t, w, responses) }))
 			defer fallback.Close()
 			resp, err := roundTrip(t, mustEndpoints(t, primary.URL, fallback.URL), string(payload))
 			if err != nil {

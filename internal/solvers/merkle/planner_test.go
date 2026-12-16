@@ -24,6 +24,7 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 	"github.com/symbioticfi/vault-solver/internal/chain"
 	"github.com/symbioticfi/vault-solver/internal/solver"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 type plannerRPCRequest struct {
@@ -76,7 +77,7 @@ func TestFactoryPlannerAuthenticatesCuratorAndRejectsFreeInputs(t *testing.T) {
 					}
 					doc["leaves"] = []any{map[string]any{"hash": hash.Hex(), "target": account.Hex(), "value": "0", "data": "0x01020304", "dataMask": "0x00000000", "proof": []any{}}}
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"bundle": map[string]any{"chainId": 1, "adapter": adapter.Hex(), "account": account.Hex(), "root": root.Hex(), "leaves": []common.Hash{root}, "metadata": doc}})
+				testutil.WriteJSON(t, w, map[string]any{"bundle": map[string]any{"chainId": 1, "adapter": adapter.Hex(), "account": account.Hex(), "root": root.Hex(), "leaves": []common.Hash{root}, "metadata": doc}})
 			}))
 			defer curator.Close()
 			binding := executorbinding.NewRecipeExecutor()
@@ -201,9 +202,9 @@ func TestFactoryPlannerAuthenticatesCuratorAndRejectsFreeInputs(t *testing.T) {
 					results[i] = map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result}
 				}
 				if batch {
-					_ = json.NewEncoder(w).Encode(results)
+					testutil.WriteJSON(t, w, results)
 				} else {
-					_ = json.NewEncoder(w).Encode(results[0])
+					testutil.WriteJSON(t, w, results[0])
 				}
 			}))
 			defer rpcServer.Close()

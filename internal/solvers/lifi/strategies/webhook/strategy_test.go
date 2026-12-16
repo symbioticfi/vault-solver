@@ -1,7 +1,6 @@
 package webhookstrategy
 
 import (
-	"encoding/json"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/solvers/lifi/strategies/types"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 	"github.com/symbioticfi/vault-solver/internal/webhook"
 )
 
@@ -32,13 +32,13 @@ func TestWebhookStrategyDelegatesQuotesAndFill(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case decideQuotesRoute:
-			_ = json.NewEncoder(w).Encode(types.QuoteOutput{Quotes: []types.Quote{{
+			testutil.WriteJSON(t, w, types.QuoteOutput{Quotes: []types.Quote{{
 				FromAsset: tokenIn, ToAsset: tokenOut, FromDecimals: 6, ToDecimals: 6,
 				Ranges: []types.QuoteRange{{MinAmount: big.NewInt(1), MaxAmount: big.NewInt(100), Quote: "1"}},
 				Expiry: now.Add(30 * time.Second).Unix(),
 			}}})
 		case decideFillRoute:
-			_ = json.NewEncoder(w).Encode(types.FillPlan{Routes: []types.FillRoute{{
+			testutil.WriteJSON(t, w, types.FillPlan{Routes: []types.FillRoute{{
 				RouteID: "route-1", AmountIn: big.NewInt(100), ExpectedAmountOut: big.NewInt(100),
 				MinAmountOut: big.NewInt(90), ReservedAmountOut: big.NewInt(100),
 			}}})
