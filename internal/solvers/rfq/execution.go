@@ -18,6 +18,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 
@@ -41,6 +42,7 @@ type orderBackend interface {
 
 // executable is the resolved, typed payload needed to build a fill (from the backend executable view).
 type executable struct {
+	hasPermit    bool
 	quoteID      string
 	encodedOrder []byte
 	signature    []byte
@@ -56,6 +58,8 @@ type executable struct {
 // in award order, because the shared nonce lane admits one at a time. Per-order work is guarded by an
 // in-flight set so the two goroutines never handle the same order at once.
 type executionService struct {
+	permits           *permit.Client
+	explicitSwaps     bool
 	chainID           int64
 	tokenMetadata     *chain.Decimals
 	executor          common.Address
@@ -425,7 +429,13 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 	}
 	traceAdapter(ctx, selected.Legs)
 
-	calldata, discountValidUntil, ok := e.buildFillCalldata(ctx, orderID, exec, order, selected, chainTime)
+	auth, err := e.permits.Resolve(ctx, orderID, exec.hasPermit)
+	if err != nil {
+		observability.Decline(ctx, "fill_skipped", err.Error())
+		observability.Log(ctx).V(1).Info("permit unavailable, waiting for the next executable order refresh", "reason", err.Error())
+		return
+	}
+	calldata, discountValidUntil, ok := e.buildFillCalldata(ctx, orderID, exec, order, selected, chainTime, auth)
 	if !ok {
 		return
 	}
@@ -607,6 +617,7 @@ func (e *executionService) buildFillCalldata(
 	order executor.IReactorOrder,
 	selected *fillPlan,
 	chainTime time.Time,
+	auth *permit.Authorization,
 ) (calldata []byte, discountValidUntil time.Time, ok bool) {
 	// buildCtx is the stage; ctx stays the order span, so a terminal skip is declined there rather
 	// than on a stage span this function has already ended.
@@ -632,7 +643,7 @@ func (e *executionService) buildFillCalldata(
 		backendErrorLogger(observability.Log(ctx), err).Error(err, "resolve discounts (will retry)")
 		return nil, time.Time{}, false
 	}
-	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps)
+	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps, e.explicitSwaps, auth)
 	if err != nil {
 		e.fail(ctx, orderID, "encode fill: "+err.Error())
 		return nil, time.Time{}, false
@@ -686,6 +697,9 @@ func (e *executionService) resolveExecutable(ctx context.Context, local *orderRe
 	}
 	if bo == nil {
 		return nil, nil
+	}
+	if bo.HasPermit && bo.OrderID != local.OrderID {
+		return nil, errors.Errorf("permit order ID %q does not match requested order ID %q", bo.OrderID, local.OrderID)
 	}
 	return executableFromBackend(bo)
 }
@@ -1121,6 +1135,7 @@ func executableFromBackend(bo *backendOrder) (*executable, error) {
 		return nil, errors.Errorf("decode protocolSignature: %w", err)
 	}
 	return &executable{
+		hasPermit:    bo.HasPermit,
 		quoteID:      bo.QuoteID,
 		encodedOrder: encoded,
 		signature:    sig,

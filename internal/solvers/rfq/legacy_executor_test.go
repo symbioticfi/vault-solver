@@ -50,7 +50,7 @@ func TestNativeFillAgainstDeployedLegacyExecutor(t *testing.T) {
 			if tc.discounted {
 				discounted = []executor.IReactorDiscountSwapInput{{Adapter: discountAdapter, Recipient: target, AmountIn: new(big.Int), DiscountSwap: executor.ILiquidLaneAdapterDiscountSwap{Discount: executor.ILiquidLaneAdapterDiscount{Discount: new(big.Int), Nonce: new(big.Int), Deadline: new(big.Int)}, ProtocolDeadline: new(big.Int)}}}
 			}
-			packed, err := encodeFill(order, nil, swaps, discounted)
+			packed, err := encodeFill(order, nil, swaps, discounted, false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

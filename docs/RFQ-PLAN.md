@@ -22,10 +22,23 @@ push path; orders are found exclusively by polling the backend.
   backend, then drives each order through `queued → submitting → submitted → {filled|expired|failed}`.
 - **Execution** — builds `Executor.fill(Order, protocolSig, Swap[], DiscountSwapInput[], bytes)` and
   sends it; `Reactor` validates and funds the input arrays, then calls `Executor.execute()`.
-  Native mode leaves the `Call[]` payload empty because deployed native Executors
-  execute the direct and discounted input arrays. Merkle mode separately encodes
-  recipe calls for the generic-call Executor. Both then permit Reactor to collect outputs.
-  Each input carries its funding **adapter** address. The Executor has one full `fill` entrypoint.
+  Native solvers probe `supportsPreCalls()` on startup. Legacy Executors run the
+  direct and discounted funding arrays themselves and require empty extra calls.
+  Upgraded Executors require explicit callback swaps for every native fill, even
+  when permit support is disabled. Merkle mode always supplies explicit recipes.
+- **ERC-2612** — `internal/solvers/rfq/permit` handles native and Merkle orders.
+  Only opted-in filling instances advertise `supportsPermit`. They confirm
+  pre-call support, read the immutable `REACTOR()` spender and verify the keeper
+  appears in the first 256 Executor callers at startup. An open award marked
+  `hasPermit` requires a fresh `GET /api-internal/v1/orders/{orderId}/permit?filler=<executor>`
+  during submission. The solver accepts only a canonical 65-byte signature with
+  v 27 or 28 and constructs a single zero-value ERC-2612 pre-call using the signed
+  token, owner, amount and deadline and the verified Reactor. It submits
+  `Executor.fillWithPreCalls` with the original five arguments and that pre-call.
+  The call allows failure in case the permit was already consumed. Reactor still
+  requires sufficient allowance to collect the input. Missing or malformed
+  signatures block submission. The signature is absent from public orders, the
+  order journal and diagnostics. See [rollout instructions](../README.md).
 - **State** — in-memory only: `orders` (state machine) and `attempts`.
 
 The `/quote` request inventory (`adapters[]`) still matches the TS `solverQuoteRequestSchema`, but the
@@ -395,7 +408,8 @@ solvers:
       backendSharedSecretEnv: RFQ_BACKEND_SHARED_SECRET # env var name, or "internal" for private ingress
       listenAddr: ":42073"                              # quote HTTP server (poll-only; no /notify)
       executor:             "0x…"                       # Executor (bot EOA is an authorized caller — setCallers allowlist)
-      reactor:              "0x…"
+      reactor:              "0x…"                       # Optional pin for Executor.REACTOR()
+      supportsPermit:       false                       # Opt in only on an upgraded Executor
       pollIntervalMs: 3000
       quoteTimeoutMs: 900
       orderLimit: 20

@@ -1219,7 +1219,7 @@
         "tags": [
           "RFQ"
         ],
-        "description": "Creates an order from a signed quote. New orders require the stored quote's swapper balance and allowance to the configured Reactor to cover the full input amount at one fresh block after requoting. Insufficient balance or allowance returns 400; unavailable funding reads return 500 with Order funding unavailable. This snapshot does not reserve funds or guarantee a later fill. Existing-order retries return the same order without fresh funding checks.",
+        "description": "Creates an order from a signed quote. New orders require the stored quote's swapper balance and allowance to the configured Reactor to cover the full input amount at one fresh block after requoting. An optional permitSignature restricts the requote to permit-capable solvers and can supply the allowance via a simulated exact ERC-2612 permit. Insufficient balance, invalid permit or insufficient allowance returns 400. Unavailable funding reads return 500 with Order funding unavailable. This snapshot does not reserve funds or guarantee a later fill. Existing-order retries return the same order without fresh funding checks.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1775,6 +1775,11 @@
           "signature": {
             "type": "string",
             "pattern": "^0x(?:[a-fA-F0-9]{2})*$"
+          },
+          "permitSignature": {
+            "type": "string",
+            "pattern": "^0x[a-fA-F0-9]{128}1[bBcC]$",
+            "description": "ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline."
           }
         },
         "required": [
@@ -2453,6 +2458,10 @@
                   "type": "string",
                   "pattern": "^0x(?:[a-fA-F0-9]{2})*$"
                 },
+                "hasPermit": {
+                  "description": "Only set for open orders with a permit in the assigned filler's view.",
+                  "type": "boolean"
+                },
                 "deadline": {
                   "type": "integer",
                   "exclusiveMinimum": 0,
@@ -2539,6 +2548,10 @@
                     "filler",
                     "metadata"
                   ]
+                },
+                "supportsPermit": {
+                  "description": "The solver can submit an ERC-2612 permit before the transfer. Token support must be checked separately.",
+                  "type": "boolean"
                 },
                 "quote": {
                   "type": "object",

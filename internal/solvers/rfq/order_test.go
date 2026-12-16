@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
+	"github.com/symbioticfi/vault-solver/api/bindings/liquidlane/adapter"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 )
 
@@ -46,7 +47,7 @@ func TestEncodeFill_Selector(t *testing.T) {
 		Adapter: vlt, AmountIn: big.NewInt(1_000000000000000000), AmountOut: big.NewInt(900000),
 	}}}, tIn, common.HexToAddress("0x0000000000000000000000000000000000000010"))
 
-	data, err := encodeFill(sampleOrder(), []byte{0xaa, 0xbb}, swaps, nil)
+	data, err := encodeFill(sampleOrder(), []byte{0xaa, 0xbb}, swaps, nil, false, nil)
 	if err != nil {
 		t.Fatalf("encodeFill: %v", err)
 	}
@@ -82,7 +83,7 @@ func TestEncodeFill_NativeSwapsExecuteOnlyFromInputArrays(t *testing.T) {
 		{"mixed", direct, discounted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data, err := encodeFill(sampleOrder(), []byte{0x12}, tc.direct, tc.discounted)
+			data, err := encodeFill(sampleOrder(), []byte{0x12}, tc.direct, tc.discounted, false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +104,47 @@ func TestEncodeFill_NativeSwapsExecuteOnlyFromInputArrays(t *testing.T) {
 			if len(calls) != 0 {
 				t.Fatalf("native Executor already executes swap arrays; extra calls would execute %d swaps twice", len(calls))
 			}
+			checkExplicitCallbacks(t, tc.direct, tc.discounted, values)
 		})
+	}
+}
+
+// The upgraded callback runs exactly one adapter call per funding input.
+// Compare the calldata directly with the two independently vendored swap ABIs.
+func checkExplicitCallbacks(t *testing.T, direct []executor.IReactorSwapInput, discounted []executor.IReactorDiscountSwapInput, legacy []any) {
+	t.Helper()
+	data, err := encodeFill(sampleOrder(), []byte{0x12}, direct, discounted, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := executorABI.Methods["fill"].Inputs.Unpack(data[4:])
+	if err != nil || !reflect.DeepEqual(values[:4], legacy[:4]) {
+		t.Fatalf("upgraded funding inputs changed: %v", err)
+	}
+	decoded, err := executorCallsArgs.Unpack(values[4].([]byte))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := *abi.ConvertType(decoded[0], new([]executorCall)).(*[]executorCall)
+	if len(calls) != len(direct)+len(discounted) {
+		t.Fatalf("wrong number of explicit callbacks %d", len(calls))
+	}
+	venue := adapter.NewLiquidLaneAdapter().GetABI()
+	for i, call := range calls {
+		var target common.Address
+		var want []byte
+		if i < len(direct) {
+			input := direct[i]
+			target = input.Adapter
+			want, err = venue.Pack("swap", input.Swap)
+		} else {
+			input := discounted[i-len(direct)]
+			target = input.Adapter
+			want, err = venue.Pack("swap0", input.DiscountSwap, input.ProtocolSignature, input.Recipient, input.AmountIn)
+		}
+		if err != nil || call.Target != target || call.Value.Sign() != 0 || !bytes.Equal(call.Data, want) {
+			t.Fatalf("callback %d did not match its adapter swap: %v", i, err)
+		}
 	}
 }
 

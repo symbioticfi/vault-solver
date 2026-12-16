@@ -240,7 +240,7 @@ func TestWholeAwardRequiresVenueAndAdvertisedCapacity(t *testing.T) {
 			} else {
 				f.reader.Remaining = big.NewInt(455)
 			}
-			if _, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend); err == nil || !strings.Contains(err.Error(), "whole award") {
+			if _, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend, nil); err == nil || !strings.Contains(err.Error(), "whole award") {
 				t.Fatalf("capacity accepted: %v", err)
 			}
 			if f.reader.OuterCalls != 0 {

@@ -26,14 +26,16 @@ type OrdersResponseOrdersInner struct {
 	Swapper     string         `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
 	TxHash      NullableString `json:"txHash" validate:"nullableRegexp=^0x(?:[a-fA-F0-9]{2})*$"`
 	// Base-10 uint256 string from 0 through 115792089237316195423570985008687907853269984665640564039457584007913129639935; leading zeroes are accepted.
-	Nonce                string                                         `json:"nonce" validate:"regexp=^\\d+$"`
-	Input                CreateOrderRequestQuoteAggregatedOutputsInner  `json:"input"`
-	Outputs              []OrdersResponseOrdersInnerOutputsInner        `json:"outputs"`
-	SettledAmounts       []OrdersResponseOrdersInnerSettledAmountsInner `json:"settledAmounts"`
-	EncodedOrder         *string                                        `json:"encodedOrder,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	ProtocolSignature    *string                                        `json:"protocolSignature,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	Deadline             *int64                                         `json:"deadline,omitempty"`
-	Filler               *string                                        `json:"filler,omitempty" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	Nonce             string                                         `json:"nonce" validate:"regexp=^\\d+$"`
+	Input             CreateOrderRequestQuoteAggregatedOutputsInner  `json:"input"`
+	Outputs           []OrdersResponseOrdersInnerOutputsInner        `json:"outputs"`
+	SettledAmounts    []OrdersResponseOrdersInnerSettledAmountsInner `json:"settledAmounts"`
+	EncodedOrder      *string                                        `json:"encodedOrder,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
+	ProtocolSignature *string                                        `json:"protocolSignature,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
+	// Only set for open orders with a permit in the assigned filler's view.
+	HasPermit            *bool   `json:"hasPermit,omitempty"`
+	Deadline             *int64  `json:"deadline,omitempty"`
+	Filler               *string `json:"filler,omitempty" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -372,6 +374,38 @@ func (o *OrdersResponseOrdersInner) SetProtocolSignature(v string) {
 	o.ProtocolSignature = &v
 }
 
+// GetHasPermit returns the HasPermit field value if set, zero value otherwise.
+func (o *OrdersResponseOrdersInner) GetHasPermit() bool {
+	if o == nil || IsNil(o.HasPermit) {
+		var ret bool
+		return ret
+	}
+	return *o.HasPermit
+}
+
+// GetHasPermitOk returns a tuple with the HasPermit field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *OrdersResponseOrdersInner) GetHasPermitOk() (*bool, bool) {
+	if o == nil || IsNil(o.HasPermit) {
+		return nil, false
+	}
+	return o.HasPermit, true
+}
+
+// HasHasPermit returns a boolean if a field has been set.
+func (o *OrdersResponseOrdersInner) HasHasPermit() bool {
+	if o != nil && !IsNil(o.HasPermit) {
+		return true
+	}
+
+	return false
+}
+
+// SetHasPermit gets a reference to the given bool and assigns it to the HasPermit field.
+func (o *OrdersResponseOrdersInner) SetHasPermit(v bool) {
+	o.HasPermit = &v
+}
+
 // GetDeadline returns the Deadline field value if set, zero value otherwise.
 func (o *OrdersResponseOrdersInner) GetDeadline() int64 {
 	if o == nil || IsNil(o.Deadline) {
@@ -462,6 +496,9 @@ func (o OrdersResponseOrdersInner) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.ProtocolSignature) {
 		toSerialize["protocolSignature"] = o.ProtocolSignature
 	}
+	if !IsNil(o.HasPermit) {
+		toSerialize["hasPermit"] = o.HasPermit
+	}
 	if !IsNil(o.Deadline) {
 		toSerialize["deadline"] = o.Deadline
 	}
@@ -506,6 +543,7 @@ func (o *OrdersResponseOrdersInner) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "settledAmounts")
 		delete(additionalProperties, "encodedOrder")
 		delete(additionalProperties, "protocolSignature")
+		delete(additionalProperties, "hasPermit")
 		delete(additionalProperties, "deadline")
 		delete(additionalProperties, "filler")
 		o.AdditionalProperties = additionalProperties

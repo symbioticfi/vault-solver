@@ -21,6 +21,7 @@ const backendOrderStatusOpen = "open"
 // they are copied here only when present (nil ⇒ absent), preserving the executable-payload nil checks
 // in execution.go.
 type backendOrder struct {
+	HasPermit         bool
 	Type              string
 	OrderID           string
 	OrderStatus       string
@@ -137,6 +138,7 @@ func ordersFromResponse(resp *rfqbackend.OrdersResponse) []backendOrder {
 
 func orderFromModel(o *rfqbackend.OrdersResponseOrdersInner) backendOrder {
 	bo := backendOrder{
+		HasPermit:   o.GetHasPermit(),
 		Type:        o.GetType(),
 		OrderID:     o.GetOrderId(),
 		OrderStatus: o.GetOrderStatus(),
