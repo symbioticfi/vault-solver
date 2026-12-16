@@ -15,6 +15,7 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/erc20"
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 	"github.com/symbioticfi/vault-solver/internal/chain"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 // Trading has already cached decimals. Only optional symbols block, as in the reproduced startup bug.
@@ -62,7 +63,7 @@ func blockedLIFISymbolMetadata(t *testing.T, tokens []common.Address) (metadata 
 				response["error"] = map[string]any{"code": -32000, "message": "optional symbol unavailable"}
 			}
 		}
-		_ = json.NewEncoder(w).Encode(response)
+		testutil.WriteJSON(t, w, response)
 	}))
 	// Unblock the test-owned server even if an assertion fails before the solver is canceled.
 	t.Cleanup(func() { close(release); server.Close() })

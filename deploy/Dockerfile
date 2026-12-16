@@ -4,9 +4,9 @@
 # Pin the toolchain via GOTOOLCHAIN (matches the Makefile/CI); the base image only needs to be
 # new enough to honour it. CGO is disabled so go-ethereum uses its pure-Go secp256k1 path and the
 # result is a fully static binary.
-FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM golang:1.27.5-alpine3.25@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
 
-ENV GOTOOLCHAIN=go1.27.4 \
+ENV GOTOOLCHAIN=go1.27.5 \
     CGO_ENABLED=0 \
     GOFLAGS=-trimpath
 

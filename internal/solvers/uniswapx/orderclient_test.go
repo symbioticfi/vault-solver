@@ -2,7 +2,6 @@ package uniswapx
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
 func TestOrderClientReadsSingleOpenOrderSnapshot(t *testing.T) {
@@ -32,7 +32,7 @@ func TestOrderClientReadsSingleOpenOrderSnapshot(t *testing.T) {
 			t.Errorf("unexpected query: %s", r.URL.RawQuery)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"orders": []any{testAPIOrder(firstHash)}})
+		testutil.WriteJSON(t, w, map[string]any{"orders": []any{testAPIOrder(firstHash)}})
 	}))
 	defer server.Close()
 
@@ -84,7 +84,7 @@ func TestOrderClientRejectsWrongVariant(t *testing.T) {
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"orders": []any{order}})
+		testutil.WriteJSON(t, w, map[string]any{"orders": []any{order}})
 	}))
 	defer server.Close()
 
@@ -121,7 +121,7 @@ func TestOrderClientOrdersByHashBatches(t *testing.T) {
 			orders[i] = testTerminalAPIOrder(hash, orderStatusFilled, txHashes[hash])
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"orders": orders})
+		testutil.WriteJSON(t, w, map[string]any{"orders": orders})
 	}))
 	defer server.Close()
 
@@ -187,7 +187,7 @@ func TestOrderClientOrdersByHashRejectsInvalidResponses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"orders": tc.orders()})
+				testutil.WriteJSON(t, w, map[string]any{"orders": tc.orders()})
 			}))
 			defer server.Close()
 
@@ -206,7 +206,7 @@ func TestOrderClientLeavesFillerUnsetForPublicSources(t *testing.T) {
 			t.Errorf("unexpected public query: %s", r.URL.String())
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"orders": []any{}})
+		testutil.WriteJSON(t, w, map[string]any{"orders": []any{}})
 	}))
 	defer server.Close()
 	client := newOrderClient(OrderServerConfig{BaseURL: server.URL, HTTPTimeout: time.Second}, "secret")
@@ -231,7 +231,7 @@ func TestOrderClientReadsRecentFillerHistoryAcrossStatuses(t *testing.T) {
 		older := testAPIOrder(common.HexToHash("0x2").Hex())
 		older["createdAt"] = 899
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"orders": []any{newer, older}})
+		testutil.WriteJSON(t, w, map[string]any{"orders": []any{newer, older}})
 	}))
 	defer server.Close()
 
@@ -251,7 +251,7 @@ func TestOrderClientRateLimitsSnapshot(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"orders": []any{}})
+		testutil.WriteJSON(t, w, map[string]any{"orders": []any{}})
 	}))
 	defer server.Close()
 

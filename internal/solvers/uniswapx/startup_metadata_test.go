@@ -18,6 +18,7 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
 	"github.com/symbioticfi/vault-solver/internal/chain"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
+	"github.com/symbioticfi/vault-solver/internal/testutil"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 )
 
@@ -66,7 +67,7 @@ func TestRunServesWhileOptionalStartupSymbolRPCBlocked(t *testing.T) {
 			}
 			response["result"] = hexutil.Encode(encoded)
 		}
-		_ = json.NewEncoder(w).Encode(response)
+		testutil.WriteJSON(t, w, response)
 	}))
 	defer rpc.Close()
 	defer close(release)
