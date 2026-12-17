@@ -45,9 +45,6 @@ func TestParseConfig_Defaults(t *testing.T) {
 	if cfg.OrderLimit != defaultOrderLimit {
 		t.Fatalf("orderLimit = %d, want %d", cfg.OrderLimit, defaultOrderLimit)
 	}
-	if cfg.ExplicitSwapCalls {
-		t.Fatal("native swaps must default to automatic execution")
-	}
 	if cfg.SolverMode != solverModeExternal {
 		t.Fatalf("solverMode = %q, want %q", cfg.SolverMode, solverModeExternal)
 	}
@@ -283,8 +280,6 @@ curator: {url: https://curator.example/api/v1}
 		{name: "singular adapter is unsupported", text: `adapter: "0x0000000000000000000000000000000000000042"`, want: "field adapter not found"},
 		{name: "adapters preserve native mode", text: oneAdapter},
 		{name: "recipe selects connector mode", text: recipe, merkle: true},
-		{name: "explicit swaps require native mode", text: recipe + "explicitSwapCalls: true\n", want: "explicitSwapCalls"},
-		{name: "invalid swap setting", text: oneAdapter + "explicitSwapCalls: auto\n", want: "bool"},
 		{name: "obsolete state directory", text: recipe + "stateDir: /persistent/rfq-merkle\n", want: "field stateDir not found"},
 		{name: "adapters and recipe executor conflict", text: recipe + oneAdapter, want: "mutually exclusive"},
 		{name: "zero executor", text: `recipeExecutors: ["0x0000000000000000000000000000000000000000"]`, want: "recipeExecutor"},

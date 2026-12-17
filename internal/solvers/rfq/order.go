@@ -10,10 +10,10 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/execution"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 )
 
 var (
-	executorBinding   = executor.NewExecutor()
 	executorABI       = mustExecutorABI()
 	executorCallsArgs = executorCallArguments()
 )
@@ -69,35 +69,14 @@ func decodeOrder(encoded []byte) (executor.IReactorOrder, error) {
 	return *out, nil
 }
 
-// Legacy Executors already swap the funding arrays. Only generic Executors
-// need one explicit callback per swap, or the same input would be spent twice.
+// Reactor uses the funding arrays. Executor runs each swap once via explicit callbacks.
 func encodeFill(
 	order executor.IReactorOrder,
 	protocolSig []byte,
 	swaps []executor.IReactorSwapInput,
 	discountSwaps []executor.IReactorDiscountSwapInput,
-	explicitSwaps bool,
+	auth *permit.Authorization,
 ) ([]byte, error) {
-	var calls []executorCall
-	if explicitSwaps {
-		var err error
-		calls, err = nativeSwapCalls(swaps, discountSwaps)
-		if err != nil {
-			return nil, err
-		}
-	}
-	executorData, err := executorCallsArgs.Pack(calls)
-	if err != nil {
-		return nil, errors.Errorf("encode executor calls: %w", err)
-	}
-	data, err := executorBinding.TryPackFill(order, protocolSig, swaps, discountSwaps, executorData)
-	if err != nil {
-		return nil, errors.Errorf("encode fill: %w", err)
-	}
-	return data, nil
-}
-
-func nativeSwapCalls(swaps []executor.IReactorSwapInput, discountSwaps []executor.IReactorDiscountSwapInput) ([]executorCall, error) {
 	calls := make([]executorCall, 0, len(swaps)+len(discountSwaps))
 	for _, input := range swaps {
 		swap := input.Swap
@@ -119,7 +98,15 @@ func nativeSwapCalls(swaps []executor.IReactorSwapInput, discountSwaps []executo
 		}
 		calls = append(calls, call)
 	}
-	return calls, nil
+	executorData, err := executorCallsArgs.Pack(calls)
+	if err != nil {
+		return nil, errors.Errorf("encode executor calls: %w", err)
+	}
+	data, err := auth.PackFill(order, protocolSig, swaps, discountSwaps, executorData)
+	if err != nil {
+		return nil, errors.Errorf("encode fill: %w", err)
+	}
+	return data, nil
 }
 
 // directSwaps maps a strategy's direct (non-discount) legs to the Executor's SwapInputs: each carries

@@ -19,14 +19,15 @@ var _ MappedNullable = &QuoteRequest{}
 
 // QuoteRequest struct for QuoteRequest
 type QuoteRequest struct {
-	TokenInChainId       int64                      `json:"tokenInChainId"`
-	TokenOutChainId      int64                      `json:"tokenOutChainId"`
-	TokenIn              string                     `json:"tokenIn" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	TokenOut             string                     `json:"tokenOut" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	Type                 string                     `json:"type"`
-	Amount               string                     `json:"amount" validate:"regexp=^\\d+$"`
-	Swapper              string                     `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	RoutingPreference    *string                    `json:"routingPreference,omitempty"`
+	TokenInChainId    int64   `json:"tokenInChainId"`
+	TokenOutChainId   int64   `json:"tokenOutChainId"`
+	TokenIn           string  `json:"tokenIn" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	TokenOut          string  `json:"tokenOut" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	Type              string  `json:"type"`
+	Amount            string  `json:"amount" validate:"regexp=^\\d+$"`
+	Swapper           string  `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	RoutingPreference *string `json:"routingPreference,omitempty"`
+	// Accepted for compatibility with Uniswap. RFQ permits always cover the exact order input.
 	PermitAmount         *string                    `json:"permitAmount,omitempty"`
 	SolverIds            []string                   `json:"solverIds,omitempty"`
 	Outputs              []QuoteRequestOutputsInner `json:"outputs"`

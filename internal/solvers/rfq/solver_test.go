@@ -11,6 +11,7 @@ import (
 	"github.com/go-logr/logr/funcr"
 
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 )
 
 func TestRunExternalFailsForUnauthorizedConfiguredAdapter(t *testing.T) {
@@ -24,7 +25,7 @@ func TestRunExternalFailsForUnauthorizedConfiguredAdapter(t *testing.T) {
 			SolverMode: solverModeExternal,
 			Adapters:   []recoveryVault{{Adapter: adapter}},
 		},
-		exec: &executionService{reader: rdr},
+		exec: &executionService{reader: rdr, permits: permittest.Ordinary{}},
 		log:  funcr.NewJSON(func(entry string) { logs = append(logs, entry) }, funcr.Options{}),
 	}
 
