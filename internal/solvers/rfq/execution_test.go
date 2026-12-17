@@ -19,6 +19,7 @@ import (
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/observability/metricstest"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/txmanager"
 )
@@ -149,6 +150,7 @@ func i64Ptr(i int64) *int64   { return &i }
 func newExec(t *testing.T, st *store, be orderBackend, txm txSender) *executionService {
 	t.Helper()
 	return &executionService{
+		permits: permittest.Ordinary{},
 		chainID: 1, executor: common.HexToAddress("0x0000000000000000000000000000000000000010"),
 		orderLimit: 20, backend: be, store: st, txm: txm, discountsEnabled: true,
 		maxNonceRetries: defaultMaxNonceRetries, pollInterval: defaultPollInterval,
@@ -865,6 +867,7 @@ func TestExecutionRetriesAbandonedFillAfterPollInterval(t *testing.T) {
 			_, e := buildServices(cfg, 1, st, nil, txm, nil,
 				fixedFillStrategy{plan: baseFillPlan()}, logr.Discard())
 			e.backend = be
+			e.permits = permittest.Ordinary{}
 			e.vaults = []recoveryVault{{Adapter: vlt}}
 			e.reader = &fakeRecoveryReader{
 				chainTime: time.Unix(0, 0),

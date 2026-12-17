@@ -8,10 +8,12 @@ import (
 	"github.com/go-errors/errors"
 
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane/execution"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 )
 
 var (
-	executorBinding   = executor.NewExecutor()
 	executorABI       = mustExecutorABI()
 	executorCallsArgs = executorCallArguments()
 )
@@ -37,11 +39,7 @@ func fillOrderType() abi.Type {
 }
 
 // executorCall mirrors the Executor's (address target, uint256 value, bytes data) callback tuple.
-type executorCall struct {
-	Target common.Address
-	Value  *big.Int
-	Data   []byte
-}
+type executorCall = execution.Call
 
 func executorCallArguments() abi.Arguments {
 	t, err := abi.NewType("tuple[]", "", []abi.ArgumentMarshaling{
@@ -71,20 +69,40 @@ func decodeOrder(encoded []byte) (executor.IReactorOrder, error) {
 	return *out, nil
 }
 
-// Native Executors execute swapInputs and discountSwapInputs themselves. Extra calls
-// must stay empty: repeating those swaps in executorData spends the input twice.
-// Merkle RFQ builds explicit recipe calls in its separate execution path.
+// Reactor uses the funding arrays. Executor runs each swap once via explicit callbacks.
 func encodeFill(
 	order executor.IReactorOrder,
 	protocolSig []byte,
 	swaps []executor.IReactorSwapInput,
 	discountSwaps []executor.IReactorDiscountSwapInput,
+	auth *permit.Authorization,
 ) ([]byte, error) {
-	executorData, err := executorCallsArgs.Pack([]executorCall{})
+	calls := make([]executorCall, 0, len(swaps)+len(discountSwaps))
+	for _, input := range swaps {
+		swap := input.Swap
+		call, err := execution.Swap(input.Adapter, swap.Recipient, swap.TokenIn, swap.AmountIn, swap.AmountOut)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, call)
+	}
+	for _, input := range discountSwaps {
+		swap := input.DiscountSwap
+		call, err := execution.Discount(&discounts.Signed{
+			Adapter: input.Adapter, Terms: discounts.SignedTerms(swap.Discount),
+			SignerSignature: swap.SignerSignature, ProtocolDeadline: swap.ProtocolDeadline,
+			ProtocolSignature: input.ProtocolSignature,
+		}, input.Recipient, input.AmountIn)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, call)
+	}
+	executorData, err := executorCallsArgs.Pack(calls)
 	if err != nil {
 		return nil, errors.Errorf("encode executor calls: %w", err)
 	}
-	data, err := executorBinding.TryPackFill(order, protocolSig, swaps, discountSwaps, executorData)
+	data, err := auth.PackFill(order, protocolSig, swaps, discountSwaps, executorData)
 	if err != nil {
 		return nil, errors.Errorf("encode fill: %w", err)
 	}

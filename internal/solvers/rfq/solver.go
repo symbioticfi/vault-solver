@@ -17,6 +17,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	merklerfq "github.com/symbioticfi/vault-solver/internal/solvers/merkle/rfq"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"gopkg.in/yaml.v3"
 
@@ -111,6 +112,11 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		quotes.resolveRoute = func(connector, rwa, asset common.Address, _ int) (common.Address, common.Address, bool) {
 			return merkle.ResolveRoute(connector, rwa, asset)
 		}
+	} else if !cfg.QuoteOnly {
+		exec.permits, err = permit.New(cfg.Reactor, cfg.BackendURL, cfg.Executor, deps.Chain, deps.Signer)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &Solver{
 		merkle: merkle,
@@ -200,6 +206,10 @@ func (s *Solver) Run(ctx context.Context) error {
 	if s.merkle != nil {
 		if err := s.merkle.Initialize(ctx); err != nil {
 			return errors.Errorf("rfq: initialize recipe executor: %w", err)
+		}
+	} else if !s.cfg.QuoteOnly {
+		if err := s.exec.permits.Initialize(ctx); err != nil {
+			return errors.Errorf("rfq: %w", err)
 		}
 	}
 	// Resolve each configured adapter's vault + collateral once at startup (config carries only adapter

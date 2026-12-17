@@ -32,8 +32,8 @@
       "fetch": "json",
       "url": "https://swap.symbiotic.fi/api/v1/openapi.json",
       "expectedDrift": {
-        "reason": "The solver uses the public quote and order contracts. Re-vendor the public publish and solver-discounts schemas from the live URL after rfq-backend promotion, then drop this entry.",
-        "liveDigest": "sha256:3f5af705643f96680a5d8672584d1edc639426e67883297efaef9781a9779f01"
+        "reason": "The vendored API includes staged quote permitData and the optional order permitSignature. Re-vendor the full document after promotion, then drop this entry.",
+        "liveDigest": "sha256:8413b3e2f0cdec65d38bb7c6eabdeb08527075e2b3419e7f47ba035c97ba7a2c"
       },
       "refresh": "make refresh-rfq-openapi && make refresh-rfq-client",
       "note": "Discount listing/resolution is NOT here \u2014 it lives on the internal surface (entry below). Generation passes `--type-mappings null=interface{}` because this spec has a property whose whole schema is `{type: null}`, which openapi-generator otherwise renders as the uncompilable Go type `nil`."
@@ -45,8 +45,8 @@
       "fetch": "json",
       "url": "https://swap.symbiotic.fi/api/v1/openapi-internal.json",
       "expectedDrift": {
-        "reason": "Vendored from symbioticfi/rfq-backend#537, which adds oracle bounds and executor-scoped discount resolution. Re-vendor from the live URL after backend promotion, then drop this entry.",
-        "liveDigest": "sha256:7ca2c1031195fa9836ad1cc06ffe63f21de479802cb6c9c6e17f5c1842673e95"
+        "reason": "Every fill attempt uses the staged private endpoint for a nullable permitSignature. Re-vendor the full document after promotion, then drop this entry.",
+        "liveDigest": "sha256:1c45d8d2c6c2e9e14c7e659b2ad58cf466a24de49871c96f3fcc1302dc254c8d"
       },
       "refresh": "make refresh-rfq-internal-openapi && make refresh-rfq-internal-client",
       "note": "Discount listing/resolution lives on /api-internal/v1. The backend publishes this document from the PUBLIC prefix (the endpoints themselves stay unrouted there), so it can be vendored and drift-checked while the API remains unreachable from outside. Going unwatched is how the hex-to-decimal discount nonce change reached production unnoticed."
