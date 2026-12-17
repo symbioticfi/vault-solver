@@ -36,7 +36,6 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector/connectortest"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 )
 
@@ -96,7 +95,7 @@ func TestAnvilConnectorOuterFillCanonicalBoundaries(t *testing.T) {
 			if name == "unauthorized EOA" {
 				f.workflow.Signer = common.HexToAddress("0x8888")
 			}
-			built, err := buildFill(t.Context(), f.workflow, f.order, f.protocolSignature, []filler.Leg{{Source: f.selected}}, f.backend, nil)
+			built, err := buildFill(t.Context(), f.workflow, f.order, f.protocolSignature, []filler.Leg{{Source: f.selected}}, f.backend)
 			data := built.Calldata
 			if name == "manager revoked" {
 				if err == nil || !strings.Contains(err.Error(), "immediate") || f.reader.outerCalls != 0 {
@@ -672,7 +671,6 @@ func TestAnvilSplitConnectorOrder(t *testing.T) {
 					},
 				},
 				backend: f.backend,
-				permits: permittest.Ordinary{},
 			}
 			if err := solver.Initialize(t.Context()); err != nil {
 				t.Fatal(err)

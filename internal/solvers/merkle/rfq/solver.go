@@ -21,7 +21,6 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 	"gopkg.in/yaml.v3"
 )
@@ -41,7 +40,6 @@ type orderBackend interface {
 type Solver struct {
 	*filler.Engine
 
-	permits     permit.Resolver
 	backend     orderBackend
 	tokenPolicy tokenpolicy.Policy
 	// observeOrderPoll reports the same successful refresh that keeps quotes available.
@@ -78,15 +76,8 @@ func New(cfg Config, deps solver.Deps, observeOrderPoll func(time.Time)) (*Solve
 	if err != nil {
 		return nil, err
 	}
-	var permits permit.Resolver
-	if !cfg.QuoteOnly {
-		permits, err = permit.New(cfg.Reactor, cfg.BackendURL, cfg.Executor, deps.Chain, deps.Signer)
-		if err != nil {
-			return nil, err
-		}
-	}
 	engine.Workflow.Reverts = connector.RevertDecoder(&executor.ExecutorMetaData, &reactor.ReactorMetaData)
-	return &Solver{Engine: engine, permits: permits, backend: newBackendClient(cfg.BackendURL), tokenPolicy: cfg.TokenPolicy, observeOrderPoll: observeOrderPoll}, nil
+	return &Solver{Engine: engine, backend: newBackendClient(cfg.BackendURL), tokenPolicy: cfg.TokenPolicy, observeOrderPoll: observeOrderPoll}, nil
 }
 
 func (*Solver) Name() string                    { return Name }
@@ -94,15 +85,7 @@ func (*Solver) RequiresTxManager() bool         { return false }
 func (s *Solver) RequiresMerkleTxManager() bool { return s.Sends() }
 
 func (s *Solver) Run(ctx context.Context) error {
-	// CanQuote cannot become ready until the first successful poll below.
-	if !s.Sends() {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	if err := s.permits.Initialize(ctx); err != nil {
-		return errors.Errorf("rfq-merkle: %w", err)
-	}
-	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok {
+	if sender, ok := s.Sender.(transaction.ExecutionGroupSender); ok || !s.Sends() {
 		return s.RunAwardBatches(ctx, sender, s.pollAwardBatch)
 	}
 	return s.Engine.Run(ctx, s.pollAwards)
@@ -132,13 +115,6 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 	if !expiry.After(observed.Chain) {
 		return nil, errors.Errorf("order expired: deadline %d is not after chain time %d", expiry.Unix(), observed.Chain.Unix())
 	}
-	var auth *permit.Authorization
-	if !reserve {
-		auth, err = s.permits.Resolve(ctx, row.OrderId)
-		if err != nil {
-			return nil, err
-		}
-	}
 	var routes []filler.Source
 	var reasons []string
 	for source, err := range s.Sources(listed, order.Request.TokenIn, token) {
@@ -162,7 +138,7 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 			}
 			return nil, s.Spends.ReserveQueued(row.OrderId, connector.Spend{Amounts: amounts, Deadline: expiry.Unix()})
 		}
-		built, err := buildFill(ctx, s.Workflow, order, signature, legs, s.backend, auth)
+		built, err := buildFill(ctx, s.Workflow, order, signature, legs, s.backend)
 		if err != nil {
 			return nil, err
 		}

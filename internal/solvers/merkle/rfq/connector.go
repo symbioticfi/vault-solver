@@ -10,7 +10,6 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 )
 
 type discountResolver interface {
@@ -26,7 +25,7 @@ type builtFill struct {
 
 // buildFill wraps the prepared recipe calls in the RFQ Executor fill. Reactor delivers the
 // awarded input to each connector through discountSwapInputs; executorData carries the recipes.
-func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, legs []filler.Leg, backend discountResolver, auth *permit.Authorization) (builtFill, error) {
+func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, legs []filler.Leg, backend discountResolver) (builtFill, error) {
 	token, required, err := orderTerms(order, w.Filler)
 	if err != nil {
 		return builtFill{}, err
@@ -52,11 +51,11 @@ func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReact
 		return builtFill{}, err
 	}
 	return connector.BuildSettlement(ctx, prepared, func(prepared []connector.Prepared) (builtFill, error) {
-		return validateConnectorFill(ctx, w, order, protocolSig, requests, prepared, required, auth)
+		return validateConnectorFill(ctx, w, order, protocolSig, requests, prepared, required)
 	})
 }
 
-func validateConnectorFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, requests []connector.Request, prepared []connector.Prepared, required *big.Int, auth *permit.Authorization) (builtFill, error) {
+func validateConnectorFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, requests []connector.Request, prepared []connector.Prepared, required *big.Int) (builtFill, error) {
 	calls := make([]executorCall, 0, len(prepared))
 	discountInputs := make([]executor.IReactorDiscountSwapInput, 0, len(prepared))
 	totalOut := new(big.Int)
@@ -84,7 +83,7 @@ func validateConnectorFill(ctx context.Context, w *connector.Workflow, order exe
 	if err != nil {
 		return builtFill{}, errors.Errorf("encode recipe calls: %w", err)
 	}
-	calldata, err := auth.PackFill(order, protocolSig, nil, discountInputs, data)
+	calldata, err := executorBinding.TryPackFill(order, protocolSig, nil, discountInputs, data)
 	if err != nil {
 		return builtFill{}, errors.Errorf("encode recipe fill: %w", err)
 	}

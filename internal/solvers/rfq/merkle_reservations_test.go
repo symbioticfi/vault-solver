@@ -25,7 +25,6 @@ import (
 	merkletransaction "github.com/symbioticfi/merkle-executor/sdk/transaction"
 	"github.com/symbioticfi/vault-solver/api/bindings/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/api/bindings/multicall3"
-	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/internal/chain"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	connectorledger "github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
@@ -55,7 +54,6 @@ func TestFactoryQuotesAuthenticateMerkleRouteWhileTransactionPending(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	routeRPC.keeper = signing.Address()
 	manager := txmanager.New(client, signing, big.NewInt(1), txmanager.Config{}, logr.Discard())
 	if err := manager.Initialize(t.Context()); err != nil {
 		t.Fatal(err)
@@ -277,7 +275,6 @@ func (pendingQuoteChain) TransactionReceipt(context.Context, common.Hash) (*type
 type merkleQuoteRPC struct {
 	connectorCapacityRPC
 
-	keeper common.Address
 	recipe recipes.Recipe
 	hash   common.Hash
 	leaf   recipes.Leaf
@@ -345,23 +342,6 @@ func (s *merkleQuoteRPC) Call(_ context.Context, args map[string]any, block stri
 }
 
 func (s *merkleQuoteRPC) read(to common.Address, data []byte, block string) ([]byte, error) {
-	if block == "latest" && to == common.HexToAddress("0x66") {
-		// The mandatory startup check reads the Executor separately from recipe identity.
-		method := multicall3.NewMulticall3().GetABI().Methods["aggregate3"]
-		values, err := method.Inputs.Unpack(data[4:])
-		if err != nil {
-			return nil, err
-		}
-		calls := *abi.ConvertType(values[0], new([]multicall3.Multicall3Call3)).(*[]multicall3.Multicall3Call3)
-		if len(calls) < 3 || calls[0].Target != common.HexToAddress("0x10") || !bytes.HasPrefix(calls[0].CallData, executorABI.Methods["fillWithPermit"].ID) {
-			return nil, errors.New("unexpected latest-block Executor verification")
-		}
-		results := make([]multicall3.Multicall3Result, len(calls))
-		results[0].ReturnData = executor.ExecutorNotCallerErrorID().Bytes()[:4]
-		results[1] = multicall3.Multicall3Result{Success: true, ReturnData: common.LeftPadBytes([]byte{0x42}, 32)}
-		results[2] = multicall3.Multicall3Result{Success: true, ReturnData: common.LeftPadBytes(s.keeper.Bytes(), 32)}
-		return method.Outputs.Pack(results)
-	}
 	if block != "0x7" {
 		return nil, errors.New("identity read escaped pinned block")
 	}

@@ -18,7 +18,6 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 
@@ -57,10 +56,10 @@ type executable struct {
 // in award order, because the shared nonce lane admits one at a time. Per-order work is guarded by an
 // in-flight set so the two goroutines never handle the same order at once.
 type executionService struct {
-	permits           permit.Resolver
 	chainID           int64
 	tokenMetadata     *chain.Decimals
 	executor          common.Address
+	explicitSwaps     bool
 	orderLimit        int
 	maxNonceRetries   int
 	pollInterval      time.Duration
@@ -427,13 +426,7 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 	}
 	traceAdapter(ctx, selected.Legs)
 
-	auth, err := e.permits.Resolve(ctx, orderID)
-	if err != nil {
-		observability.Decline(ctx, "fill_skipped", err.Error())
-		observability.Log(ctx).V(1).Info("permit unavailable, waiting for the next executable order refresh", "reason", err.Error())
-		return
-	}
-	calldata, discountValidUntil, ok := e.buildFillCalldata(ctx, orderID, exec, order, selected, chainTime, auth)
+	calldata, discountValidUntil, ok := e.buildFillCalldata(ctx, orderID, exec, order, selected, chainTime)
 	if !ok {
 		return
 	}
@@ -615,7 +608,6 @@ func (e *executionService) buildFillCalldata(
 	order executor.IReactorOrder,
 	selected *fillPlan,
 	chainTime time.Time,
-	auth *permit.Authorization,
 ) (calldata []byte, discountValidUntil time.Time, ok bool) {
 	// buildCtx is the stage; ctx stays the order span, so a terminal skip is declined there rather
 	// than on a stage span this function has already ended.
@@ -641,7 +633,7 @@ func (e *executionService) buildFillCalldata(
 		backendErrorLogger(observability.Log(ctx), err).Error(err, "resolve discounts (will retry)")
 		return nil, time.Time{}, false
 	}
-	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps, auth)
+	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps, e.explicitSwaps)
 	if err != nil {
 		e.fail(ctx, orderID, "encode fill: "+err.Error())
 		return nil, time.Time{}, false

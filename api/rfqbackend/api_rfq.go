@@ -634,7 +634,7 @@ func (r ApiApiV1OrderPostRequest) Execute() (*CreateOrderResponse, *http.Respons
 /*
 ApiV1OrderPost Method for ApiV1OrderPost
 
-Creates an order from a signed quote. New orders require the stored quote's swapper balance and allowance to the configured Reactor to cover the full input amount at one fresh block after requoting. An optional permitSignature can supply the allowance via a simulated exact ERC-2612 permit. Insufficient balance, invalid permit or insufficient allowance returns 400. Unavailable funding reads return 500 with Order funding unavailable. This snapshot does not reserve funds or guarantee a later fill. Existing-order retries return the same order without fresh funding checks.
+Creates an order from a signed quote. New orders require the stored quote's swapper balance and allowance to the configured Reactor to cover the full input amount at one fresh block after requoting. Insufficient balance or allowance returns 400; unavailable funding reads return 500 with Order funding unavailable. This snapshot does not reserve funds or guarantee a later fill. Existing-order retries return the same order without fresh funding checks.
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@return ApiApiV1OrderPostRequest

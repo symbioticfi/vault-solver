@@ -1,12 +1,10 @@
 package rfq
 
 import (
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/permissions"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 	"gopkg.in/yaml.v3"
 )
@@ -15,7 +13,6 @@ type Config struct {
 	filler.Config
 
 	BackendURL string
-	Reactor    common.Address
 	// TokenPolicy is the host's input-token scope; the zero value fills every awarded token.
 	TokenPolicy tokenpolicy.Policy
 }
@@ -25,7 +22,6 @@ func parseConfig(node yaml.Node) (Config, error) {
 		filler.RawConfig `yaml:",inline"`
 
 		BackendURL string `yaml:"backendUrl"`
-		Reactor    string `yaml:"reactor"`
 	}
 	if err := solver.DecodeStrict(node, &raw); err != nil {
 		return Config{}, err
@@ -34,11 +30,7 @@ func parseConfig(node yaml.Node) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	reactor, err := permit.ParseReactor(raw.Reactor, shared.Executor)
-	if err != nil {
-		return Config{}, err
-	}
-	cfg := Config{Config: shared, BackendURL: raw.BackendURL, Reactor: reactor}
+	cfg := Config{Config: shared, BackendURL: raw.BackendURL}
 	return cfg, cfg.Validate()
 }
 

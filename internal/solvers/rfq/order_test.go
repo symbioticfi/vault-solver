@@ -47,7 +47,7 @@ func TestEncodeFill_Selector(t *testing.T) {
 		Adapter: vlt, AmountIn: big.NewInt(1_000000000000000000), AmountOut: big.NewInt(900000),
 	}}}, tIn, common.HexToAddress("0x0000000000000000000000000000000000000010"))
 
-	data, err := encodeFill(sampleOrder(), []byte{0xaa, 0xbb}, swaps, nil, nil)
+	data, err := encodeFill(sampleOrder(), []byte{0xaa, 0xbb}, swaps, nil, false)
 	if err != nil {
 		t.Fatalf("encodeFill: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestEncodeFill_Selector(t *testing.T) {
 	}
 }
 
-func TestEncodeFill_NativeFundingArraysAndExplicitCallbacks(t *testing.T) {
+func TestEncodeFill_NativeFundingAndCallbacks(t *testing.T) {
 	direct := directSwaps(&fillPlan{Legs: []fillLeg{
 		{Adapter: vlt, AmountIn: big.NewInt(11), AmountOut: big.NewInt(9)},
 		{Adapter: common.HexToAddress("0x1234"), AmountIn: big.NewInt(7), AmountOut: big.NewInt(5)},
@@ -82,22 +82,33 @@ func TestEncodeFill_NativeFundingArraysAndExplicitCallbacks(t *testing.T) {
 		{"discounted", nil, discounted},
 		{"mixed", direct, discounted},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			data, err := encodeFill(sampleOrder(), []byte{0x12}, tc.direct, tc.discounted, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			values, err := executorABI.Methods["fill"].Inputs.Unpack(data[4:])
-			if err != nil {
-				t.Fatal(err)
-			}
-			gotDirect := *abi.ConvertType(values[2], new([]executor.IReactorSwapInput)).(*[]executor.IReactorSwapInput)
-			gotDiscounted := *abi.ConvertType(values[3], new([]executor.IReactorDiscountSwapInput)).(*[]executor.IReactorDiscountSwapInput)
-			if (len(tc.direct) > 0 && !reflect.DeepEqual(gotDirect, tc.direct)) || (len(tc.discounted) > 0 && !reflect.DeepEqual(gotDiscounted, tc.discounted)) {
-				t.Fatal("funding inputs changed")
-			}
-			checkExplicitCallbacks(t, tc.direct, tc.discounted, values[4].([]byte))
-		})
+		for name, explicit := range map[string]bool{"automatic": false, "explicit": true} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				data, err := encodeFill(sampleOrder(), []byte{0x12}, tc.direct, tc.discounted, explicit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.HasPrefix(data, executorABI.Methods["fill"].ID) {
+					t.Fatal("expected ordinary fill")
+				}
+				values, err := executorABI.Methods["fill"].Inputs.Unpack(data[4:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				gotDirect := *abi.ConvertType(values[2], new([]executor.IReactorSwapInput)).(*[]executor.IReactorSwapInput)
+				gotDiscounted := *abi.ConvertType(values[3], new([]executor.IReactorDiscountSwapInput)).(*[]executor.IReactorDiscountSwapInput)
+				if len(gotDirect) != len(tc.direct) || len(gotDiscounted) != len(tc.discounted) ||
+					(len(tc.direct) > 0 && !reflect.DeepEqual(gotDirect, tc.direct)) ||
+					(len(tc.discounted) > 0 && !reflect.DeepEqual(gotDiscounted, tc.discounted)) {
+					t.Fatal("funding inputs changed")
+				}
+				if explicit {
+					checkExplicitCallbacks(t, tc.direct, tc.discounted, values[4].([]byte))
+				} else {
+					checkExplicitCallbacks(t, nil, nil, values[4].([]byte))
+				}
+			})
+		}
 	}
 }
 
