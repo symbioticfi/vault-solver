@@ -59,6 +59,7 @@ type executionService struct {
 	chainID           int64
 	tokenMetadata     *chain.Decimals
 	executor          common.Address
+	explicitSwaps     bool
 	orderLimit        int
 	maxNonceRetries   int
 	pollInterval      time.Duration
@@ -632,7 +633,7 @@ func (e *executionService) buildFillCalldata(
 		backendErrorLogger(observability.Log(ctx), err).Error(err, "resolve discounts (will retry)")
 		return nil, time.Time{}, false
 	}
-	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps)
+	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps, e.explicitSwaps)
 	if err != nil {
 		e.fail(ctx, orderID, "encode fill: "+err.Error())
 		return nil, time.Time{}, false
@@ -686,6 +687,9 @@ func (e *executionService) resolveExecutable(ctx context.Context, local *orderRe
 	}
 	if bo == nil {
 		return nil, nil
+	}
+	if bo.OrderID != local.OrderID {
+		return nil, errors.Errorf("executable order ID %q does not match requested order ID %q", bo.OrderID, local.OrderID)
 	}
 	return executableFromBackend(bo)
 }

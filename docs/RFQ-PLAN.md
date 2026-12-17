@@ -22,9 +22,10 @@ push path; orders are found exclusively by polling the backend.
   backend, then drives each order through `queued → submitting → submitted → {filled|expired|failed}`.
 - **Execution** — builds `Executor.fill(Order, protocolSig, Swap[], DiscountSwapInput[], bytes)` and
   sends it; `Reactor` validates and funds the input arrays, then calls `Executor.execute()`.
-  Native mode leaves the `Call[]` payload empty because deployed native Executors
-  execute the direct and discounted input arrays. Merkle mode separately encodes
-  recipe calls for the generic-call Executor. Both then permit Reactor to collect outputs.
+  Native mode defaults to empty `Call[]` for Executors that swap automatically.
+  For generic Executors, `explicitSwapCalls: true` encodes one callback per direct
+  and discounted input. Both modes pass the same funding arrays and use ordinary
+  `fill`. Merkle mode always encodes recipe calls and rejects this flag when enabled.
   Each input carries its funding **adapter** address. The Executor has one full `fill` entrypoint.
 - **State** — in-memory only: `orders` (state machine) and `attempts`.
 

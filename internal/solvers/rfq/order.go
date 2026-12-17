@@ -8,6 +8,8 @@ import (
 	"github.com/go-errors/errors"
 
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane/execution"
 )
 
 var (
@@ -37,11 +39,7 @@ func fillOrderType() abi.Type {
 }
 
 // executorCall mirrors the Executor's (address target, uint256 value, bytes data) callback tuple.
-type executorCall struct {
-	Target common.Address
-	Value  *big.Int
-	Data   []byte
-}
+type executorCall = execution.Call
 
 func executorCallArguments() abi.Arguments {
 	t, err := abi.NewType("tuple[]", "", []abi.ArgumentMarshaling{
@@ -71,16 +69,24 @@ func decodeOrder(encoded []byte) (executor.IReactorOrder, error) {
 	return *out, nil
 }
 
-// Native Executors execute swapInputs and discountSwapInputs themselves. Extra calls
-// must stay empty: repeating those swaps in executorData spends the input twice.
-// Merkle RFQ builds explicit recipe calls in its separate execution path.
+// Legacy Executors already swap the funding arrays. Only generic Executors
+// need one explicit callback per swap, or the same input would be spent twice.
 func encodeFill(
 	order executor.IReactorOrder,
 	protocolSig []byte,
 	swaps []executor.IReactorSwapInput,
 	discountSwaps []executor.IReactorDiscountSwapInput,
+	explicitSwaps bool,
 ) ([]byte, error) {
-	executorData, err := executorCallsArgs.Pack([]executorCall{})
+	var calls []executorCall
+	if explicitSwaps {
+		var err error
+		calls, err = nativeSwapCalls(swaps, discountSwaps)
+		if err != nil {
+			return nil, err
+		}
+	}
+	executorData, err := executorCallsArgs.Pack(calls)
 	if err != nil {
 		return nil, errors.Errorf("encode executor calls: %w", err)
 	}
@@ -89,6 +95,31 @@ func encodeFill(
 		return nil, errors.Errorf("encode fill: %w", err)
 	}
 	return data, nil
+}
+
+func nativeSwapCalls(swaps []executor.IReactorSwapInput, discountSwaps []executor.IReactorDiscountSwapInput) ([]executorCall, error) {
+	calls := make([]executorCall, 0, len(swaps)+len(discountSwaps))
+	for _, input := range swaps {
+		swap := input.Swap
+		call, err := execution.Swap(input.Adapter, swap.Recipient, swap.TokenIn, swap.AmountIn, swap.AmountOut)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, call)
+	}
+	for _, input := range discountSwaps {
+		swap := input.DiscountSwap
+		call, err := execution.Discount(&discounts.Signed{
+			Adapter: input.Adapter, Terms: discounts.SignedTerms(swap.Discount),
+			SignerSignature: swap.SignerSignature, ProtocolDeadline: swap.ProtocolDeadline,
+			ProtocolSignature: input.ProtocolSignature,
+		}, input.Recipient, input.AmountIn)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, call)
+	}
+	return calls, nil
 }
 
 // directSwaps maps a strategy's direct (non-discount) legs to the Executor's SwapInputs: each carries

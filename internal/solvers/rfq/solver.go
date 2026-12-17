@@ -166,6 +166,7 @@ func buildServices(
 		tokenMetadata:    tokenMetadata,
 		chainID:          chainID,
 		executor:         cfg.Executor,
+		explicitSwaps:    cfg.ExplicitSwapCalls,
 		orderLimit:       cfg.OrderLimit,
 		maxNonceRetries:  cfg.MaxNonceRetries,
 		pollInterval:     cfg.PollInterval,

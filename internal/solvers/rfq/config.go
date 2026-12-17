@@ -24,6 +24,7 @@ type rawConfig struct {
 	ListenAddr             string             `yaml:"listenAddr"`
 	QuoteOnly              bool               `yaml:"quoteOnly"`
 	Executor               string             `yaml:"executor"`
+	ExplicitSwapCalls      bool               `yaml:"explicitSwapCalls"`
 	Reactor                string             `yaml:"reactor"`
 	LiquidityLens          string             `yaml:"liquidityLens"`
 	PollIntervalMs         int                `yaml:"pollIntervalMs"`
@@ -62,6 +63,8 @@ type Config struct {
 	// Executor is the Executor contract (the on-chain filler identity; the bot EOA must be an authorized
 	// caller — added to the Executor's callers allowlist via setCallers by its owner).
 	Executor common.Address
+	// ExplicitSwapCalls adds adapter calls for native Executors that only run executorData.
+	ExplicitSwapCalls bool
 	// Reactor is the RFQ Reactor (used at execution time); optional.
 	Reactor common.Address
 	// LiquidityLens is the optional FrontendLiquidityLens address. When set, LiquidLane swappable headroom
@@ -134,6 +137,9 @@ func parseConfig(node yaml.Node) (*Config, error) {
 	if len(raw.RecipeExecutors) > 0 && len(raw.Adapters) > 0 {
 		return nil, errors.New("adapters and recipeExecutors are mutually exclusive")
 	}
+	if raw.ExplicitSwapCalls && len(raw.RecipeExecutors) > 0 {
+		return nil, errors.New("explicitSwapCalls cannot be enabled with recipeExecutors")
+	}
 	if raw.BackendURL == "" {
 		return nil, errors.New("backendUrl is required")
 	}
@@ -160,6 +166,7 @@ func parseConfig(node yaml.Node) (*Config, error) {
 		BackendSharedSecretEnv: raw.BackendSharedSecretEnv,
 		ListenAddr:             parse.OrDefault(raw.ListenAddr, defaultListenAddr),
 		Executor:               executor,
+		ExplicitSwapCalls:      raw.ExplicitSwapCalls,
 		PollInterval:           defaultPollInterval,
 		QuoteTimeout:           defaultQuoteTimeout,
 		OrderLimit:             defaultOrderLimit,

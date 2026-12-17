@@ -113,13 +113,13 @@ own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts
 must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted by the owner).
 `backendSharedSecretEnv` names the environment variable used to verify the `x-rfq-shared-secret`
 header on `POST /quote`. Set it to `"internal"` when the quote port is restricted by private network policy.
-Native mode uses the deployed Executor callback that executes its swap arrays;
-extra callback calls remain empty. Native fills size and validate each leg at the adapter's
+Native mode defaults to an Executor that executes its swap arrays automatically.
+For a generic Executor that only runs calls in `executorData`, set `explicitSwapCalls: true`.
+Enabling this on an automatic Executor would run each swap twice. Merkle mode
+already encodes recipe calls and rejects this option.
+Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
 the available capacity. Strategy quote declines include their reason in the solver logs.
-Merkle mode uses the generic-call Executor and
-encodes its recipe calls explicitly. Keep each deployment on its matching mode;
-upgrading the solver does not require replacing native adapters or Executors.
 External mode also fails startup unless that executor has direct `owner`/`marketMaker`/`isFiller`
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,
 and underlying authorization error.

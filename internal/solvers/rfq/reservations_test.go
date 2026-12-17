@@ -511,10 +511,18 @@ func (b *lockedBackend) listOpenOrders(ctx context.Context, filler string, limit
 	return b.inner.listOpenOrders(ctx, filler, limit)
 }
 
-func (b *lockedBackend) getExecutableOrder(ctx context.Context, orderID, filler string) (*backendOrder, error) {
+func (b *lockedBackend) getExecutableOrder(_ context.Context, orderID, _ string) (*backendOrder, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.inner.getExecutableOrder(ctx, orderID, filler)
+	// The two awards share terms but have distinct backend identities.
+	for _, award := range b.inner.open {
+		if award.OrderID == orderID {
+			exec := *b.inner.executable
+			exec.OrderID, exec.QuoteID = award.OrderID, award.QuoteID
+			return &exec, nil
+		}
+	}
+	return nil, nil
 }
 
 func (b *lockedBackend) getOrder(ctx context.Context, orderID string) (*backendOrder, error) {
@@ -563,6 +571,7 @@ func TestPollReservesWhileFillIsInFlight(t *testing.T) {
 	}()
 	defer func() {
 		cancel()
+		close(txm.release)
 		<-done
 	}()
 
@@ -587,5 +596,4 @@ func TestPollReservesWhileFillIsInFlight(t *testing.T) {
 	if got := reservedOn(st, vltFillCapacity()); got.Cmp(big.NewInt(1_800000)) != 0 {
 		t.Fatalf("reserved = %s, want both won orders (1800000)", got)
 	}
-	close(txm.release)
 }
