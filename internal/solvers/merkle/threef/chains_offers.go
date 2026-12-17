@@ -206,7 +206,7 @@ func (s *Solver) tickOffers(ctx context.Context) (changed bool, err error) {
 	}
 	pass, err := s.prepareEthereum(ctx)
 	if err != nil {
-		return false, err
+		return false, observability.Retryable(err) // only reads; the next pass retries them
 	}
 	reads := make([]*chainRead, len(s.chains))
 	cash := make([]chainCash, len(s.chains))

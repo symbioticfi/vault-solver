@@ -100,14 +100,18 @@ func (w *wsClient) Run(ctx context.Context) error {
 	ctx = observability.WithLogger(ctx, w.log)
 
 	backoff := w.cfg.BackoffInitial
+	var reconnects observability.Retries
 	for {
 		start := time.Now()
 		err := w.serveOnce(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		// Only a clean end ends a failure streak: a connection that comes up and then drops keeps failing.
 		if err != nil {
-			observability.Log(ctx).Error(err, "ws connection ended; reconnecting")
+			reconnects.Fail(ctx, err, "ws connection ended; reconnecting")
+		} else {
+			reconnects.Ok(ctx)
 		}
 		// Reset backoff if the last connection was healthy for a while.
 		if time.Since(start) > w.cfg.BackoffMax {

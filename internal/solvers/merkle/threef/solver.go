@@ -55,12 +55,17 @@ func (s *Solver) Run(ctx context.Context) error {
 	}()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
+	var offers observability.Retries
+	var mints *observability.Retries // nil in send mode, where a failure can be a submitted mint
+	if s.keeper.Sender == nil {
+		mints = &observability.Retries{}
+	}
 	passes := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		logMintIteration(ctx, s.tickMint(ctx))
+		logMintIteration(ctx, s.tickMint(ctx), mints)
 
 		changed := false
 		if s.keeper.Sender == nil || !s.keeper.Sender.Busy() {
@@ -68,8 +73,8 @@ func (s *Solver) Run(ctx context.Context) error {
 			var err error
 			changed, err = s.tickOffers(run)
 			cancel()
-			if err != nil && !errors.Is(err, context.Canceled) {
-				observability.Log(ctx).Error(err, "3f offer iteration failed")
+			if !errors.Is(err, context.Canceled) {
+				offers.Observe(ctx, err, "3f offer iteration failed")
 			}
 		}
 		// A pass that changed offers is followed at once by another, which reads everything again:
@@ -93,8 +98,11 @@ func (s *Solver) tickMint(ctx context.Context) (err error) {
 	return reverts.Explain(s.keeper.Tick(ctx))
 }
 
-func logMintIteration(ctx context.Context, err error) {
+// logMintIteration logs a keeper tick. Simulate mode passes retries, since nothing is sent and the
+// next tick retries the whole plan; send mode passes nil and logs every failure at Error.
+func logMintIteration(ctx context.Context, err error, retries *observability.Retries) {
 	if err == nil {
+		retries.Ok(ctx)
 		return
 	}
 	if mintIterationWaiting(err) {
@@ -103,7 +111,7 @@ func logMintIteration(ctx context.Context, err error) {
 		}
 		return
 	}
-	observability.Log(ctx).Error(err, "3f mint iteration failed")
+	retries.Fail(ctx, err, "3f mint iteration failed")
 }
 
 func mintIterationWaiting(err error) bool {

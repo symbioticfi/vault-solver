@@ -92,6 +92,11 @@ type Solver struct {
 	failureTimes      []time.Time
 	metrics           *uniswapXMetrics
 	operations        uniswapXOperationObservers
+	// Retried operations of the quote refresh, whose failures leave the refresh degraded.
+	discountRefreshes observability.Retries
+	batchResolutions  observability.Retries
+	// adapterResolutions keeps a streak for each advertised adapter resolved on its own.
+	adapterResolutions observability.KeyedRetries
 }
 
 type chainReader interface {

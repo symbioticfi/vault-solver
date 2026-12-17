@@ -171,6 +171,12 @@ func (s *Solver) resolveAdvertisedAdapters(
 ) []liquidlane.Route {
 	routes, err := s.reader.resolveRoutes(ctx, adapters)
 	if err == nil {
+		if len(adapters) > 1 {
+			s.batchResolutions.Ok(ctx)
+		}
+		for _, adapter := range adapters {
+			s.adapterResolutions.For(adapter.Hex()).Ok(ctx)
+		}
 		return routes
 	}
 	if observability.Canceled(ctx, err) {
@@ -178,18 +184,20 @@ func (s *Solver) resolveAdvertisedAdapters(
 		return nil
 	}
 	if len(adapters) == 1 {
-		observability.Log(ctx).Error(err, "skip unresolved advertised discount adapter", "adapter", adapters[0].Hex())
+		s.adapterResolutions.For(adapters[0].Hex()).Fail(ctx, err, "skip unresolved advertised discount adapter", "adapter", adapters[0].Hex())
 		return nil
 	}
-	observability.Log(ctx).Error(err, "batch advertised adapter resolution failed; retry individually")
+	s.batchResolutions.Fail(ctx, err, "batch advertised adapter resolution failed; retry individually")
 
 	var resolved []liquidlane.Route
 	for _, adapter := range adapters {
+		resolutions := s.adapterResolutions.For(adapter.Hex())
 		adapterRoutes, err := s.reader.resolveRoutes(ctx, []common.Address{adapter})
 		if err != nil {
-			observability.ErrorUnlessCanceled(ctx, err, "skip unresolved advertised discount adapter", "adapter", adapter.Hex())
+			resolutions.Fail(ctx, err, "skip unresolved advertised discount adapter", "adapter", adapter.Hex())
 			continue
 		}
+		resolutions.Ok(ctx)
 		resolved = append(resolved, adapterRoutes...)
 	}
 	return mergeRoutes(resolved)

@@ -121,7 +121,8 @@ func (w *offerWorkflow) Tick(ctx context.Context) (err error) {
 	}()
 	pass, err := w.prepare(ctx)
 	if err != nil {
-		return err
+		// prepare only reads, and the next tick retries it; run can post offers.
+		return observability.Retryable(err)
 	}
 	return w.run(ctx, pass)
 }

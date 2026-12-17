@@ -179,7 +179,7 @@ func TestOrderFeedDisconnectLogLevel(t *testing.T) {
 		status    int
 		reset     bool
 		ready     bool
-		wantInfo  bool
+		wantInfo  bool // a routine disconnect at Info; the rest count as retried failures
 	}{
 		{name: "normal closure", closeCode: websocket.CloseNormalClosure, ready: true, wantInfo: true},
 		{name: "going away", closeCode: websocket.CloseGoingAway, ready: true, wantInfo: true},
@@ -246,8 +246,8 @@ func TestOrderFeedDisconnectLogLevel(t *testing.T) {
 				}
 				close(readStarted)
 			}}, func(context.Context, orderMessage) {})
-			_, info := event["level"]
-			if event == nil || info != tc.wantInfo || event["error"] == nil || event["backoff"] != "1s" {
+			_, retried := event["failures"]
+			if event == nil || retried == tc.wantInfo || event["error"] == nil || event["backoff"] != "1s" {
 				t.Fatalf("disconnect log = %v, want Info=%v with error and backoff", event, tc.wantInfo)
 			}
 		})
@@ -283,9 +283,9 @@ func TestOrderFeedBackoffResetsOnlyAfterRecovery(t *testing.T) {
 		}
 		backoff, _ := fields["backoff"].(string)
 		backoffs = append(backoffs, backoff)
-		_, info := fields["level"]
-		if info != (len(backoffs) == 3) {
-			t.Errorf("disconnect %d Info=%v", len(backoffs), info)
+		_, retried := fields["failures"]
+		if retried != (len(backoffs) < 3) {
+			t.Errorf("disconnect %d retried=%v", len(backoffs), retried)
 		}
 		if len(backoffs) == 3 {
 			cancel()
