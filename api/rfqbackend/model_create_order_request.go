@@ -19,10 +19,8 @@ var _ MappedNullable = &CreateOrderRequest{}
 
 // CreateOrderRequest struct for CreateOrderRequest
 type CreateOrderRequest struct {
-	Quote     CreateOrderRequestQuote `json:"quote"`
-	Signature string                  `json:"signature" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	// ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline.
-	PermitSignature      *string `json:"permitSignature,omitempty" validate:"regexp=^0x[a-fA-F0-9]{128}1[bBcC]$"`
+	Quote                CreateOrderRequestQuote `json:"quote"`
+	Signature            string                  `json:"signature" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -95,38 +93,6 @@ func (o *CreateOrderRequest) SetSignature(v string) {
 	o.Signature = v
 }
 
-// GetPermitSignature returns the PermitSignature field value if set, zero value otherwise.
-func (o *CreateOrderRequest) GetPermitSignature() string {
-	if o == nil || IsNil(o.PermitSignature) {
-		var ret string
-		return ret
-	}
-	return *o.PermitSignature
-}
-
-// GetPermitSignatureOk returns a tuple with the PermitSignature field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *CreateOrderRequest) GetPermitSignatureOk() (*string, bool) {
-	if o == nil || IsNil(o.PermitSignature) {
-		return nil, false
-	}
-	return o.PermitSignature, true
-}
-
-// HasPermitSignature returns a boolean if a field has been set.
-func (o *CreateOrderRequest) HasPermitSignature() bool {
-	if o != nil && !IsNil(o.PermitSignature) {
-		return true
-	}
-
-	return false
-}
-
-// SetPermitSignature gets a reference to the given string and assigns it to the PermitSignature field.
-func (o *CreateOrderRequest) SetPermitSignature(v string) {
-	o.PermitSignature = &v
-}
-
 func (o CreateOrderRequest) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -139,9 +105,6 @@ func (o CreateOrderRequest) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["quote"] = o.Quote
 	toSerialize["signature"] = o.Signature
-	if !IsNil(o.PermitSignature) {
-		toSerialize["permitSignature"] = o.PermitSignature
-	}
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -170,7 +133,6 @@ func (o *CreateOrderRequest) UnmarshalJSON(data []byte) (err error) {
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "quote")
 		delete(additionalProperties, "signature")
-		delete(additionalProperties, "permitSignature")
 		o.AdditionalProperties = additionalProperties
 	}
 

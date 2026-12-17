@@ -22,7 +22,6 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 	"github.com/symbioticfi/vault-solver/internal/testutil"
 )
 
@@ -76,7 +75,7 @@ func TestAnvilTwoAwardsIn12SecondBlock(t *testing.T) {
 		Name: Name, Workflow: f.workflow, Routes: connector.NewRoutes(f.workflow, []common.Address{f.selected.RecipeExecutor}),
 		Spends: connector.NewSpendLedger(), Sender: manager.Sender(Name), LaneReady: manager.Ready,
 	}
-	s := &Solver{Engine: engine, backend: f.backend, permits: permittest.Ordinary{}}
+	s := &Solver{Engine: engine, backend: f.backend}
 	ctx, cancel := context.WithCancel(observability.WithLogger(t.Context(), log))
 	managerDone := make(chan struct{})
 	go func() { defer close(managerDone); manager.Start(ctx) }()

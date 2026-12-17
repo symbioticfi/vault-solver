@@ -15,12 +15,6 @@ from the backend discounts API, and builds:
 `EOA → RFQ Executor → AccessManager → RecipeExecutor → MerkleAccount → LiquidLaneConnector`.
 A recipe whose caller is the RFQ Executor uses the direct path.
 
-An award with an [ERC-2612 signature](RFQ-PLAN.md#1-what-the-filler-does)
-uses `Executor.fillWithPermit` in simulation, gas estimation and submission.
-An explicit null signature uses `Executor.fill`. The recipe caller, payment recipient and explicit recipe calls
-stay unchanged. Queued reservations do not fetch the private signature. Each
-submission attempt resolves it once and reuses it across candidate routes.
-
 Use [the example config](../config/rfq-merkle.example.yaml). Configure the RFQ
 `executor` and a `recipeExecutors: [...]` list. The first is the RFQ filler;
 the list contains the funding recipes.

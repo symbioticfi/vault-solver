@@ -14,7 +14,6 @@ import (
 
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler/fillertest"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -67,16 +66,6 @@ func (b *fakeBackend) resolveDiscount(ctx context.Context, id, _ string) (*disco
 		return b.resolved[id], nil
 	}
 	return b.discount, nil
-}
-
-func TestQuoteOnlyRunSkipsExecutorAndOrders(t *testing.T) {
-	backend := &fakeBackend{}
-	s := &Solver{Engine: &filler.Engine{}, backend: backend}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	defer cancel()
-	if err := s.Run(ctx); !errors.Is(err, context.DeadlineExceeded) || backend.reads != 0 {
-		t.Fatalf("quote-only run returned %v after %d order reads", err, backend.reads)
-	}
 }
 
 func TestEmptyOrderPollReportsOnlySuccess(t *testing.T) {
@@ -177,7 +166,7 @@ func awardSolver(t *testing.T, sender *fillertest.Sender) (*Solver, *fakeBackend
 	s := &Solver{Engine: &filler.Engine{
 		Workflow: f.workflow, Routes: connector.NewRoutes(f.workflow, []common.Address{f.reader.RecipeExecutor}),
 		Sender: sender, Spends: connector.NewSpendLedger(), LaneReady: func() bool { return true },
-	}, backend: backend, permits: permittest.Ordinary{}}
+	}, backend: backend}
 	if err := s.Initialize(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +240,7 @@ func TestWholeAwardRequiresVenueAndAdvertisedCapacity(t *testing.T) {
 			} else {
 				f.reader.Remaining = big.NewInt(455)
 			}
-			if _, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend, nil); err == nil || !strings.Contains(err.Error(), "whole award") {
+			if _, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend); err == nil || !strings.Contains(err.Error(), "whole award") {
 				t.Fatalf("capacity accepted: %v", err)
 			}
 			if f.reader.OuterCalls != 0 {
@@ -276,7 +265,7 @@ func TestPrepareCountsHeaderLatencyAgainstDeadline(t *testing.T) {
 	f.reader.Header.Time = uint64(chainTime.Unix())
 	order, _, backend := connectorExecutionAward(f.workflow.Filler)
 	order.Request.Deadline = big.NewInt(chainTime.Add(10 * time.Second).Unix())
-	s := Solver{Engine: &filler.Engine{Routes: connector.NewRoutes(f.workflow, []common.Address{common.HexToAddress("0x43")}), Workflow: f.workflow}, backend: backend, permits: permittest.Ordinary{}}
+	s := Solver{Engine: &filler.Engine{Routes: connector.NewRoutes(f.workflow, []common.Address{common.HexToAddress("0x43")}), Workflow: f.workflow}, backend: backend}
 	if err := s.Initialize(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +340,7 @@ func TestSlowSplitBacklogKeepsRefreshAndPreparationIndependent(t *testing.T) {
 					}
 					return 18, nil
 				},
-			}, backend: backend, permits: permittest.Ordinary{}}
+			}, backend: backend}
 			if err := s.Initialize(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -431,7 +420,7 @@ func TestPrepareRequiresConnectorPrecision(t *testing.T) {
 		t.Run("precision_"+precision, func(t *testing.T) {
 			f := connectorExecutionFixture(t, connectortest.DiscountFixture())
 			order, _, backend := connectorExecutionAward(f.workflow.Filler)
-			s := Solver{Engine: &filler.Engine{Routes: connector.NewRoutes(f.workflow, []common.Address{common.HexToAddress("0x43")}), Workflow: f.workflow, Spends: connector.NewSpendLedger()}, backend: backend, permits: permittest.Ordinary{}}
+			s := Solver{Engine: &filler.Engine{Routes: connector.NewRoutes(f.workflow, []common.Address{common.HexToAddress("0x43")}), Workflow: f.workflow, Spends: connector.NewSpendLedger()}, backend: backend}
 			if err := s.Initialize(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -477,7 +466,7 @@ func TestPlanAwardNamesTheFailedCheck(t *testing.T) {
 			if tc.deadline != 0 {
 				order.Request.Deadline = big.NewInt(tc.deadline)
 			}
-			s := Solver{Engine: &filler.Engine{Routes: connector.NewRoutes(f.workflow, []common.Address{common.HexToAddress("0x43")}), Workflow: f.workflow, Spends: connector.NewSpendLedger()}, backend: backend, permits: permittest.Ordinary{}, tokenPolicy: tc.policy}
+			s := Solver{Engine: &filler.Engine{Routes: connector.NewRoutes(f.workflow, []common.Address{common.HexToAddress("0x43")}), Workflow: f.workflow, Spends: connector.NewSpendLedger()}, backend: backend, tokenPolicy: tc.policy}
 			if err := s.Initialize(t.Context()); err != nil {
 				t.Fatal(err)
 			}

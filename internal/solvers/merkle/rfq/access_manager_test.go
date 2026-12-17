@@ -57,7 +57,7 @@ func TestConnectorAccessManagerRoute(t *testing.T) {
 			reader := &accessManagerReader{Chain: f.reader, immediate: tc.immediate, delay: tc.delay}
 			f.workflow.Chain = reader
 			order, selected, backend := connectorExecutionAward(f.workflow.Filler)
-			built, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend, nil)
+			built, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend)
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) || f.reader.OuterCalls != 0 {
 					t.Fatalf("unauthorized route reached simulation: %v", err)
@@ -107,7 +107,7 @@ func TestConnectorAccessManagerRoute(t *testing.T) {
 				t.Fatal("manager route did not publish cached quote identities")
 			}
 			reader.immediate = false
-			if _, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend, nil); err == nil {
+			if _, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend); err == nil {
 				t.Fatal("revoked manager grant accepted")
 			}
 		})
@@ -122,7 +122,7 @@ func TestConnectorAccessManagerKeepsFullFillAdmission(t *testing.T) {
 			f.workflow.Chain = &accessManagerReader{Chain: f.reader, immediate: true}
 			f.reader.OuterErr = errors.New("Reactor output shortfall")
 			order, selected, backend := connectorExecutionAward(f.workflow.Filler)
-			built, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend, nil)
+			built, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend)
 			if err == nil || len(built.Calldata) != 0 || f.reader.OuterCalls != 1 {
 				t.Fatalf("invalid manager fill admitted: outerCalls=%d err=%v", f.reader.OuterCalls, err)
 			}

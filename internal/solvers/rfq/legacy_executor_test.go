@@ -32,6 +32,34 @@ func TestNativeFillAgainstDeployedLegacyExecutor(t *testing.T) {
 	}
 	target := common.HexToAddress(fixture.Address)
 	reactor := common.HexToAddress("0xC323B898d7E4105E3980082B74CC5D4602996B10")
+	checkNativeCallback(t, target, reactor, common.FromHex(fixture.RuntimeCode), false)
+}
+
+// The Merkle fixture vendors the canonical generic-call Executor creation code.
+func TestNativeFillAgainstGenericExecutor(t *testing.T) {
+	raw, err := os.ReadFile("../merkle/rfq/testdata/outer-fill/artifacts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Contracts map[string]struct {
+			Bytecode string `json:"bytecode"`
+		} `json:"contracts"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	reactor := common.HexToAddress("0xface")
+	initCode := append(common.FromHex(fixture.Contracts["Executor"].Bytecode), executorBinding.PackConstructor(reactor)...)
+	code, target, _, err := runtime.Create(initCode, nil)
+	if err != nil || len(code) == 0 {
+		t.Fatalf("create generic Executor: %v", err)
+	}
+	checkNativeCallback(t, target, reactor, code, true)
+}
+
+func checkNativeCallback(t *testing.T, target, reactor common.Address, code []byte, explicit bool) {
+	t.Helper()
 	for _, tc := range []struct {
 		name               string
 		direct, discounted bool
@@ -50,13 +78,7 @@ func TestNativeFillAgainstDeployedLegacyExecutor(t *testing.T) {
 			if tc.discounted {
 				discounted = []executor.IReactorDiscountSwapInput{{Adapter: discountAdapter, Recipient: target, AmountIn: new(big.Int), DiscountSwap: executor.ILiquidLaneAdapterDiscountSwap{Discount: executor.ILiquidLaneAdapterDiscount{Discount: new(big.Int), Nonce: new(big.Int), Deadline: new(big.Int)}, ProtocolDeadline: new(big.Int)}}}
 			}
-			// Only this historical fixture uses the empty callback. The current solver
-			// rejects this implementation at startup, before attempting either fill.
-			empty, err := executorCallsArgs.Pack([]executorCall{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			packed, err := executor.NewExecutor().TryPackFill(order, nil, swaps, discounted, empty)
+			packed, err := encodeFill(order, nil, swaps, discounted, explicit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -74,18 +96,14 @@ func TestNativeFillAgainstDeployedLegacyExecutor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			db.SetCode(target, common.FromHex(fixture.RuntimeCode), tracing.CodeChangeUnspecified)
-			probe := executor.NewExecutor().PackFillWithPermit(order, nil, nil, nil, nil, 0, [32]byte{}, [32]byte{})
-			if out, _, err := runtime.Call(target, probe, &runtime.Config{State: db, GasLimit: 1000000}); err == nil || len(out) != 0 {
-				t.Fatalf("legacy fillWithPermit must revert with no NotCaller selector, got %x, err %v", out, err)
-			}
+			db.SetCode(target, code, tracing.CodeChangeUnspecified)
 			// Accept one call, record it, and revert on a second call. Returning uint256
 			// zero satisfies both adapter swap overloads without moving any real funds.
 			oneShot := common.FromHex("0x5f54156009575f5ffd5b60015f555f5f5260205ff3")
 			db.SetCode(directAdapter, oneShot, tracing.CodeChangeUnspecified)
 			db.SetCode(discountAdapter, oneShot, tracing.CodeChangeUnspecified)
 			if _, _, err := runtime.Call(target, callback, &runtime.Config{State: db, Origin: reactor, GasLimit: 1000000}); err != nil {
-				t.Fatalf("legacy callback reverted: %v", err)
+				t.Fatalf("Executor callback reverted: %v", err)
 			}
 			for i, enabled := range []bool{tc.direct, tc.discounted} {
 				address := []common.Address{directAdapter, discountAdapter}[i]
@@ -101,8 +119,12 @@ func TestNativeFillAgainstDeployedLegacyExecutor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if calls := *abi.ConvertType(decoded[0], new([]executorCall)).(*[]executorCall); len(calls) != 0 {
-				t.Fatal("legacy callback received duplicate explicit swaps")
+			wantCalls := 0
+			if explicit {
+				wantCalls = len(swaps) + len(discounted)
+			}
+			if calls := *abi.ConvertType(decoded[0], new([]executorCall)).(*[]executorCall); len(calls) != wantCalls {
+				t.Fatalf("got %d explicit swap calls, want %d", len(calls), wantCalls)
 			}
 		})
 	}

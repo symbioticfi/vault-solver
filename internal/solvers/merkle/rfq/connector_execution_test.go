@@ -41,7 +41,7 @@ func TestConnectorBuildSimulatesCompleteAwardedOrder(t *testing.T) {
 	}
 	order, selected, backend := connectorExecutionAward(w.Filler)
 	backend.discount = resolved
-	built, err := buildFill(t.Context(), w, order, []byte{0x91, 0x92}, []filler.Leg{{Source: selected}}, backend, nil)
+	built, err := buildFill(t.Context(), w, order, []byte{0x91, 0x92}, []filler.Leg{{Source: selected}}, backend)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestConnectorBuildRejectsIncompatibleSignaturePermission(t *testing.T) {
 	fixture := connectorExecutionFixture(t, connectortest.DiscountFixture())
 	order, selected, backend := connectorExecutionAward(fixture.workflow.Filler)
 	backend.discount.SignerSignature = "0x" + strings.Repeat("ab", 130)
-	built, err := buildFill(t.Context(), fixture.workflow, order, []byte{0x91, 0x92}, []filler.Leg{{Source: selected}}, backend, nil)
+	built, err := buildFill(t.Context(), fixture.workflow, order, []byte{0x91, 0x92}, []filler.Leg{{Source: selected}}, backend)
 	calldata := built.Calldata
 	if err == nil || !strings.Contains(err.Error(), "changes calldata length") {
 		t.Fatalf("error = %v, want committed calldata length rejection", err)
@@ -151,7 +151,7 @@ func TestConnectorBuildRejectsUnauthorizedOrUnsettledExecution(t *testing.T) {
 			tc.mutate(w, chain)
 			order, selected, backend := connectorExecutionAward(w.Filler)
 			backend.discount = resolved
-			built, err := buildFill(t.Context(), w, order, []byte{0x91, 0x92}, []filler.Leg{{Source: selected}}, backend, nil)
+			built, err := buildFill(t.Context(), w, order, []byte{0x91, 0x92}, []filler.Leg{{Source: selected}}, backend)
 			calldata := built.Calldata
 			if err == nil || !strings.Contains(strings.ToLower(err.Error()), tc.want) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
@@ -177,7 +177,7 @@ func TestConnectorBuildUsesHostAndBlockGasBudgets(t *testing.T) {
 			fixture.workflow.MaxGas = tc.maxGas
 			fixture.reader.Header.GasLimit = tc.blockGas
 			order, selected, backend := connectorExecutionAward(fixture.workflow.Filler)
-			if _, err := buildFill(t.Context(), fixture.workflow, order, []byte{0x91, 0x92}, []filler.Leg{{Source: selected}}, backend, nil); err != nil {
+			if _, err := buildFill(t.Context(), fixture.workflow, order, []byte{0x91, 0x92}, []filler.Leg{{Source: selected}}, backend); err != nil {
 				t.Fatal(err)
 			}
 			if fixture.reader.OuterCalls != 1 || fixture.reader.OuterGas != tc.wantGas {
@@ -235,7 +235,7 @@ func TestConnectorBuildRequiresSelectedRoute(t *testing.T) {
 			} else {
 				selected.Venue = common.Address{}
 			}
-			_, err := buildFill(t.Context(), fixture.workflow, order, nil, []filler.Leg{{Source: selected}}, backend, nil)
+			_, err := buildFill(t.Context(), fixture.workflow, order, nil, []filler.Leg{{Source: selected}}, backend)
 			if err == nil || fixture.reader.OuterCalls != 0 {
 				t.Fatalf("missing %s did not fail closed: %v", field, err)
 			}
@@ -249,7 +249,7 @@ func TestConnectorBuildAcceptsHeadAdvanceBetweenDiscoveryStages(t *testing.T) {
 	f.workflow.Chain = reader
 	f.workflow.Source = advancedPermissions{f.workflow.Source}
 	order, selected, backend := connectorExecutionAward(f.workflow.Filler)
-	if built, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend, nil); err != nil || len(built.Calldata) == 0 {
+	if built, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend); err != nil || len(built.Calldata) == 0 {
 		t.Fatalf("ordinary head advance rejected: %v", err)
 	}
 	if reader.connectorReads != 4 || reader.simulationBlock != 8 || f.reader.OuterCalls != 1 {

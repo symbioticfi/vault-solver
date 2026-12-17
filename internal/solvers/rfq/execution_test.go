@@ -1,6 +1,7 @@
 package rfq
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/big"
@@ -19,7 +20,6 @@ import (
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/observability/metricstest"
-	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/txmanager"
 )
@@ -150,7 +150,6 @@ func i64Ptr(i int64) *int64   { return &i }
 func newExec(t *testing.T, st *store, be orderBackend, txm txSender) *executionService {
 	t.Helper()
 	return &executionService{
-		permits: permittest.Ordinary{},
 		chainID: 1, executor: common.HexToAddress("0x0000000000000000000000000000000000000010"),
 		orderLimit: 20, backend: be, store: st, txm: txm, discountsEnabled: true,
 		maxNonceRetries: defaultMaxNonceRetries, pollInterval: defaultPollInterval,
@@ -247,6 +246,17 @@ func fillFixtures(t *testing.T) (*store, *fakeBackend) {
 	return st, be
 }
 
+func TestExecution_RejectsWrongOrderID(t *testing.T) {
+	st, be := fillFixtures(t)
+	be.executable.OrderID = "o2"
+	txm := &fakeTxm{result: confirmedTxResult()}
+	e := newExec(t, st, be, txm)
+	syncCycle(t.Context(), e)
+	if txm.calls != 0 {
+		t.Fatal("submitted a different order than the requested award")
+	}
+}
+
 func TestExecution_DirectFillHappyPath(t *testing.T) {
 	st, be := fillFixtures(t)
 	txm := &fakeTxm{result: confirmedTxResult()}
@@ -263,6 +273,20 @@ func TestExecution_DirectFillHappyPath(t *testing.T) {
 	}
 	if want := time.Unix(4_102_444_800, 0); !txm.lastReq.Deadline.Equal(want) {
 		t.Fatalf("fill Deadline = %v, want order deadline %v", txm.lastReq.Deadline, want)
+	}
+}
+
+func TestExecution_ExplicitSwapCalls(t *testing.T) {
+	cfg, err := parseCfg(t, minimalConfig+oneAdapter+"explicitSwapCalls: true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, e := buildServices(cfg, 1, newStore(time.Now), nil, nil, nil, nil, logr.Discard())
+	exec := &executable{signature: []byte{0xab, 0xcd}}
+	data, _, ok := e.buildFillCalldata(t.Context(), "o1", exec, sampleOrder(), baseFillPlan(), time.Now())
+	want, err := encodeFill(sampleOrder(), exec.signature, directSwaps(baseFillPlan(), tIn, cfg.Executor), nil, true)
+	if !ok || err != nil || !bytes.Equal(data, want) {
+		t.Fatalf("fill did not use explicit swap calls: %v", err)
 	}
 }
 
@@ -867,7 +891,6 @@ func TestExecutionRetriesAbandonedFillAfterPollInterval(t *testing.T) {
 			_, e := buildServices(cfg, 1, st, nil, txm, nil,
 				fixedFillStrategy{plan: baseFillPlan()}, logr.Discard())
 			e.backend = be
-			e.permits = permittest.Ordinary{}
 			e.vaults = []recoveryVault{{Adapter: vlt}}
 			e.reader = &fakeRecoveryReader{
 				chainTime: time.Unix(0, 0),
