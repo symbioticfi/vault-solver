@@ -19,8 +19,10 @@ var _ MappedNullable = &OrderPermitResponse{}
 
 // OrderPermitResponse struct for OrderPermitResponse
 type OrderPermitResponse struct {
-	// ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline.
-	PermitSignature      NullableString `json:"permitSignature" validate:"nullableRegexp=^0x[a-fA-F0-9]{128}1[bBcC]$"`
+	// Exact Reactor permit for the order amount and deadline. EOAs use canonical ERC-2612 signatures (r, s, v=27/28). Compatible tokens also accept ERC-1271 wallet signatures up to 8192 bytes, including 0x for onchain approval.
+	PermitSignature NullableString `json:"permitSignature" validate:"nullableRegexp=^0x(?:[a-fA-F0-9]{2})*$"`
+	// Present for ERC-1271 permits. Forward the exact bytes, including 0x. Otherwise a non-null signature uses v, r, s.
+	PermitEncoding       *string `json:"permitEncoding,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -70,6 +72,38 @@ func (o *OrderPermitResponse) SetPermitSignature(v string) {
 	o.PermitSignature.Set(&v)
 }
 
+// GetPermitEncoding returns the PermitEncoding field value if set, zero value otherwise.
+func (o *OrderPermitResponse) GetPermitEncoding() string {
+	if o == nil || IsNil(o.PermitEncoding) {
+		var ret string
+		return ret
+	}
+	return *o.PermitEncoding
+}
+
+// GetPermitEncodingOk returns a tuple with the PermitEncoding field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *OrderPermitResponse) GetPermitEncodingOk() (*string, bool) {
+	if o == nil || IsNil(o.PermitEncoding) {
+		return nil, false
+	}
+	return o.PermitEncoding, true
+}
+
+// HasPermitEncoding returns a boolean if a field has been set.
+func (o *OrderPermitResponse) HasPermitEncoding() bool {
+	if o != nil && !IsNil(o.PermitEncoding) {
+		return true
+	}
+
+	return false
+}
+
+// SetPermitEncoding gets a reference to the given string and assigns it to the PermitEncoding field.
+func (o *OrderPermitResponse) SetPermitEncoding(v string) {
+	o.PermitEncoding = &v
+}
+
 func (o OrderPermitResponse) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -81,6 +115,9 @@ func (o OrderPermitResponse) MarshalJSON() ([]byte, error) {
 func (o OrderPermitResponse) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["permitSignature"] = o.PermitSignature.Get()
+	if !IsNil(o.PermitEncoding) {
+		toSerialize["permitEncoding"] = o.PermitEncoding
+	}
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -108,6 +145,7 @@ func (o *OrderPermitResponse) UnmarshalJSON(data []byte) (err error) {
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "permitSignature")
+		delete(additionalProperties, "permitEncoding")
 		o.AdditionalProperties = additionalProperties
 	}
 

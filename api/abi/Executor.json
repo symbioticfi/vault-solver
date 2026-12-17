@@ -766,6 +766,247 @@
   },
   {
     "type": "function",
+    "name": "fillWithPermitBytes",
+    "inputs": [
+      {
+        "name": "order",
+        "type": "tuple",
+        "internalType": "struct IReactor.Order",
+        "components": [
+          {
+            "name": "request",
+            "type": "tuple",
+            "internalType": "struct IReactor.Request",
+            "components": [
+              {
+                "name": "tokenIn",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "amountIn",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "outputs",
+                "type": "tuple[]",
+                "internalType": "struct IReactor.Output[]",
+                "components": [
+                  {
+                    "name": "token",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
+                    "name": "amount",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "recipient",
+                    "type": "address",
+                    "internalType": "address"
+                  }
+                ]
+              },
+              {
+                "name": "deadline",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "nonce",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "protocol",
+                "type": "address",
+                "internalType": "address"
+              }
+            ]
+          },
+          {
+            "name": "swapperSignature",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "swapper",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "filler",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "outputs",
+            "type": "tuple[]",
+            "internalType": "struct IReactor.Output[]",
+            "components": [
+              {
+                "name": "token",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "amount",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "recipient",
+                "type": "address",
+                "internalType": "address"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "protocolSignature",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "swapInputs",
+        "type": "tuple[]",
+        "internalType": "struct IReactor.SwapInput[]",
+        "components": [
+          {
+            "name": "adapter",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "swap",
+            "type": "tuple",
+            "internalType": "struct ILiquidLaneAdapter.Swap",
+            "components": [
+              {
+                "name": "recipient",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "tokenIn",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "amountIn",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "amountOut",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "discountSwapInputs",
+        "type": "tuple[]",
+        "internalType": "struct IReactor.DiscountSwapInput[]",
+        "components": [
+          {
+            "name": "adapter",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "discountSwap",
+            "type": "tuple",
+            "internalType": "struct ILiquidLaneAdapter.DiscountSwap",
+            "components": [
+              {
+                "name": "discount",
+                "type": "tuple",
+                "internalType": "struct ILiquidLaneAdapter.Discount",
+                "components": [
+                  {
+                    "name": "tokenToRedeem",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
+                    "name": "discount",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "signer",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
+                    "name": "protocol",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
+                    "name": "nonce",
+                    "type": "uint256",
+                    "internalType": "uint256"
+                  },
+                  {
+                    "name": "deadline",
+                    "type": "uint48",
+                    "internalType": "uint48"
+                  }
+                ]
+              },
+              {
+                "name": "signerSignature",
+                "type": "bytes",
+                "internalType": "bytes"
+              },
+              {
+                "name": "protocolDeadline",
+                "type": "uint48",
+                "internalType": "uint48"
+              }
+            ]
+          },
+          {
+            "name": "protocolSignature",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "recipient",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "amountIn",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      },
+      {
+        "name": "executorData",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "permitSignature",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "initialize",
     "inputs": [
       {

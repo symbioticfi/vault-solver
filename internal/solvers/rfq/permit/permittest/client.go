@@ -30,8 +30,9 @@ func (keeper) Address() common.Address { return common.HexToAddress("0x551") }
 func (k keeper) Multicall(_ context.Context, calls []chain.Call) ([]chain.CallResult, error) {
 	results := make([]chain.CallResult, len(calls))
 	results[0].ReturnData = executor.ExecutorNotCallerErrorID().Bytes()[:4]
-	results[1] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(k.reactor.Bytes(), 32)}
-	results[2] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(k.Address().Bytes(), 32)}
+	results[1].ReturnData = executor.ExecutorNotCallerErrorID().Bytes()[:4]
+	results[2] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(k.reactor.Bytes(), 32)}
+	results[3] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(k.Address().Bytes(), 32)}
 	return results, nil
 }
 

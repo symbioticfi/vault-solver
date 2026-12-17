@@ -315,7 +315,7 @@
         "tags": [
           "RFQ"
         ],
-        "description": "Returns the ERC-2612 signature or null for an open, unexpired order assigned to the given filler. Returns 404 for missing, expired, closed or unassigned orders.",
+        "description": "Returns the token permit signature or null for an open, unexpired order assigned to the given filler. Returns 404 for missing, expired, closed or unassigned orders.",
         "parameters": [
           {
             "name": "orderId",
@@ -846,12 +846,20 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^0x[a-fA-F0-9]{128}1[bBcC]$",
-                "description": "ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline."
+                "maxLength": 16386,
+                "pattern": "^0x(?:[a-fA-F0-9]{2})*$",
+                "description": "Exact Reactor permit for the order amount and deadline. EOAs use canonical ERC-2612 signatures (r, s, v=27/28). Compatible tokens also accept ERC-1271 wallet signatures up to 8192 bytes, including 0x for onchain approval."
               },
               {
                 "type": "null"
               }
+            ]
+          },
+          "permitEncoding": {
+            "description": "Present for ERC-1271 permits. Forward the exact bytes, including 0x. Otherwise a non-null signature uses v, r, s.",
+            "type": "string",
+            "enum": [
+              "bytes"
             ]
           }
         },

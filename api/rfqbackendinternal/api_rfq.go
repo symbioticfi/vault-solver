@@ -356,7 +356,7 @@ func (r ApiApiInternalV1OrdersOrderIdPermitGetRequest) Execute() (*OrderPermitRe
 /*
 ApiInternalV1OrdersOrderIdPermitGet Method for ApiInternalV1OrdersOrderIdPermitGet
 
-Returns the ERC-2612 signature or null for an open, unexpired order assigned to the given filler. Returns 404 for missing, expired, closed or unassigned orders.
+Returns the token permit signature or null for an open, unexpired order assigned to the given filler. Returns 404 for missing, expired, closed or unassigned orders.
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param orderId

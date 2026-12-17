@@ -24,14 +24,17 @@ push path; orders are found exclusively by polling the backend.
   sends it; `Reactor` validates and funds the input arrays, then calls `Executor.execute()`.
   Native fills include an explicit adapter callback for each direct and
   discounted funding input. Merkle fills include explicit recipe calls.
-- **ERC-2612** — `internal/solvers/rfq/permit` handles native and Merkle orders.
+- **Token permits** — `internal/solvers/rfq/permit` handles native and Merkle orders.
   At startup each filling instance expects `NotCaller()` from an unprivileged
-  Multicall3 simulation of `fillWithPermit`, verifies the immutable `REACTOR()`
+  Multicall3 call to each of `fillWithPermit` and `fillWithPermitBytes`, verifies the immutable `REACTOR()`
   spender and checks the first 256 Executor callers for the keeper. These checks
   reject legacy Executors that would run explicit callback swaps twice.
   Each fill attempt makes a fresh `GET /api-internal/v1/orders/{orderId}/permit?filler=<executor>`.
-  An explicit `{"permitSignature":null}` selects ordinary `fill`. Otherwise
-  the solver requires a canonical 65-byte signature with v 27 or 28 and calls
+  An explicit `{"permitSignature":null}` selects ordinary `fill`.
+  With `permitEncoding: "bytes"` the solver forwards an opaque ERC-1271 signature
+  of up to 8192 bytes to `Executor.fillWithPermitBytes`. An empty `0x` represents
+  a wallet's onchain approval. Without that encoding a non-null signature
+  must contain 65 canonical bytes with v 27 or 28. The solver then calls
   `Executor.fillWithPermit` with the original five arguments followed by
   `v`, `r` and `s`. The Executor calls the input token's `permit` with
   the signed owner, amount and deadline, using its immutable Reactor as spender.

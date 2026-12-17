@@ -21,8 +21,8 @@ var _ MappedNullable = &CreateOrderRequest{}
 type CreateOrderRequest struct {
 	Quote     CreateOrderRequestQuote `json:"quote"`
 	Signature string                  `json:"signature" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	// ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline.
-	PermitSignature      *string `json:"permitSignature,omitempty" validate:"regexp=^0x[a-fA-F0-9]{128}1[bBcC]$"`
+	// Exact Reactor permit for the order amount and deadline. EOAs use canonical ERC-2612 signatures (r, s, v=27/28). Compatible tokens also accept ERC-1271 wallet signatures up to 8192 bytes, including 0x for onchain approval.
+	PermitSignature      *string `json:"permitSignature,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
 	AdditionalProperties map[string]interface{}
 }
 

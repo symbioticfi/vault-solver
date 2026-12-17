@@ -1,4 +1,4 @@
-// Package permit resolves and encodes exact ERC-2612 authorizations for native
+// Package permit resolves and encodes token authorizations for native
 // and Merkle RFQ fills. The Executor remains the only transaction target.
 package permit
 
@@ -87,8 +87,8 @@ func newAPI(backend string) *rfqbackendinternal.APIClient {
 	return rfqbackendinternal.NewAPIClient(cfg)
 }
 
-// Initialize checks the entrypoint, spender and keeper at one head. Multicall3
-// has no caller privileges, so an empty fillWithPermit must revert with NotCaller.
+// Initialize checks both permit entrypoints, spender and keeper at one head.
+// Multicall3 has no caller privileges, so both must revert with NotCaller.
 // Legacy Executors revert without that error and would run native swaps twice.
 func (c *Client) Initialize(ctx context.Context) error {
 	c.verified = false
@@ -96,12 +96,20 @@ func (c *Client) Initialize(ctx context.Context) error {
 	empty := executor.IReactorOrder{Request: executor.IReactorRequest{
 		AmountIn: new(big.Int), Nonce: new(big.Int), Deadline: new(big.Int),
 	}}
-	probe := executorBinding.PackFillWithPermit(empty, nil, nil, nil, nil, 0, [32]byte{}, [32]byte{})
-	calls := make([]chain.Call, 2+maxCallers)
-	calls[0] = chain.Call{Target: c.filler, Data: probe, AllowFailure: true}
-	calls[1] = chain.Call{Target: c.filler, Data: executorBinding.PackREACTOR(), AllowFailure: true}
+	probes := [...]struct {
+		name string
+		data []byte
+	}{
+		{"fillWithPermit", executorBinding.PackFillWithPermit(empty, nil, nil, nil, nil, 0, [32]byte{}, [32]byte{})},
+		{"fillWithPermitBytes", executorBinding.PackFillWithPermitBytes(empty, nil, nil, nil, nil, nil)},
+	}
+	calls := make([]chain.Call, 0, len(probes)+1+maxCallers)
+	for _, probe := range probes {
+		calls = append(calls, chain.Call{Target: c.filler, Data: probe.data, AllowFailure: true})
+	}
+	calls = append(calls, chain.Call{Target: c.filler, Data: executorBinding.PackREACTOR(), AllowFailure: true})
 	for i := range maxCallers {
-		calls[i+2] = chain.Call{Target: c.filler, Data: executorBinding.PackCallers(big.NewInt(int64(i))), AllowFailure: true}
+		calls = append(calls, chain.Call{Target: c.filler, Data: executorBinding.PackCallers(big.NewInt(int64(i))), AllowFailure: true})
 	}
 	results, err := c.chain.Multicall(ctx, calls)
 	if err != nil {
@@ -110,16 +118,19 @@ func (c *Client) Initialize(ctx context.Context) error {
 	if len(results) != len(calls) {
 		return errors.Errorf("probe executor: got %d results for %d checks", len(results), len(calls))
 	}
-	if results[0].Success {
-		return errors.New("executor accepted fillWithPermit from Multicall3")
+	for i, probe := range probes {
+		if results[i].Success {
+			return errors.Errorf("executor accepted %s from Multicall3", probe.name)
+		}
+		if !bytes.Equal(results[i].ReturnData, executor.ExecutorNotCallerErrorID().Bytes()[:4]) {
+			return errors.Errorf("executor %s expected NotCaller(), got %s", probe.name, decoder.Describe(results[i].ReturnData))
+		}
 	}
-	if !bytes.Equal(results[0].ReturnData, executor.ExecutorNotCallerErrorID().Bytes()[:4]) {
-		return errors.Errorf("executor fillWithPermit expected NotCaller(), got %s", decoder.Describe(results[0].ReturnData))
+	spender := results[len(probes)]
+	if !spender.Success {
+		return errors.Errorf("executor REACTOR reverted: %s", decoder.Describe(spender.ReturnData))
 	}
-	if !results[1].Success {
-		return errors.Errorf("executor REACTOR reverted: %s", decoder.Describe(results[1].ReturnData))
-	}
-	reactor, err := executorBinding.UnpackREACTOR(results[1].ReturnData)
+	reactor, err := executorBinding.UnpackREACTOR(spender.ReturnData)
 	if err != nil {
 		return errors.Errorf("decode executor REACTOR: %w", err)
 	}
@@ -129,7 +140,7 @@ func (c *Client) Initialize(ctx context.Context) error {
 	if c.configured != (common.Address{}) && reactor != c.configured {
 		return errors.Errorf("executor REACTOR %s differs from configured reactor %s", reactor.Hex(), c.configured.Hex())
 	}
-	for i, result := range results[2:] {
+	for i, result := range results[len(probes)+1:] {
 		if !result.Success {
 			return errors.Errorf("keeper %s is not authorized: executor callers(%d) reverted: %s", c.caller.Hex(), i, decoder.Describe(result.ReturnData))
 		}
@@ -149,6 +160,8 @@ func (c *Client) Initialize(ctx context.Context) error {
 type Authorization struct {
 	v    uint8
 	r, s [32]byte
+	// A non-nil pointer selects the bytes overload, even for an empty approval.
+	contractSignature *[]byte
 }
 
 // Resolve accepts only an explicit null as an ordinary approval. Do not include
@@ -176,6 +189,24 @@ func (c *Client) Resolve(ctx context.Context, orderID string) (*Authorization, e
 	signature, present := result.GetPermitSignatureOk()
 	if !present {
 		return nil, errors.New("permit response is missing permitSignature")
+	}
+	if encoding, ok := result.GetPermitEncodingOk(); ok {
+		if *encoding != "bytes" {
+			return nil, errors.New("unsupported permitEncoding")
+		}
+		if signature == nil {
+			return nil, errors.New("bytes permit requires a non-null permitSignature")
+		}
+		// Keep the backend's bound on the opaque ERC-1271 payload before decoding.
+		const maxPermitBytes = 8192
+		if !strings.HasPrefix(*signature, "0x") || len(*signature) > 2+2*maxPermitBytes {
+			return nil, errors.New("bytes permitSignature must start with 0x and contain at most 8192 bytes")
+		}
+		sig, err := hexutil.Decode(*signature)
+		if err != nil {
+			return nil, errors.New("invalid bytes permitSignature hex")
+		}
+		return &Authorization{contractSignature: &sig}, nil
 	}
 	if signature == nil {
 		return nil, nil
@@ -205,6 +236,9 @@ func parseSignature(signature string) (*Authorization, error) {
 func (a *Authorization) PackFill(order executor.IReactorOrder, protocolSig []byte, swaps []executor.IReactorSwapInput, discounts []executor.IReactorDiscountSwapInput, data []byte) ([]byte, error) {
 	if a == nil {
 		return executorBinding.TryPackFill(order, protocolSig, swaps, discounts, data)
+	}
+	if a.contractSignature != nil {
+		return executorBinding.TryPackFillWithPermitBytes(order, protocolSig, swaps, discounts, data, *a.contractSignature)
 	}
 	return executorBinding.TryPackFillWithPermit(order, protocolSig, swaps, discounts, data, a.v, a.r, a.s)
 }

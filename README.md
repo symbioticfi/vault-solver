@@ -125,12 +125,12 @@ External mode also fails startup unless that executor has direct `owner`/`market
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,
 and underlying authorization error.
 
-**ERC-2612 fills.** Every native and Merkle filler requires an upgraded
+**Token permit fills.** Every native and Merkle filler requires an upgraded
 Executor and private access to the backend order permit endpoint. Before
 upgrading or rolling back, drain outstanding fills and stop every instance
 using the proxy. Deploy the backend endpoint and upgrade the Executor before
 starting the updated solver. Startup verifies the caller guard on
-`fillWithPermit`, the keeper allowlist and the on-chain `REACTOR()` address,
+`fillWithPermit` and `fillWithPermitBytes`, the keeper allowlist and the on-chain `REACTOR()` address,
 which must match `reactor` if configured. Quote-only processes skip these
 checks and never poll orders.
 
@@ -139,8 +139,11 @@ For each fill attempt, the solver requests the assigned order's
 ordinary `Executor.fill` path. An unavailable or malformed response stops
 the attempt.
 
-For a permit order the solver calls `Executor.fillWithPermit` with the usual
-fill arguments and the signature's `v`, `r` and `s`. The Executor authorizes the
+For an ERC-2612 order the solver calls `Executor.fillWithPermit` with the usual
+fill arguments and the signature's `v`, `r` and `s`. When the private endpoint
+returns `permitEncoding: "bytes"`, the solver passes the exact ERC-1271 signature
+to `Executor.fillWithPermitBytes`, including `0x` for a preapproved digest.
+The Executor authorizes the
 Reactor for the exact signed input amount immediately before the transfer.
 If someone already submitted the signature, the fill can proceed using the
 existing allowance. The signed filler, transaction target and recipe caller

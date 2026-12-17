@@ -61,6 +61,7 @@ func TestNativePermitFill(t *testing.T) {
 		{"missing field", 200, `{}`, 1, 0},
 		{"unavailable", 404, `{}`, 1, 0},
 		{"permit", 200, signed, 1, 1},
+		{"wallet", 200, `{"permitEncoding":"bytes","permitSignature":"0x` + strings.Repeat("ab", 130) + `"}`, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, be := fillFixtures(t)
@@ -103,15 +104,23 @@ func TestNativePermitFill(t *testing.T) {
 				}
 				return
 			}
-			selector := crypto.Keccak256([]byte("fillWithPermit" + strings.TrimSuffix(strings.TrimPrefix(fillSignature, "fill"), ")") + ",uint8,bytes32,bytes32)"))[:4]
+			method, suffix := "fillWithPermit", ",uint8,bytes32,bytes32)"
+			if tc.name == "wallet" {
+				method, suffix = "fillWithPermitBytes", ",bytes)"
+			}
+			selector := crypto.Keccak256([]byte(method + strings.TrimSuffix(strings.TrimPrefix(fillSignature, "fill"), ")") + suffix))[:4]
 			if len(req.Data) < 4 || !bytes.Equal(req.Data[:4], selector) {
 				t.Fatal("did not submit a typed permit fill")
 			}
-			args, err := executorABI.Methods["fillWithPermit"].Inputs.Unpack(req.Data[4:])
+			args, err := executorABI.Methods[method].Inputs.Unpack(req.Data[4:])
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(args) != 8 || args[5] != uint8(28) || args[6] != [32]byte(bytes.Repeat([]byte{0x11}, 32)) || args[7] != [32]byte(bytes.Repeat([]byte{0x22}, 32)) {
+			if tc.name == "wallet" {
+				if len(args) != 6 || !bytes.Equal(args[5].([]byte), bytes.Repeat([]byte{0xab}, 130)) {
+					t.Fatal("incorrect contract wallet permit")
+				}
+			} else if len(args) != 8 || args[5] != uint8(28) || args[6] != [32]byte(bytes.Repeat([]byte{0x11}, 32)) || args[7] != [32]byte(bytes.Repeat([]byte{0x22}, 32)) {
 				t.Fatal("permit signature mismatch")
 			}
 			got, err := executorABI.Methods["fill"].Inputs.Pack(args[:5]...)

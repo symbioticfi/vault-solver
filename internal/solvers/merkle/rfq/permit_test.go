@@ -18,6 +18,12 @@ import (
 )
 
 func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testing.T) {
+	t.Run("ecdsa", func(t *testing.T) { checkPermitAward(t, false) })
+	t.Run("contract wallet", func(t *testing.T) { checkPermitAward(t, true) })
+}
+
+func checkPermitAward(t *testing.T, wallet bool) {
+	t.Helper()
 	sender := &fillertest.Sender{}
 	s, backend, capacity := awardSolver(t, sender)
 	original := s.Workflow.Filler
@@ -28,6 +34,10 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 			t.Error("permit query did not use awarded executor")
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if wallet {
+			_, _ = w.Write([]byte(`{"permitEncoding":"bytes","permitSignature":"0x` + strings.Repeat("ff", 130) + `"}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1b"}`))
 	}))
 	defer endpoint.Close()
@@ -38,6 +48,10 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 	fixture := s.Workflow.Chain.(*connectortest.Chain)
 	method := executor.NewExecutor().GetABI().Methods["fillWithPermit"]
 	fixture.OuterSelector = [4]byte{0x07, 0xa3, 0xff, 0x9f} // fillWithPermit
+	if wallet {
+		method = executor.NewExecutor().GetABI().Methods["fillWithPermitBytes"]
+		fixture.OuterSelector = [4]byte{0x80, 0x7b, 0x9d, 0x8e}
+	}
 	intent, err := s.pollAwards(t.Context(), true)
 	if err != nil || intent == nil || lookups.Load() != 1 {
 		t.Fatalf("permit fill missing: %v, skipped %v", err, s.skipped)
@@ -52,7 +66,11 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(args) != 8 || args[5] != uint8(27) || args[6] != [32]byte(bytes.Repeat([]byte{0x11}, 32)) || args[7] != [32]byte(bytes.Repeat([]byte{0x22}, 32)) {
+	if wallet {
+		if len(args) != 6 || !bytes.Equal(args[5].([]byte), bytes.Repeat([]byte{0xff}, 130)) {
+			t.Fatal("incorrect contract wallet permit")
+		}
+	} else if len(args) != 8 || args[5] != uint8(27) || args[6] != [32]byte(bytes.Repeat([]byte{0x11}, 32)) || args[7] != [32]byte(bytes.Repeat([]byte{0x22}, 32)) {
 		t.Fatal("permit signature mismatch")
 	}
 	signed, err := orderTupleArgs.Pack(args[0])
