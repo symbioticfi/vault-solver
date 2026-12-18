@@ -49,18 +49,24 @@ func TestPermitReactorPinAndQuoteShape(t *testing.T) {
 
 func TestNativePermitFill(t *testing.T) {
 	reactor := common.HexToAddress("0x852")
-	signed := `{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1c"}`
+	signed := `{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1c","permitAmount":`
 	for _, tc := range []struct {
 		name           string
 		status         int
 		body           string
+		method         string
 		lookups, sends int
 	}{
-		{"ordinary", 200, `{"permitSignature":null}`, 1, 1},
-		{"mismatched ID", 200, signed, 0, 0},
-		{"missing field", 200, `{}`, 1, 0},
-		{"unavailable", 404, `{}`, 1, 0},
-		{"permit", 200, signed, 1, 1},
+		{"ordinary", 200, `{"permitSignature":null,"permitAmount":null}`, "fill", 1, 1},
+		{"mismatched ID", 200, signed + `"EXACT"}`, "", 0, 0},
+		{"missing field", 200, `{}`, "", 1, 0},
+		{"missing mode", 200, `{"permitSignature":null}`, "", 1, 0},
+		{"unpaired mode", 200, `{"permitSignature":null,"permitAmount":"FULL"}`, "", 1, 0},
+		{"unpaired signature", 200, signed + `null}`, "", 1, 0},
+		{"unsupported mode", 200, signed + `"OTHER"}`, "", 1, 0},
+		{"unavailable", 404, `{}`, "", 1, 0},
+		{"exact", 200, signed + `"EXACT"}`, "fillWithPermit", 1, 1},
+		{"full", 200, signed + `"FULL"}`, "fillWithFullPermit", 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, be := fillFixtures(t)
@@ -97,17 +103,17 @@ func TestNativePermitFill(t *testing.T) {
 			if req.To != e.executor {
 				t.Fatal("wrong outer target")
 			}
-			if tc.name == "ordinary" {
+			if tc.method == "fill" {
 				if !bytes.Equal(req.Data, ordinary) {
 					t.Fatal("ordinary upgraded fill changed")
 				}
 				return
 			}
-			selector := crypto.Keccak256([]byte("fillWithPermit" + strings.TrimSuffix(strings.TrimPrefix(fillSignature, "fill"), ")") + ",uint8,bytes32,bytes32)"))[:4]
+			selector := crypto.Keccak256([]byte(tc.method + strings.TrimSuffix(strings.TrimPrefix(fillSignature, "fill"), ")") + ",uint8,bytes32,bytes32)"))[:4]
 			if len(req.Data) < 4 || !bytes.Equal(req.Data[:4], selector) {
 				t.Fatal("did not submit a typed permit fill")
 			}
-			args, err := executorABI.Methods["fillWithPermit"].Inputs.Unpack(req.Data[4:])
+			args, err := executorABI.Methods[tc.method].Inputs.Unpack(req.Data[4:])
 			if err != nil {
 				t.Fatal(err)
 			}

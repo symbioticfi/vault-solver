@@ -26,15 +26,17 @@ push path; orders are found exclusively by polling the backend.
   discounted funding input. Merkle fills include explicit recipe calls.
 - **ERC-2612** — `internal/solvers/rfq/permit` handles native and Merkle orders.
   At startup each filling instance expects `NotCaller()` from an unprivileged
-  Multicall3 simulation of `fillWithPermit`, verifies the immutable `REACTOR()`
+  Multicall3 simulation of both `fillWithPermit` and `fillWithFullPermit`, verifies the immutable `REACTOR()`
   spender and checks the first 256 Executor callers for the keeper. These checks
   reject legacy Executors that would run explicit callback swaps twice.
   Each fill attempt makes a fresh `GET /api-internal/v1/orders/{orderId}/permit?filler=<executor>`.
-  An explicit `{"permitSignature":null}` selects ordinary `fill`. Otherwise
-  the solver requires a canonical 65-byte signature with v 27 or 28 and calls
-  `Executor.fillWithPermit` with the original five arguments followed by
-  `v`, `r` and `s`. The Executor calls the input token's `permit` with
-  the signed owner, amount and deadline, using its immutable Reactor as spender.
+  An explicit `{"permitSignature":null,"permitAmount":null}` selects ordinary `fill`.
+  Otherwise the solver requires a canonical 65-byte signature with v 27 or 28.
+  `permitAmount` selects `fillWithPermit` for `EXACT` (order input) or
+  `fillWithFullPermit` for `FULL` (maximum uint256). Both take the original five
+  arguments followed by `v`, `r` and `s`. The Executor derives the allowance,
+  uses its immutable Reactor as spender and submits the permit by the order deadline.
+  The deadline does not expire the resulting allowance.
   An already consumed permit can settle if the Reactor has sufficient allowance.
   Missing fields, invalid signatures or failed lookups block submission. The signature is absent from
   public orders, the order journal and diagnostics. See [rollout instructions](../README.md).

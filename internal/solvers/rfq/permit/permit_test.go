@@ -29,6 +29,10 @@ func TestInitializeRequiresPermitEntrypointSpenderAndKeeper(t *testing.T) {
 		{"legacy", "expected NotCaller"},
 		{"accepted", "accepted fillWithPermit"},
 		{"bad revert", "expected NotCaller"},
+		{"exact only", "fillWithFullPermit expected NotCaller"},
+		{"full accepted", "accepted fillWithFullPermit"},
+		{"bad full revert", "fillWithFullPermit expected NotCaller"},
+		{"short multicall", "results for"},
 		{"bad response", "decode executor REACTOR"},
 		{"rpc error", "probe executor"},
 		{"wrong spender", "differs from configured"},
@@ -38,14 +42,24 @@ func TestInitializeRequiresPermitEntrypointSpenderAndKeeper(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			mock := multicallFunc(func(_ context.Context, calls []chain.Call) ([]chain.CallResult, error) {
 				responses := make([]chain.CallResult, len(calls))
-				if len(calls) < 4 || !calls[0].AllowFailure || calls[0].Target != filler ||
-					!bytes.HasPrefix(calls[0].Data, []byte{0x07, 0xa3, 0xff, 0x9f}) {
-					t.Fatal("expected an unprivileged fillWithPermit probe")
+				if len(calls) != 259 {
+					t.Fatalf("expected two permit probes, Reactor and 256 callers, got %d checks", len(calls))
 				}
-				if _, err := executorBinding.GetABI().Methods["fillWithPermit"].Inputs.Unpack(calls[0].Data[4:]); err != nil {
-					t.Fatal(err)
+				for i, probe := range []struct {
+					method   string
+					selector []byte
+				}{
+					{"fillWithPermit", []byte{0x07, 0xa3, 0xff, 0x9f}},
+					{"fillWithFullPermit", []byte{0x99, 0x95, 0x0a, 0x04}},
+				} {
+					if !calls[i].AllowFailure || calls[i].Target != filler || !bytes.HasPrefix(calls[i].Data, probe.selector) {
+						t.Fatalf("expected an unprivileged %s probe", probe.method)
+					}
+					if _, err := executorBinding.GetABI().Methods[probe.method].Inputs.Unpack(calls[i].Data[4:]); err != nil {
+						t.Fatal(err)
+					}
+					responses[i].ReturnData = executor.ExecutorNotCallerErrorID().Bytes()[:4]
 				}
-				responses[0].ReturnData = executor.ExecutorNotCallerErrorID().Bytes()[:4]
 				checks := []struct {
 					data   []byte
 					answer common.Address
@@ -55,11 +69,11 @@ func TestInitializeRequiresPermitEntrypointSpenderAndKeeper(t *testing.T) {
 					{executorBinding.PackCallers(big.NewInt(1)), caller},
 				}
 				for i, expected := range checks {
-					call := calls[i+1]
+					call := calls[i+2]
 					if !call.AllowFailure || call.Target != filler || !bytes.Equal(call.Data, expected.data) {
-						t.Fatalf("wrong call %d", i+1)
+						t.Fatalf("wrong call %d", i+2)
 					}
-					responses[i+1] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(expected.answer.Bytes(), 32)}
+					responses[i+2] = chain.CallResult{Success: true, ReturnData: common.LeftPadBytes(expected.answer.Bytes(), 32)}
 				}
 				switch test.name {
 				case "legacy":
@@ -68,16 +82,24 @@ func TestInitializeRequiresPermitEntrypointSpenderAndKeeper(t *testing.T) {
 					responses[0].Success = true
 				case "bad revert":
 					responses[0].ReturnData = []byte{1}
-				case "bad response":
+				case "exact only":
+					responses[1] = chain.CallResult{}
+				case "full accepted":
+					responses[1].Success = true
+				case "bad full revert":
 					responses[1].ReturnData = []byte{1}
+				case "short multicall":
+					return responses[:2], nil
+				case "bad response":
+					responses[2].ReturnData = []byte{1}
 				case "rpc error":
 					return nil, context.DeadlineExceeded
 				case "wrong spender":
-					responses[1].ReturnData = common.LeftPadBytes(caller.Bytes(), 32)
+					responses[2].ReturnData = common.LeftPadBytes(caller.Bytes(), 32)
 				case "zero spender":
-					responses[1].ReturnData = make([]byte, 32)
+					responses[2].ReturnData = make([]byte, 32)
 				case "missing caller":
-					responses[3] = chain.CallResult{}
+					responses[4] = chain.CallResult{}
 				}
 				return responses, nil
 			})
@@ -114,6 +136,7 @@ func TestSignatureMustBeCanonical(t *testing.T) {
 
 func TestResolveRequiresPrivateSuccessfulResponse(t *testing.T) {
 	const id = "22222222-2222-4222-8222-222222222222"
+	signature := "0x" + strings.Repeat("01", 64) + "1b"
 	filler := common.HexToAddress("0x888")
 	for _, test := range []struct {
 		name   string
@@ -122,12 +145,21 @@ func TestResolveRequiresPrivateSuccessfulResponse(t *testing.T) {
 	}{
 		{"unknown order", 404, `{"message":"sensitive"}`},
 		{"server error", 500, `{"error":"sensitive"}`},
-		{"malformed", 200, `{"permitSignature":"sensitive"}`},
+		{"malformed", 200, `{"permitSignature":"sensitive","permitAmount":"FULL"}`},
 		{"empty", 200, `{}`},
-		{"missing value", 200, `{"permitSignature":""}`},
+		{"missing value", 200, `{"permitSignature":"","permitAmount":"EXACT"}`},
 		{"null response", 200, `null`},
-		{"redirect", 302, `{"permitSignature":null}`},
-		{"wrong type", 200, `{"permitSignature":{"sensitive":true}}`},
+		{"redirect", 302, `{"permitSignature":null,"permitAmount":null}`},
+		{"wrong type", 200, `{"permitSignature":{"sensitive":true},"permitAmount":"FULL"}`},
+		{"missing signature", 200, `{"permitAmount":null}`},
+		{"missing mode", 200, `{"permitSignature":null}`},
+		{"signed without mode", 200, `{"permitSignature":"` + signature + `"}`},
+		{"null signature", 200, `{"permitSignature":null,"permitAmount":"EXACT"}`},
+		{"null mode", 200, `{"permitSignature":"` + signature + `","permitAmount":null}`},
+		{"wrong mode type", 200, `{"permitSignature":"` + signature + `","permitAmount":1}`},
+		{"unknown mode", 200, `{"permitSignature":"` + signature + `","permitAmount":"sensitive"}`},
+		{"lowercase mode", 200, `{"permitSignature":"` + signature + `","permitAmount":"full"}`},
+		{"empty mode", 200, `{"permitSignature":"` + signature + `","permitAmount":""}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -141,7 +173,7 @@ func TestResolveRequiresPrivateSuccessfulResponse(t *testing.T) {
 			defer server.Close()
 			r := &Client{api: newAPI(server.URL), filler: filler, verified: true}
 			auth, err := r.Resolve(t.Context(), id)
-			if auth != nil || err == nil || strings.Contains(err.Error(), "sensitive") {
+			if auth != nil || err == nil || strings.Contains(err.Error(), "sensitive") || strings.Contains(err.Error(), signature) {
 				t.Fatal("unusable permit accepted or leaked")
 			}
 		})

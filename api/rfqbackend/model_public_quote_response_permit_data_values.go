@@ -21,7 +21,8 @@ var _ MappedNullable = &PublicQuoteResponsePermitDataValues{}
 type PublicQuoteResponsePermitDataValues struct {
 	Owner   string `json:"owner" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
 	Spender string `json:"spender" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
-	Value   string `json:"value" validate:"regexp=^\\d+$"`
+	// Order input for EXACT or the maximum uint256 for FULL, as a decimal string.
+	Value string `json:"value" validate:"regexp=^\\d+$"`
 	// Base-10 uint256 string from 0 through 115792089237316195423570985008687907853269984665640564039457584007913129639935; leading zeroes are accepted.
 	Nonce                string `json:"nonce" validate:"regexp=^\\d+$"`
 	Deadline             int64  `json:"deadline"`

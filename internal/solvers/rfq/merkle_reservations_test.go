@@ -353,13 +353,16 @@ func (s *merkleQuoteRPC) read(to common.Address, data []byte, block string) ([]b
 			return nil, err
 		}
 		calls := *abi.ConvertType(values[0], new([]multicall3.Multicall3Call3)).(*[]multicall3.Multicall3Call3)
-		if len(calls) < 3 || calls[0].Target != common.HexToAddress("0x10") || !bytes.HasPrefix(calls[0].CallData, executorABI.Methods["fillWithPermit"].ID) {
+		if len(calls) < 4 || calls[0].Target != common.HexToAddress("0x10") || calls[1].Target != calls[0].Target ||
+			!bytes.HasPrefix(calls[0].CallData, executorABI.Methods["fillWithPermit"].ID) ||
+			!bytes.HasPrefix(calls[1].CallData, executorABI.Methods["fillWithFullPermit"].ID) {
 			return nil, errors.New("unexpected latest-block Executor verification")
 		}
 		results := make([]multicall3.Multicall3Result, len(calls))
 		results[0].ReturnData = executor.ExecutorNotCallerErrorID().Bytes()[:4]
-		results[1] = multicall3.Multicall3Result{Success: true, ReturnData: common.LeftPadBytes([]byte{0x42}, 32)}
-		results[2] = multicall3.Multicall3Result{Success: true, ReturnData: common.LeftPadBytes(s.keeper.Bytes(), 32)}
+		results[1] = results[0]
+		results[2] = multicall3.Multicall3Result{Success: true, ReturnData: common.LeftPadBytes([]byte{0x42}, 32)}
+		results[3] = multicall3.Multicall3Result{Success: true, ReturnData: common.LeftPadBytes(s.keeper.Bytes(), 32)}
 		return method.Outputs.Pack(results)
 	}
 	if block != "0x7" {

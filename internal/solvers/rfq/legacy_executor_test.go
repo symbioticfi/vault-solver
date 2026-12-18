@@ -75,9 +75,13 @@ func TestNativeFillAgainstDeployedLegacyExecutor(t *testing.T) {
 				t.Fatal(err)
 			}
 			db.SetCode(target, common.FromHex(fixture.RuntimeCode), tracing.CodeChangeUnspecified)
-			probe := executor.NewExecutor().PackFillWithPermit(order, nil, nil, nil, nil, 0, [32]byte{}, [32]byte{})
-			if out, _, err := runtime.Call(target, probe, &runtime.Config{State: db, GasLimit: 1000000}); err == nil || len(out) != 0 {
-				t.Fatalf("legacy fillWithPermit must revert with no NotCaller selector, got %x, err %v", out, err)
+			for _, probe := range [][]byte{
+				executor.NewExecutor().PackFillWithPermit(order, nil, nil, nil, nil, 0, [32]byte{}, [32]byte{}),
+				executor.NewExecutor().PackFillWithFullPermit(order, nil, nil, nil, nil, 0, [32]byte{}, [32]byte{}),
+			} {
+				if out, _, err := runtime.Call(target, probe, &runtime.Config{State: db, GasLimit: 1000000}); err == nil || len(out) != 0 {
+					t.Fatalf("legacy permit method %x must revert with no NotCaller selector, got %x, err %v", probe[:4], out, err)
+				}
 			}
 			// Accept one call, record it, and revert on a second call. Returning uint256
 			// zero satisfies both adapter swap overloads without moving any real funds.

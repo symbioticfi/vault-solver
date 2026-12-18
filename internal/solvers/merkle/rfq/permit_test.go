@@ -18,6 +18,21 @@ import (
 )
 
 func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testing.T) {
+	for _, tc := range []struct {
+		amount, method string
+		selector       [4]byte
+	}{
+		{"EXACT", "fillWithPermit", [4]byte{0x07, 0xa3, 0xff, 0x9f}},
+		{"FULL", "fillWithFullPermit", [4]byte{0x99, 0x95, 0x0a, 0x04}},
+	} {
+		t.Run(tc.amount, func(t *testing.T) {
+			testPermitAward(t, tc.amount, tc.method, tc.selector)
+		})
+	}
+}
+
+func testPermitAward(t *testing.T, amount, methodName string, selector [4]byte) {
+	t.Helper()
 	sender := &fillertest.Sender{}
 	s, backend, capacity := awardSolver(t, sender)
 	original := s.Workflow.Filler
@@ -28,7 +43,7 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 			t.Error("permit query did not use awarded executor")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1b"}`))
+		_, _ = w.Write([]byte(`{"permitSignature":"0x` + strings.Repeat("11", 32) + strings.Repeat("22", 32) + `1b","permitAmount":"` + amount + `"}`))
 	}))
 	defer endpoint.Close()
 	s.permits = permittest.New(t, endpoint.URL, original, common.HexToAddress("0x852"))
@@ -36,8 +51,8 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 		t.Fatalf("reservation requested a permit: %v", err)
 	}
 	fixture := s.Workflow.Chain.(*connectortest.Chain)
-	method := executor.NewExecutor().GetABI().Methods["fillWithPermit"]
-	fixture.OuterSelector = [4]byte{0x07, 0xa3, 0xff, 0x9f} // fillWithPermit
+	method := executor.NewExecutor().GetABI().Methods[methodName]
+	fixture.OuterSelector = selector
 	intent, err := s.pollAwards(t.Context(), true)
 	if err != nil || intent == nil || lookups.Load() != 1 {
 		t.Fatalf("permit fill missing: %v, skipped %v", err, s.skipped)
@@ -46,7 +61,7 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 		t.Fatal("permit simulation changed the recipe identity or target")
 	}
 	if len(intent.Data) < 4 || !bytes.Equal(intent.Data[:4], fixture.OuterSelector[:]) {
-		t.Fatal("wrong fillWithPermit selector")
+		t.Fatalf("wrong %s selector", methodName)
 	}
 	args, err := method.Inputs.Unpack(intent.Data[4:])
 	if err != nil {
@@ -80,22 +95,31 @@ func TestPermitAwardSimulatesAndSubmitsExecutorWithOriginalRecipeCaller(t *testi
 
 func TestMerkleOrdinaryApprovalRequiresExplicitNull(t *testing.T) {
 	s, _, _ := awardSolver(t, &fillertest.Sender{})
+	invalid := []string{
+		`{}`,
+		`{"permitSignature":null}`,
+		`{"permitSignature":null,"permitAmount":"FULL"}`,
+		`{"permitSignature":"0x` + strings.Repeat("11", 64) + `1b","permitAmount":null}`,
+		`{"permitSignature":"0x` + strings.Repeat("11", 64) + `1b","permitAmount":"OTHER"}`,
+	}
 	var lookups atomic.Int32
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if lookups.Add(1) == 1 {
-			_, _ = w.Write([]byte(`{}`))
+		if i := int(lookups.Add(1)) - 1; i < len(invalid) {
+			_, _ = w.Write([]byte(invalid[i]))
 			return
 		}
-		_, _ = w.Write([]byte(`{"permitSignature":null}`))
+		_, _ = w.Write([]byte(`{"permitSignature":null,"permitAmount":null}`))
 	}))
 	defer endpoint.Close()
 	s.permits = permittest.New(t, endpoint.URL, s.Workflow.Filler, common.HexToAddress("0x852"))
-	if intent, err := s.pollAwards(t.Context(), true); err != nil || intent != nil || lookups.Load() != 1 {
-		t.Fatalf("malformed permit response reached fill: %v", err)
+	for i := range invalid {
+		if intent, err := s.pollAwards(t.Context(), true); err != nil || intent != nil || int(lookups.Load()) != i+1 {
+			t.Fatalf("malformed permit response %d reached fill: %v", i, err)
+		}
 	}
 	intent, err := s.pollAwards(t.Context(), true)
-	if err != nil || intent == nil || lookups.Load() != 2 || !bytes.HasPrefix(intent.Data, executorBinding.GetABI().Methods["fill"].ID) {
+	if err != nil || intent == nil || int(lookups.Load()) != len(invalid)+1 || !bytes.HasPrefix(intent.Data, executorBinding.GetABI().Methods["fill"].ID) {
 		t.Fatalf("ordinary fill missing: %v, skipped %v", err, s.skipped)
 	}
 }

@@ -27,7 +27,7 @@ type QuoteRequest struct {
 	Amount            string  `json:"amount" validate:"regexp=^\\d+$"`
 	Swapper           string  `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
 	RoutingPreference *string `json:"routingPreference,omitempty"`
-	// Accepted for compatibility with Uniswap. RFQ permits always cover the exact order input.
+	// ERC-2612 allowance for the Reactor. EXACT covers the order input. FULL (default) grants the maximum uint256 allowance. The order always spends only its input amount.
 	PermitAmount         *string                    `json:"permitAmount,omitempty"`
 	SolverIds            []string                   `json:"solverIds,omitempty"`
 	Outputs              []QuoteRequestOutputsInner `json:"outputs"`
@@ -51,6 +51,8 @@ func NewQuoteRequest(tokenInChainId int64, tokenOutChainId int64, tokenIn string
 	this.Swapper = swapper
 	var routingPreference string = "BEST_PRICE"
 	this.RoutingPreference = &routingPreference
+	var permitAmount string = "FULL"
+	this.PermitAmount = &permitAmount
 	this.Outputs = outputs
 	return &this
 }
@@ -62,6 +64,8 @@ func NewQuoteRequestWithDefaults() *QuoteRequest {
 	this := QuoteRequest{}
 	var routingPreference string = "BEST_PRICE"
 	this.RoutingPreference = &routingPreference
+	var permitAmount string = "FULL"
+	this.PermitAmount = &permitAmount
 	return &this
 }
 

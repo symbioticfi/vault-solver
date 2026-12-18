@@ -21,7 +21,7 @@ var _ MappedNullable = &CreateOrderRequest{}
 type CreateOrderRequest struct {
 	Quote     CreateOrderRequestQuote `json:"quote"`
 	Signature string                  `json:"signature" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	// ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline.
+	// ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the quoted permit value. The permit must be submitted by the order deadline. Any unused allowance can persist afterward.
 	PermitSignature      *string `json:"permitSignature,omitempty" validate:"regexp=^0x[a-fA-F0-9]{128}1[bBcC]$"`
 	AdditionalProperties map[string]interface{}
 }

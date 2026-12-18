@@ -19,8 +19,10 @@ var _ MappedNullable = &OrderPermitResponse{}
 
 // OrderPermitResponse struct for OrderPermitResponse
 type OrderPermitResponse struct {
-	// ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the exact input amount until the order deadline.
-	PermitSignature      NullableString `json:"permitSignature" validate:"nullableRegexp=^0x[a-fA-F0-9]{128}1[bBcC]$"`
+	// ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the quoted permit value. The permit must be submitted by the order deadline. Any unused allowance can persist afterward.
+	PermitSignature NullableString `json:"permitSignature" validate:"nullableRegexp=^0x[a-fA-F0-9]{128}1[bBcC]$"`
+	// EXACT for the order input, FULL for the maximum uint256, or null when permitSignature is null.
+	PermitAmount         NullableString `json:"permitAmount"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -30,9 +32,10 @@ type _OrderPermitResponse OrderPermitResponse
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewOrderPermitResponse(permitSignature NullableString) *OrderPermitResponse {
+func NewOrderPermitResponse(permitSignature NullableString, permitAmount NullableString) *OrderPermitResponse {
 	this := OrderPermitResponse{}
 	this.PermitSignature = permitSignature
+	this.PermitAmount = permitAmount
 	return &this
 }
 
@@ -70,6 +73,32 @@ func (o *OrderPermitResponse) SetPermitSignature(v string) {
 	o.PermitSignature.Set(&v)
 }
 
+// GetPermitAmount returns the PermitAmount field value
+// If the value is explicit nil, the zero value for string will be returned
+func (o *OrderPermitResponse) GetPermitAmount() string {
+	if o == nil || o.PermitAmount.Get() == nil {
+		var ret string
+		return ret
+	}
+
+	return *o.PermitAmount.Get()
+}
+
+// GetPermitAmountOk returns a tuple with the PermitAmount field value
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *OrderPermitResponse) GetPermitAmountOk() (*string, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.PermitAmount.Get(), o.PermitAmount.IsSet()
+}
+
+// SetPermitAmount sets field value
+func (o *OrderPermitResponse) SetPermitAmount(v string) {
+	o.PermitAmount.Set(&v)
+}
+
 func (o OrderPermitResponse) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -81,6 +110,7 @@ func (o OrderPermitResponse) MarshalJSON() ([]byte, error) {
 func (o OrderPermitResponse) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["permitSignature"] = o.PermitSignature.Get()
+	toSerialize["permitAmount"] = o.PermitAmount.Get()
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -108,6 +138,7 @@ func (o *OrderPermitResponse) UnmarshalJSON(data []byte) (err error) {
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "permitSignature")
+		delete(additionalProperties, "permitAmount")
 		o.AdditionalProperties = additionalProperties
 	}
 

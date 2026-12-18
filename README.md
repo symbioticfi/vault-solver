@@ -119,8 +119,7 @@ Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
 the available capacity. Strategy quote declines include their reason in the solver logs.
 Merkle mode uses the generic-call Executor and
-encodes its recipe calls explicitly. Keep each deployment on its matching mode;
-upgrading the solver does not require replacing native adapters or Executors.
+encodes its recipe calls explicitly. Keep each deployment on its matching mode.
 External mode also fails startup unless that executor has direct `owner`/`marketMaker`/`isFiller`
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,
 and underlying authorization error.
@@ -129,19 +128,18 @@ and underlying authorization error.
 Executor and private access to the backend order permit endpoint. Before
 upgrading or rolling back, drain outstanding fills and stop every instance
 using the proxy. Deploy the backend endpoint and upgrade the Executor before
-starting the updated solver. Startup verifies the caller guard on
-`fillWithPermit`, the keeper allowlist and the on-chain `REACTOR()` address,
-which must match `reactor` if configured. Quote-only processes skip these
-checks and never poll orders.
+starting the updated solver. Startup verifies the caller guards on
+`fillWithPermit` and `fillWithFullPermit`, the keeper allowlist and the on-chain
+`REACTOR()` address, which must match `reactor` if configured. Quote-only
+processes skip these checks and never poll orders.
 
-For each fill attempt, the solver requests the assigned order's
-`permitSignature` from the private endpoint. An explicit null selects the
-ordinary `Executor.fill` path. An unavailable or malformed response stops
-the attempt.
+Each fill attempt fetches `permitSignature` and `permitAmount` from the private
+endpoint. Two explicit nulls select `Executor.fill`. A signature with `EXACT`
+selects `fillWithPermit` for the order input. With `FULL`, `fillWithFullPermit`
+authorizes the Reactor for the maximum uint256 allowance. The order spends
+only its input amount. Missing, malformed or unpaired fields stop the attempt.
 
-For a permit order the solver calls `Executor.fillWithPermit` with the usual
-fill arguments and the signature's `v`, `r` and `s`. The Executor authorizes the
-Reactor for the exact signed input amount immediately before the transfer.
+Both permit methods take the usual fill arguments followed by `v`, `r` and `s`.
 If someone already submitted the signature, the fill can proceed using the
 existing allowance. The signed filler, transaction target and recipe caller
 all remain the Executor.
