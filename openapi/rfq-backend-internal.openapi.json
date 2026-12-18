@@ -309,6 +309,108 @@
           }
         }
       }
+    },
+    "/api-internal/v1/orders/{orderId}/permit": {
+      "get": {
+        "tags": [
+          "RFQ"
+        ],
+        "description": "Returns the ERC-2612 signature and allowance mode for an open, unexpired order assigned to the given filler. Both fields are null for an ordinary fill. Returns 404 for missing, expired, closed or unassigned orders.",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "filler",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[a-fA-F0-9]{40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPermitResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "headers": {
+              "X-Request-Id": {
+                "description": "HTTP attempt ID used by request logs. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Trace-Id": {
+                "description": "Trace ID when supplied by the gateway. Exposed through CORS.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -734,6 +836,43 @@
               }
             }
           }
+        ]
+      },
+      "OrderPermitResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "permitSignature": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^0x[a-fA-F0-9]{128}1[bBcC]$",
+                "description": "ERC-2612 signature (r, s, v=27/28) authorizing the Reactor for the quoted permit value. The permit must be submitted by the order deadline. Any unused allowance can persist afterward."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permitAmount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "FULL",
+                  "EXACT"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EXACT for the order input, FULL for the maximum uint256, or null when permitSignature is null."
+          }
+        },
+        "required": [
+          "permitSignature",
+          "permitAmount"
         ]
       }
     }

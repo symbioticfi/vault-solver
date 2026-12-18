@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit/permittest"
 
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -34,7 +35,7 @@ func TestMultipleExecutorsShareRouting(t *testing.T) {
 	workflow.Chain = reader
 	workflow.Source = multiRecipeSource{first.reader.RecipeExecutor: first.workflow.Source, second.reader.RecipeExecutor: second.workflow.Source}
 	_, _, backend := connectorExecutionAward(workflow.Filler)
-	s := &Solver{Engine: &filler.Engine{Routes: connector.NewRoutes(&workflow, []common.Address{first.reader.RecipeExecutor, second.reader.RecipeExecutor}), Workflow: &workflow}, backend: backend}
+	s := &Solver{Engine: &filler.Engine{Routes: connector.NewRoutes(&workflow, []common.Address{first.reader.RecipeExecutor, second.reader.RecipeExecutor}), Workflow: &workflow}, backend: backend, permits: permittest.Ordinary{}}
 	if err := s.Initialize(t.Context()); err != nil {
 		t.Fatalf("routes: %v", err)
 	}

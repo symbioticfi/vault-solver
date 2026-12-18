@@ -14,6 +14,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/parse"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	merklerfq "github.com/symbioticfi/vault-solver/internal/solvers/merkle/rfq"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/permit"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 )
 
@@ -24,7 +25,6 @@ type rawConfig struct {
 	ListenAddr             string             `yaml:"listenAddr"`
 	QuoteOnly              bool               `yaml:"quoteOnly"`
 	Executor               string             `yaml:"executor"`
-	ExplicitSwapCalls      bool               `yaml:"explicitSwapCalls"`
 	Reactor                string             `yaml:"reactor"`
 	LiquidityLens          string             `yaml:"liquidityLens"`
 	PollIntervalMs         int                `yaml:"pollIntervalMs"`
@@ -63,9 +63,7 @@ type Config struct {
 	// Executor is the Executor contract (the on-chain filler identity; the bot EOA must be an authorized
 	// caller — added to the Executor's callers allowlist via setCallers by its owner).
 	Executor common.Address
-	// ExplicitSwapCalls adds adapter calls for native Executors that only run executorData.
-	ExplicitSwapCalls bool
-	// Reactor is the RFQ Reactor (used at execution time); optional.
+	// Reactor optionally pins the Executor spender at startup.
 	Reactor common.Address
 	// LiquidityLens is the optional FrontendLiquidityLens address. When set, LiquidLane swappable headroom
 	// is read from the lens's cross-adapter deallocation-cascade estimate instead of each adapter's own
@@ -137,9 +135,6 @@ func parseConfig(node yaml.Node) (*Config, error) {
 	if len(raw.RecipeExecutors) > 0 && len(raw.Adapters) > 0 {
 		return nil, errors.New("adapters and recipeExecutors are mutually exclusive")
 	}
-	if raw.ExplicitSwapCalls && len(raw.RecipeExecutors) > 0 {
-		return nil, errors.New("explicitSwapCalls cannot be enabled with recipeExecutors")
-	}
 	if raw.BackendURL == "" {
 		return nil, errors.New("backendUrl is required")
 	}
@@ -166,7 +161,6 @@ func parseConfig(node yaml.Node) (*Config, error) {
 		BackendSharedSecretEnv: raw.BackendSharedSecretEnv,
 		ListenAddr:             parse.OrDefault(raw.ListenAddr, defaultListenAddr),
 		Executor:               executor,
-		ExplicitSwapCalls:      raw.ExplicitSwapCalls,
 		PollInterval:           defaultPollInterval,
 		QuoteTimeout:           defaultQuoteTimeout,
 		OrderLimit:             defaultOrderLimit,
@@ -193,10 +187,8 @@ func parseConfig(node yaml.Node) (*Config, error) {
 		}
 		cfg.MaxNonceRetries = *raw.MaxNonceRetries
 	}
-	if raw.Reactor != "" {
-		if cfg.Reactor, err = parse.Address(raw.Reactor, "reactor"); err != nil {
-			return nil, err
-		}
+	if cfg.Reactor, err = permit.ParseReactor(raw.Reactor, executor); err != nil {
+		return nil, err
 	}
 	if raw.LiquidityLens != "" {
 		if cfg.LiquidityLens, err = parse.NonZeroAddress(raw.LiquidityLens, "liquidityLens"); err != nil {
@@ -259,5 +251,5 @@ func (c *Config) restrictsToAdapters() bool {
 }
 
 func (c *Config) merkleConfig() merklerfq.Config {
-	return merklerfq.Config{BackendURL: c.BackendURL, Executor: c.Executor, RecipeExecutors: c.RecipeExecutors, Curator: c.Curator, QuoteOnly: c.QuoteOnly, TokenPolicy: c.TokenPolicy}
+	return merklerfq.Config{BackendURL: c.BackendURL, Executor: c.Executor, RecipeExecutors: c.RecipeExecutors, Curator: c.Curator, QuoteOnly: c.QuoteOnly, TokenPolicy: c.TokenPolicy, Reactor: c.Reactor}
 }

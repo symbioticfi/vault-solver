@@ -20,8 +20,9 @@ var _ MappedNullable = &PublicQuoteResponse{}
 
 // PublicQuoteResponse struct for PublicQuoteResponse
 type PublicQuoteResponse struct {
-	RequestId string `json:"requestId"`
-	Routing   string `json:"routing"`
+	RequestId  string                                `json:"requestId"`
+	Routing    string                                `json:"routing"`
+	PermitData NullablePublicQuoteResponsePermitData `json:"permitData"`
 	// Quote options sorted by best price. Permissioned assets return selectable per-solver options; other assets return one best quote. Sign the selected option's signatureData and submit its quote with the signature to POST /order.
 	Quotes []PublicQuoteResponseQuotesInner `json:"quotes"`
 }
@@ -32,10 +33,11 @@ type _PublicQuoteResponse PublicQuoteResponse
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewPublicQuoteResponse(requestId string, routing string, quotes []PublicQuoteResponseQuotesInner) *PublicQuoteResponse {
+func NewPublicQuoteResponse(requestId string, routing string, permitData NullablePublicQuoteResponsePermitData, quotes []PublicQuoteResponseQuotesInner) *PublicQuoteResponse {
 	this := PublicQuoteResponse{}
 	this.RequestId = requestId
 	this.Routing = routing
+	this.PermitData = permitData
 	this.Quotes = quotes
 	return &this
 }
@@ -96,6 +98,32 @@ func (o *PublicQuoteResponse) SetRouting(v string) {
 	o.Routing = v
 }
 
+// GetPermitData returns the PermitData field value
+// If the value is explicit nil, the zero value for PublicQuoteResponsePermitData will be returned
+func (o *PublicQuoteResponse) GetPermitData() PublicQuoteResponsePermitData {
+	if o == nil || o.PermitData.Get() == nil {
+		var ret PublicQuoteResponsePermitData
+		return ret
+	}
+
+	return *o.PermitData.Get()
+}
+
+// GetPermitDataOk returns a tuple with the PermitData field value
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *PublicQuoteResponse) GetPermitDataOk() (*PublicQuoteResponsePermitData, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.PermitData.Get(), o.PermitData.IsSet()
+}
+
+// SetPermitData sets field value
+func (o *PublicQuoteResponse) SetPermitData(v PublicQuoteResponsePermitData) {
+	o.PermitData.Set(&v)
+}
+
 // GetQuotes returns the Quotes field value
 func (o *PublicQuoteResponse) GetQuotes() []PublicQuoteResponseQuotesInner {
 	if o == nil {
@@ -132,6 +160,7 @@ func (o PublicQuoteResponse) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["requestId"] = o.RequestId
 	toSerialize["routing"] = o.Routing
+	toSerialize["permitData"] = o.PermitData.Get()
 	toSerialize["quotes"] = o.Quotes
 	return toSerialize, nil
 }

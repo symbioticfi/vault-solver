@@ -113,16 +113,36 @@ own adapters) or `internal` mode (Symbiotic-internal; adds the private discounts
 must be an authorized caller of the RFQ `Executor` (its `setCallers` allowlist, granted by the owner).
 `backendSharedSecretEnv` names the environment variable used to verify the `x-rfq-shared-secret`
 header on `POST /quote`. Set it to `"internal"` when the quote port is restricted by private network policy.
-Native mode defaults to an Executor that executes its swap arrays automatically.
-For a generic Executor that only runs calls in `executorData`, set `explicitSwapCalls: true`.
-Enabling this on an automatic Executor would run each swap twice. Merkle mode
-already encodes recipe calls and rejects this option.
+Native fills include one explicit adapter callback per swap, including orders
+using existing allowances.
 Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
 the available capacity. Strategy quote declines include their reason in the solver logs.
+Merkle mode uses the generic-call Executor and
+encodes its recipe calls explicitly. Keep each deployment on its matching mode.
 External mode also fails startup unless that executor has direct `owner`/`marketMaker`/`isFiller`
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,
 and underlying authorization error.
+
+**ERC-2612 fills.** Every native and Merkle filler requires an upgraded
+Executor and private access to the backend order permit endpoint. Before
+upgrading or rolling back, drain outstanding fills and stop every instance
+using the proxy. Deploy the backend endpoint and upgrade the Executor before
+starting the updated solver. Startup verifies the caller guards on
+`fillWithPermit` and `fillWithFullPermit`, the keeper allowlist and the on-chain
+`REACTOR()` address, which must match `reactor` if configured. Quote-only
+processes skip these checks and never poll orders.
+
+Each fill attempt fetches `permitSignature` and `permitAmount` from the private
+endpoint. Two explicit nulls select `Executor.fill`. A signature with `EXACT`
+selects `fillWithPermit` for the order input. With `FULL`, `fillWithFullPermit`
+authorizes the Reactor for the maximum uint256 allowance. The order spends
+only its input amount. Missing, malformed or unpaired fields stop the attempt.
+
+Both permit methods take the usual fill arguments followed by `v`, `r` and `s`.
+If someone already submitted the signature, the fill can proceed using the
+existing allowance. The signed filler, transaction target and recipe caller
+all remain the Executor.
 
 Configure `rfq-filler` with the existing `adapters` list for native
 pricing and fills, or with `recipeExecutors` for Merkle connector pricing and fills.
