@@ -116,7 +116,7 @@ func TestUncertainFillKeepsIntent(t *testing.T) {
 func TestSubmitOwnsTheLaneUntilSettlement(t *testing.T) {
 	sender := &fillertest.Sender{}
 	e := pendingEngine(sender, nil)
-	first := &Intent{OrderID: "first", Data: []byte{1}, Deadline: time.Now().Add(time.Minute), Spend: testSpend()}
+	first := &Intent{OrderID: "first", To: connectortest.Venue, Data: []byte{1}, Deadline: time.Now().Add(time.Minute), Spend: testSpend()}
 	sender.Before = func(req transaction.ExecutionRequest) {
 		// The sender has not taken the transaction yet: that is not a stalled lane.
 		if req.To != connectortest.Venue || !e.deadline().Equal(first.Deadline) || len(e.Reservations(nil)) != 1 || e.Stalled() {
@@ -381,7 +381,7 @@ func TestRevertedFillNamesItsReplayedRevert(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sender := &fillertest.Sender{IsBusy: true, Result: fillertest.Confirmed()}
 			sender.Result.Reverted = true
-			intent := &Intent{OrderID: "award", Data: []byte{1, 2, 3, 4}, Spend: testSpend()}
+			intent := &Intent{OrderID: "award", To: common.HexToAddress("0x6"), Data: []byte{1, 2, 3, 4}, Spend: testSpend()}
 			e := pendingEngine(sender, intent)
 			chain := &replayChain{err: tc.err}
 			e.Workflow.Chain, e.Workflow.Signer = chain, common.HexToAddress("0x5")
@@ -392,7 +392,7 @@ func TestRevertedFillNamesItsReplayedRevert(t *testing.T) {
 			if got.Outcome != txmanager.OutcomeReverted || !strings.HasSuffix(got.Err.Error(), "reverted in block 8: "+tc.want) {
 				t.Fatalf("result = %+v, want revert %q", got, tc.want)
 			}
-			if chain.block.Uint64() != 8 || chain.call.From != e.Workflow.Signer || *chain.call.To != e.Workflow.Filler || !bytes.Equal(chain.call.Data, intent.Data) {
+			if chain.block.Uint64() != 8 || chain.call.From != e.Workflow.Signer || *chain.call.To != intent.To || !bytes.Equal(chain.call.Data, intent.Data) {
 				t.Fatalf("replay call = %+v at block %v", chain.call, chain.block)
 			}
 		})

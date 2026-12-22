@@ -44,6 +44,8 @@ var (
 // Intent is one validated settlement transaction and the capacity it spends.
 type Intent struct {
 	OrderID string
+	// To is the settlement contract.
+	To common.Address
 	// Data is the complete call to the settlement contract.
 	Data []byte
 	// Deadline is the wall-clock instant after which the lane stops submitting.
@@ -193,7 +195,7 @@ func (e *Engine) errBusy() error {
 }
 
 func (e *Engine) send(ctx context.Context, intent *Intent) error {
-	err := e.Sender.Submit(ctx, transaction.ExecutionRequest{To: e.Workflow.Filler, Data: intent.Data})
+	err := e.Sender.Submit(ctx, transaction.ExecutionRequest{To: intent.To, Data: intent.Data})
 	if err != nil && !e.Sender.Busy() && e.intent.CompareAndSwap(intent, nil) {
 		e.Spends.Release(intent.OrderID)
 	}
@@ -258,7 +260,7 @@ func (e *Engine) replay(ctx context.Context, intent *Intent, block uint64) strin
 		return "revert reason unavailable: the chain reader cannot replay mined calls"
 	}
 	w := e.Workflow
-	return w.Decoder().MinedRevert(ctx, replayer, ethereum.CallMsg{From: w.Signer, To: &w.Filler, Data: intent.Data}, new(big.Int).SetUint64(block))
+	return w.Decoder().MinedRevert(ctx, replayer, ethereum.CallMsg{From: w.Signer, To: &intent.To, Data: intent.Data}, new(big.Int).SetUint64(block))
 }
 
 // Await polls until the pending fill settles. It returns nil when no fill is pending. It gives

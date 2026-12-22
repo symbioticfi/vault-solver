@@ -170,9 +170,15 @@ func (s *Solver) planAwardList(ctx context.Context, rows []rfqbackend.OrdersResp
 		return s.InventoryAt(ctx, offers, observed.BlockNumber)
 	})
 	var intents []*filler.Intent
+	// Open orders for one loan share a nonce: a second fill would revert the whole bundle.
+	borrowers := make(map[string]bool)
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return intents, err
+		}
+		if row.MorphoOrder != nil && borrowers[row.Swapper] {
+			s.logSkip(ctx, awardPass{row.OrderId, reserve}, "another loan fill of borrower "+row.Swapper+" is planned first")
+			continue
 		}
 		intent, err := s.planAward(ctx, row, listed, observed, reserve, price)
 		if ctx.Err() != nil {
@@ -190,6 +196,9 @@ func (s *Solver) planAwardList(ctx context.Context, rows []rfqbackend.OrdersResp
 			continue
 		}
 		intents = append(intents, intent)
+		if row.MorphoOrder != nil {
+			borrowers[row.Swapper] = true
+		}
 		if len(intents) == limit {
 			break
 		}

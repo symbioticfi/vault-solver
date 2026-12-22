@@ -18,6 +18,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 
@@ -47,6 +48,8 @@ type executable struct {
 	deadline     int64
 	filler       common.Address
 	outputs      []backendOut
+	morphoOrder  *string       // set only when the order repays a Morpho loan
+	loan         *morpho.Order // morphoOrder once orderTerms has checked it
 	// pairInScope is passive proof from this attempt's already-read candidates.
 	pairInScope bool
 }
@@ -60,6 +63,7 @@ type executionService struct {
 	tokenMetadata     *chain.Decimals
 	executor          common.Address
 	explicitSwaps     bool
+	morphoExecutor    common.Address // zero fails orders that repay a Morpho loan
 	orderLimit        int
 	maxNonceRetries   int
 	pollInterval      time.Duration
@@ -281,7 +285,7 @@ func (e *executionService) reserveWon(ctx context.Context, o *orderRecord) {
 		notReserved("decode order: " + err.Error())
 		return
 	}
-	outputToken, required, err := executableOrderTerms(exec, order, e.executor)
+	outputToken, required, err := e.orderTerms(exec, order)
 	if err != nil {
 		notReserved("validate order: " + err.Error())
 		return
@@ -399,7 +403,7 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 		e.fail(ctx, orderID, "decode order: "+err.Error())
 		return
 	}
-	outputToken, required, err := executableOrderTerms(exec, order, e.executor)
+	outputToken, required, err := e.orderTerms(exec, order)
 	if err != nil {
 		e.fail(ctx, orderID, "validate order: "+err.Error())
 		return
@@ -454,7 +458,7 @@ func (e *executionService) submitOrder(ctx context.Context, orderID string) {
 	}
 	res, sendErr := e.sendFill(ctx, txmanager.Request{
 		Solver: Name,
-		To:     e.executor, Data: calldata, Deadline: submissionDeadline, Label: "rfq-fill",
+		To:     e.filler(exec), Data: calldata, Deadline: submissionDeadline, Label: "rfq-fill",
 		Obsolete:       e.orderObsolete(orderID),
 		ObserveReceipt: observeReceipt,
 		RevertDecoder:  revertDecoder,
@@ -599,7 +603,24 @@ func (e *executionService) boundByOrderDeadline(
 	}
 }
 
-// buildFillCalldata resolves the plan's discount legs and encodes the Executor fill. It reports
+// orderTerms returns the output token and amount a fill must pay, and checks the Morpho order of a loan.
+func (e *executionService) orderTerms(exec *executable, order executor.IReactorOrder) (token common.Address, required *big.Int, err error) {
+	token, required, err = executableOrderTerms(exec, order, e.executor)
+	if err == nil && exec.morphoOrder != nil {
+		exec.loan, err = morpho.ParseOrder(*exec.morphoOrder, order, required, e.morphoExecutor)
+	}
+	return token, required, err
+}
+
+// filler is the contract that fills the order: it is called, and receives the swap outputs.
+func (e *executionService) filler(exec *executable) common.Address {
+	if exec.loan != nil {
+		return e.morphoExecutor
+	}
+	return e.executor
+}
+
+// buildFillCalldata resolves the plan's discount legs and encodes the fill. It reports
 // whether submission may proceed, having already recorded the order outcome when it may not.
 func (e *executionService) buildFillCalldata(
 	ctx context.Context,
@@ -615,8 +636,9 @@ func (e *executionService) buildFillCalldata(
 	var err error
 	defer func() { end(err) }()
 
-	swaps := directSwaps(selected, order.Request.TokenIn, e.executor)
-	discountSwaps, discountValidUntil, err := e.buildDiscountSwapInputs(buildCtx, selected, chainTime)
+	filler := e.filler(exec)
+	swaps := directSwaps(selected, order.Request.TokenIn, filler)
+	discountSwaps, discountValidUntil, err := e.buildDiscountSwapInputs(buildCtx, selected, filler, chainTime)
 	if err != nil {
 		// The backend swapping the adapter under a quoted leg must never be filled as-is: fail the
 		// order instead of submitting. While the backend still lists the order open, the next poll
@@ -633,7 +655,11 @@ func (e *executionService) buildFillCalldata(
 		backendErrorLogger(observability.Log(ctx), err).Error(err, "resolve discounts (will retry)")
 		return nil, time.Time{}, false
 	}
-	calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps, e.explicitSwaps)
+	if exec.loan != nil {
+		calldata, err = encodeLoanFill(exec.loan, selected, swaps, discountSwaps)
+	} else {
+		calldata, err = encodeFill(order, exec.signature, swaps, discountSwaps, e.explicitSwaps)
+	}
 	if err != nil {
 		e.fail(ctx, orderID, "encode fill: "+err.Error())
 		return nil, time.Time{}, false
@@ -806,11 +832,11 @@ func (e *executionService) buildFillPlan(
 	}
 
 	summary := fillInventorySummary{vaults: len(e.vaults), drops: newInventoryDrops(ctx)}
-	// Direct inventories are filtered to adapters this executor is authorized to fill through. Skipped
+	// Direct inventories are filtered to adapters the filler is authorized to fill through. Skipped
 	// when no candidate vaults are configured (a discount-only solver), leaving discount legs only.
 	inv := make([]solverInventory, 0, len(e.vaults)+1)
 	if len(e.vaults) > 0 {
-		direct, read, derr := e.reader.readPermissionedVaultInventories(ctx, e.executor, order.Request.TokenIn, e.vaults, summary.drops.trace)
+		direct, read, derr := e.reader.readPermissionedVaultInventories(ctx, e.filler(exec), order.Request.TokenIn, e.vaults, summary.drops.trace)
 		if derr != nil {
 			return nil, derr
 		}
@@ -843,7 +869,7 @@ func (e *executionService) buildFillPlan(
 	}
 	summary.candidates = len(candidates)
 	exec.pairInScope = e.observeAwardPair(ctx, orderID, req, required, candidates)
-	input := newFillInput(e.chainID, e.executor, req, candidates, required, requireSingleRoute, e.now())
+	input := newFillInput(e.chainID, e.filler(exec), req, candidates, required, requireSingleRoute, e.now())
 	plan, err = e.strategy.BuildFillPlan(ctx, input)
 	if err == nil && plan == nil {
 		err = errors.New("strategy returned no plan and no reason")
@@ -921,6 +947,7 @@ func (e *executionService) observeAwardPair(ctx context.Context, orderID string,
 func (e *executionService) buildDiscountSwapInputs(
 	ctx context.Context,
 	selected *fillPlan,
+	recipient common.Address,
 	chainTime time.Time,
 ) ([]executor.IReactorDiscountSwapInput, time.Time, error) {
 	var out []executor.IReactorDiscountSwapInput
@@ -952,7 +979,7 @@ func (e *executionService) buildDiscountSwapInputs(
 		}, chainTime); err != nil {
 			return nil, time.Time{}, errors.Errorf("discount: %w", err)
 		}
-		dsi, err := toDiscountSwapInput(parsed, leg, e.executor)
+		dsi, err := toDiscountSwapInput(parsed, leg, recipient)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
@@ -1131,6 +1158,7 @@ func executableFromBackend(bo *backendOrder) (*executable, error) {
 		deadline:     *bo.Deadline,
 		filler:       common.HexToAddress(*bo.Filler),
 		outputs:      bo.Outputs,
+		morphoOrder:  bo.MorphoOrder,
 	}, nil
 }
 

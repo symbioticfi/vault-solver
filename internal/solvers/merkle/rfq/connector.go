@@ -9,7 +9,9 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane/execution"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 )
 
 type discountResolver interface {
@@ -25,8 +27,9 @@ type builtFill struct {
 
 // buildFill wraps the prepared recipe calls in the RFQ Executor fill. Reactor delivers the
 // awarded input to each connector through discountSwapInputs; executorData carries the recipes.
-func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, legs []filler.Leg, backend discountResolver) (builtFill, error) {
-	token, required, err := orderTerms(order, w.Filler)
+// The MorphoReactor of a loan does not, so executorData also funds each connector.
+func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, loan *morpho.Order, legs []filler.Leg, backend discountResolver) (builtFill, error) {
+	token, required, err := orderTerms(order, order.Filler) // the caller has checked the filler
 	if err != nil {
 		return builtFill{}, err
 	}
@@ -51,17 +54,24 @@ func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReact
 		return builtFill{}, err
 	}
 	return connector.BuildSettlement(ctx, prepared, func(prepared []connector.Prepared) (builtFill, error) {
-		return validateConnectorFill(ctx, w, order, protocolSig, requests, prepared, required)
+		return validateConnectorFill(ctx, w, order, protocolSig, loan, requests, prepared, required)
 	})
 }
 
-func validateConnectorFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, requests []connector.Request, prepared []connector.Prepared, required *big.Int) (builtFill, error) {
+func validateConnectorFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, loan *morpho.Order, requests []connector.Request, prepared []connector.Prepared, required *big.Int) (builtFill, error) {
 	calls := make([]executorCall, 0, len(prepared))
 	discountInputs := make([]executor.IReactorDiscountSwapInput, 0, len(prepared))
 	totalOut := new(big.Int)
 	validUntil := time.Unix(order.Request.Deadline.Int64(), 0)
 	for i, leg := range prepared {
 		terms := leg.Terms
+		if loan != nil {
+			funding, err := execution.Transfer(order.Request.TokenIn, requests[i].Venue, requests[i].AmountIn)
+			if err != nil {
+				return builtFill{}, err
+			}
+			calls = append(calls, funding)
+		}
 		calls = append(calls, executorCall{Target: leg.Call.Executor, Value: new(big.Int), Data: leg.Call.Data})
 		discountInputs = append(discountInputs, executor.IReactorDiscountSwapInput{
 			Adapter: requests[i].Venue,
@@ -79,11 +89,13 @@ func validateConnectorFill(ctx context.Context, w *connector.Workflow, order exe
 	if totalOut.Cmp(required) < 0 {
 		return builtFill{}, errors.Errorf("connector legs pay %s below the signed order output %s", totalOut, required)
 	}
-	data, err := executorCallsArgs.Pack(calls)
-	if err != nil {
-		return builtFill{}, errors.Errorf("encode recipe calls: %w", err)
+	var calldata, data []byte
+	var err error
+	if loan != nil {
+		calldata, err = loan.PackFill(calls)
+	} else if data, err = executorCallsArgs.Pack(calls); err == nil {
+		calldata, err = executorBinding.TryPackFill(order, protocolSig, nil, discountInputs, data)
 	}
-	calldata, err := executorBinding.TryPackFill(order, protocolSig, nil, discountInputs, data)
 	if err != nil {
 		return builtFill{}, errors.Errorf("encode recipe fill: %w", err)
 	}

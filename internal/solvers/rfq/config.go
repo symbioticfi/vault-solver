@@ -25,6 +25,8 @@ type rawConfig struct {
 	QuoteOnly              bool               `yaml:"quoteOnly"`
 	Executor               string             `yaml:"executor"`
 	ExplicitSwapCalls      bool               `yaml:"explicitSwapCalls"`
+	MorphoExecutor         string             `yaml:"morphoExecutor"`
+	LoanBufferBps          int                `yaml:"loanBufferBps"`
 	Reactor                string             `yaml:"reactor"`
 	LiquidityLens          string             `yaml:"liquidityLens"`
 	PollIntervalMs         int                `yaml:"pollIntervalMs"`
@@ -65,6 +67,12 @@ type Config struct {
 	Executor common.Address
 	// ExplicitSwapCalls adds adapter calls for native Executors that only run executorData.
 	ExplicitSwapCalls bool
+	// MorphoExecutor is the LiquidLaneMorphoExecutor that fills orders repaying a Morpho loan with
+	// its collateral; optional, such orders fail without it.
+	MorphoExecutor common.Address
+	// LoanBufferBps lowers loan quotes below what the sale brings; required with MorphoExecutor. The fill pays all
+	// the sale brings, so the difference covers interest and price drops, and the borrower gets the rest.
+	LoanBufferBps int
 	// Reactor is the RFQ Reactor (used at execution time); optional.
 	Reactor common.Address
 	// LiquidityLens is the optional FrontendLiquidityLens address. When set, LiquidLane swappable headroom
@@ -127,6 +135,8 @@ const (
 	defaultStrategyName    = "default"
 	defaultMaxNonceRetries = 3
 )
+
+const bpsDenominator = 10_000
 
 // parseConfig decodes and validates the opaque rfq solver config block.
 func parseConfig(node yaml.Node) (*Config, error) {
@@ -198,6 +208,16 @@ func parseConfig(node yaml.Node) (*Config, error) {
 			return nil, err
 		}
 	}
+	if raw.MorphoExecutor != "" {
+		if cfg.MorphoExecutor, err = parse.NonZeroAddress(raw.MorphoExecutor, "morphoExecutor"); err != nil {
+			return nil, err
+		}
+	}
+	// Without a buffer the interest since the quote would make every full repayment revert.
+	if raw.LoanBufferBps < 0 || raw.LoanBufferBps >= bpsDenominator || (raw.LoanBufferBps > 0) != (raw.MorphoExecutor != "") {
+		return nil, errors.Errorf("loanBufferBps: must be in (0,%d) with morphoExecutor and unset without it, got %d", bpsDenominator, raw.LoanBufferBps)
+	}
+	cfg.LoanBufferBps = raw.LoanBufferBps
 	if raw.LiquidityLens != "" {
 		if cfg.LiquidityLens, err = parse.NonZeroAddress(raw.LiquidityLens, "liquidityLens"); err != nil {
 			return nil, err
@@ -259,5 +279,5 @@ func (c *Config) restrictsToAdapters() bool {
 }
 
 func (c *Config) merkleConfig() merklerfq.Config {
-	return merklerfq.Config{BackendURL: c.BackendURL, Executor: c.Executor, RecipeExecutors: c.RecipeExecutors, Curator: c.Curator, QuoteOnly: c.QuoteOnly, TokenPolicy: c.TokenPolicy}
+	return merklerfq.Config{BackendURL: c.BackendURL, Executor: c.Executor, MorphoExecutor: c.MorphoExecutor, RecipeExecutors: c.RecipeExecutors, Curator: c.Curator, QuoteOnly: c.QuoteOnly, TokenPolicy: c.TokenPolicy}
 }

@@ -31,6 +31,7 @@ type backendOrder struct {
 	Input             backendToken
 	Outputs           []backendOut
 	EncodedOrder      *string
+	MorphoOrder       *string
 	ProtocolSignature *string
 	Deadline          *int64
 	Filler            *string
@@ -166,6 +167,9 @@ func orderFromModel(o *rfqbackend.OrdersResponseOrdersInner) backendOrder {
 	// and executableFromBackend rejects it as incomplete.
 	if v, ok := o.GetEncodedOrderOk(); ok {
 		bo.EncodedOrder = v
+	}
+	if v, ok := o.GetMorphoOrderOk(); ok {
+		bo.MorphoOrder = v
 	}
 	if v, ok := o.GetProtocolSignatureOk(); ok {
 		bo.ProtocolSignature = v

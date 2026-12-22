@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,9 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
 
+	morphoexecutor "github.com/symbioticfi/vault-solver/api/bindings/morpho/executor"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane/execution"
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/observability/metricstest"
@@ -273,6 +276,42 @@ func TestExecution_DirectFillHappyPath(t *testing.T) {
 	}
 	if want := time.Unix(4_102_444_800, 0); !txm.lastReq.Deadline.Equal(want) {
 		t.Fatalf("fill Deadline = %v, want order deadline %v", txm.lastReq.Deadline, want)
+	}
+}
+
+func TestExecution_LoanFillsThroughMorphoExecutor(t *testing.T) {
+	order, leg, morphoExecutor := sampleOrder(), baseFillPlan().Legs[0], common.HexToAddress("0x78")
+	order.Request.Outputs[0].Amount = big.NewInt(800000)
+	order.Outputs[0].Amount = big.NewInt(890000)
+	encoded, err := orderTupleArgs.Pack(order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	funding, err := execution.Transfer(tIn, leg.Adapter, leg.AmountIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swap, err := execution.Swap(leg.Adapter, morphoExecutor, tIn, leg.AmountIn, leg.AmountOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := morphoexecutor.NewLiquidLaneMorphoExecutor().PackExecute(morphoexecutor.IMorphoReactorOrder{
+		Borrower: order.Swapper, Filler: morphoExecutor, MarketId: [32]byte{0x77}, AmountIn: order.Request.AmountIn,
+		AmountOut: big.NewInt(800000), Close: true, Nonce: big.NewInt(2), Deadline: order.Request.Deadline,
+	}, order.SwapperSignature, morphoexecutor.Signature{V: 27},
+		[]morphoexecutor.IExecutorCall{morphoexecutor.IExecutorCall(funding), morphoexecutor.IExecutorCall(swap)})
+	st, be := fillFixtures(t)
+	be.executable.EncodedOrder, be.executable.Outputs[0].Amount = strPtr(hexutil.Encode(encoded)), "890000"
+	// The order and the authorization are words 0-7 and 9-11 of the execute arguments.
+	be.executable.MorphoOrder = strPtr(hexutil.Encode(slices.Concat(want[4:260], want[292:388])))
+	txm := &fakeTxm{result: confirmedTxResult()}
+	e := newExec(t, st, be, txm)
+	e.morphoExecutor = morphoExecutor
+
+	syncCycle(t.Context(), e)
+
+	if txm.lastReq.To != morphoExecutor || !bytes.Equal(txm.lastReq.Data, want) {
+		t.Fatalf("sent %x to %s, want %x", txm.lastReq.Data, txm.lastReq.To.Hex(), want)
 	}
 }
 

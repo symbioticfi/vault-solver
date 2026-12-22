@@ -48,6 +48,7 @@ type quoteService struct {
 	// map (or a nil map) has no minimum.
 	discountsEnabled bool
 	minAmountsIn     map[common.Address]*big.Int
+	loanBufferBps    int // taken off quotes for loans
 	strategy         types.Strategy
 	strategyName     string // registry key, reported as the strategy.name span attribute
 	log              logr.Logger
@@ -146,6 +147,9 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 		return declineQuote(ctx, q.QuoteID, quoteDecisionLaneUnavailable, "execution lane unavailable",
 			"transaction nonce lane is not ready"), nil
 	}
+	if q.Loan && qs.loanBufferBps == 0 {
+		return declineQuote(ctx, q.QuoteID, quoteDecisionNotQuotable, "not quotable", "morphoExecutor is not configured"), nil
+	}
 	if parsed.declined != "" {
 		return declineQuote(ctx, q.QuoteID, quoteDecisionNotQuotable, "not quotable", parsed.declined), nil
 	}
@@ -202,10 +206,15 @@ func (qs *quoteService) evaluate(ctx context.Context, q *quoteRequest) (decision
 			"transaction nonce lane stopped being ready during planning"), nil
 	}
 
+	amountOut := out.QuotedAmountOut
+	if q.Loan {
+		buffer := liquidlane.MulDivUp(amountOut, big.NewInt(int64(qs.loanBufferBps)), big.NewInt(bpsDenominator))
+		amountOut = new(big.Int).Sub(amountOut, buffer)
+	}
 	response := &quoteResponse{
 		ChainID:   qs.chainID,
 		AmountIn:  req.Amount.String(),
-		AmountOut: out.QuotedAmountOut.String(),
+		AmountOut: amountOut.String(),
 		Filler:    lowerAddr(qs.executor),
 		RequestID: q.RequestID,
 		Swapper:   lowerAddr(common.HexToAddress(q.Swapper)), // backend payloads use lowercase addresses

@@ -20,6 +20,7 @@ curator: {url: https://curator.example/api/v1}
 		{"duplicate executor", strings.Replace(base, `recipeExecutors: ["0x0000000000000000000000000000000000000043"]`, `recipeExecutors: ["0x0000000000000000000000000000000000000043", "0x0000000000000000000000000000000000000043"]`, 1), "distinct"},
 		{"empty list", strings.Replace(base, `recipeExecutors: ["0x0000000000000000000000000000000000000043"]`, `recipeExecutors: []`, 1), "recipeExecutors"},
 		{"obsolete recovery store", base + "stateDir: /persistent/rfq-merkle\n", "field stateDir not found"},
+		{"invalid Morpho executor", base + "morphoExecutor: \"0x\"\n", "morphoExecutor"},
 		{"obsolete connector list", base + "connectors: []\n", "field connectors not found"},
 		{"scalar executor rejected", base + "recipeExecutor: 0x43\n", "field recipeExecutor not found"},
 		{"missing recipe executor", strings.Replace(base, `recipeExecutors: ["0x0000000000000000000000000000000000000043"]`+"\n", "", 1), "recipeExecutor"},

@@ -157,6 +157,7 @@ func buildServices(
 		whitelist:        whitelist,
 		tokenPolicy:      cfg.TokenPolicy,
 		minAmountsIn:     cfg.MinAmountsIn,
+		loanBufferBps:    cfg.LoanBufferBps,
 		strategy:         quoteStrategy,
 		strategyName:     cfg.Strategy.Name,
 		log:              log,
@@ -167,6 +168,7 @@ func buildServices(
 		chainID:          chainID,
 		executor:         cfg.Executor,
 		explicitSwaps:    cfg.ExplicitSwapCalls,
+		morphoExecutor:   cfg.MorphoExecutor,
 		orderLimit:       cfg.OrderLimit,
 		maxNonceRetries:  cfg.MaxNonceRetries,
 		pollInterval:     cfg.PollInterval,
@@ -218,10 +220,14 @@ func (s *Solver) Run(ctx context.Context) error {
 		s.exec.vaults = resolved
 		s.exec.reader.setQuoteAdapters(resolved)
 		if !s.cfg.QuoteOnly && s.cfg.SolverMode == solverModeExternal {
-			if err := s.exec.reader.validateDirectAuthorization(ctx, s.cfg.Executor, resolved); err != nil {
+			err := s.exec.reader.validateDirectAuthorization(ctx, s.cfg.Executor, resolved)
+			if err == nil && s.cfg.MorphoExecutor != (common.Address{}) {
+				err = s.exec.reader.validateDirectAuthorization(ctx, s.cfg.MorphoExecutor, resolved)
+			}
+			if err != nil {
 				startupErr := errors.Errorf("rfq: validate direct authorization: %w", err)
 				observability.Log(ctx).Error(startupErr, "external adapter authorization failed",
-					"solverMode", s.cfg.SolverMode, "executor", s.cfg.Executor.Hex(), "adapters", s.cfg.Adapters)
+					"solverMode", s.cfg.SolverMode, "executor", s.cfg.Executor.Hex(), "morphoExecutor", s.cfg.MorphoExecutor.Hex(), "adapters", s.cfg.Adapters)
 				return startupErr
 			}
 		}

@@ -21,6 +21,10 @@ func TestQuoteDeclineNamesFailedCheck(t *testing.T) {
 			change: func(_ *quoteService, q *quoteRequest) { q.TokenOutChainID = 8453 },
 			want:   "not_quotable: tokenOutChainId 8453 is not chain 1",
 		},
+		"loan without morphoExecutor": {
+			change: func(_ *quoteService, q *quoteRequest) { q.Loan = true },
+			want:   "not_quotable: morphoExecutor is not configured",
+		},
 		"no adapters": {
 			change: func(_ *quoteService, q *quoteRequest) { q.Adapters = nil },
 			want:   "not_quotable: none of 0 adapters resolves to a configured route",

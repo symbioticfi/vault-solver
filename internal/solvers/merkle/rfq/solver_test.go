@@ -21,12 +21,14 @@ import (
 	"github.com/go-errors/errors"
 	"github.com/go-logr/logr/funcr"
 	"github.com/symbioticfi/merkle-executor/sdk/transaction"
+	morphoexecutor "github.com/symbioticfi/vault-solver/api/bindings/morpho/executor"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector/connectortest"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane/execution"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"gopkg.in/yaml.v3"
 )
@@ -173,6 +175,44 @@ func awardSolver(t *testing.T, sender *fillertest.Sender) (*Solver, *fakeBackend
 	return s, backend, liquidlane.NewCapacityID(1, f.reader.RecipeAccount, tOut)
 }
 
+// The recipe fixture's caller and payment recipient is morphoExecutor here, not the order's filler.
+func TestLoanAwardFillsThroughMorphoExecutor(t *testing.T) {
+	s, backend, _ := awardSolver(t, &fillertest.Sender{})
+	chain, binding := s.Workflow.Chain.(*connectortest.Chain), morphoexecutor.NewLiquidLaneMorphoExecutor()
+	chain.OuterSelector = [4]byte(binding.GetABI().Methods["execute"].ID)
+	s.morphoExecutor, s.Workflow.Filler = chain.Filler, common.HexToAddress("0x11")
+	order, _, _ := connectorExecutionAward(s.Workflow.Filler)
+	order.Outputs[0].Amount = big.NewInt(450)
+	want := binding.PackExecute(morphoexecutor.IMorphoReactorOrder{
+		Borrower: order.Swapper, Filler: s.morphoExecutor, AmountIn: order.Request.AmountIn,
+		AmountOut: order.Request.Outputs[0].Amount, Nonce: big.NewInt(2), Deadline: order.Request.Deadline,
+	}, order.SwapperSignature, morphoexecutor.Signature{V: 27}, nil)
+	// The order and the authorization are words 0-7 and 9-11 of the execute arguments.
+	morphoOrder := hexutil.Encode(slices.Concat(want[4:260], want[292:388]))
+	row := awardRow(t, order)
+	row.MorphoOrder = &morphoOrder
+	competing := row
+	competing.OrderId = "competing"
+	backend.rows = []rfqbackend.OrdersResponseOrdersInner{row, competing}
+	funding, err := execution.Transfer(tIn, vlt, big.NewInt(123))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	intents, err := s.pollAwardBatch(t.Context(), 16)
+	if err != nil || len(intents) != 1 {
+		t.Fatalf("planned %d of two orders for one loan, want 1: %v", len(intents), err)
+	}
+	got := intents[0]
+	if got.To != s.morphoExecutor || chain.OuterCalls != 1 || !bytes.Equal(got.Data, chain.OuterData) {
+		t.Fatalf("fill for %s was not simulated on morphoExecutor", got.To.Hex())
+	}
+	// Up to its calls, whose count is the last word of want.
+	if !bytes.HasPrefix(got.Data, want[:len(want)-32]) || !bytes.Contains(got.Data, funding.Data) {
+		t.Fatalf("fill = %x, want %x and funding %x", got.Data, want, funding.Data)
+	}
+}
+
 func TestAwardsStayReservedDuringSigningAndFillSequentially(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -240,7 +280,7 @@ func TestWholeAwardRequiresVenueAndAdvertisedCapacity(t *testing.T) {
 			} else {
 				f.reader.Remaining = big.NewInt(455)
 			}
-			if _, err := buildFill(t.Context(), f.workflow, order, nil, []filler.Leg{{Source: selected}}, backend); err == nil || !strings.Contains(err.Error(), "whole award") {
+			if _, err := buildFill(t.Context(), f.workflow, order, nil, nil, []filler.Leg{{Source: selected}}, backend); err == nil || !strings.Contains(err.Error(), "whole award") {
 				t.Fatalf("capacity accepted: %v", err)
 			}
 			if f.reader.OuterCalls != 0 {

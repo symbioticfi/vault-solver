@@ -28,6 +28,7 @@ type quoteRequest struct {
 	Type            string         `json:"type" enum:"EXACT_INPUT"`
 	Protocol        string         `json:"protocol" enum:"v1"`
 	NumOutputs      int            `json:"numOutputs" minimum:"1"`
+	Loan            bool           `json:"loan,omitempty" doc:"The payout repays a loan"`
 	QuoteID         string         `json:"quoteId" format:"uuid"`
 	Adapters        []quoteAdapter `json:"adapters" maxItems:"256"`
 }

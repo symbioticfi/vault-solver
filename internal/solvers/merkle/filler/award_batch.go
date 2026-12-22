@@ -39,7 +39,7 @@ func (e *Engine) submitAwards(ctx context.Context, sender transaction.ExecutionG
 			continue
 		}
 		active = append(active, intent)
-		requests = append(requests, transaction.ExecutionRequest{To: e.Workflow.Filler, Data: intent.Data, Deadline: intent.Deadline})
+		requests = append(requests, transaction.ExecutionRequest{To: intent.To, Data: intent.Data, Deadline: intent.Deadline})
 	}
 	if len(requests) == 0 {
 		return false
