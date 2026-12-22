@@ -62,6 +62,11 @@ solvers:
       # RFQ contract deployment (mainnet):
       executor: "0x031f569DA822A6b8D1500D74733986a9aE4cBda3"   # Executor — the bot calls Executor.fill to settle
       reactor:  "0xC323B898d7E4105E3980082B74CC5D4602996B10"   # Reactor — invoked by the Executor at fill time
+      # morphoExecutor: "0x..."         # optional LiquidLaneMorphoExecutor; fills orders that repay a Morpho loan with
+                                        # its collateral. Needs the caller EOA and adapter or recipe grants of executor.
+      # loanBufferBps: 5                # required with morphoExecutor: loan quotes stay this far below what the sale brings.
+                                        # The fill pays all of it, so interest and small price drops do not stop a full
+                                        # repayment. What the loan does not need goes to the borrower.
       # liquidityLens: "0x..."          # optional FrontendLiquidityLens; reads LiquidLane headroom from its
                                         # cross-adapter deallocation-cascade estimate instead of getMaxAssets(). Omit to use the adapter getter.
 

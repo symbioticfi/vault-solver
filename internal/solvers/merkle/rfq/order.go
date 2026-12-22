@@ -9,6 +9,7 @@ import (
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
+	"github.com/symbioticfi/vault-solver/internal/liquidlane/execution"
 )
 
 var executorBinding = executor.NewExecutor()
@@ -80,11 +81,7 @@ func orderTerms(order executor.IReactorOrder, filler common.Address) (common.Add
 }
 
 // executorData is the existing opaque Call[] payload, separate from Reactor funding.
-type executorCall struct {
-	Target common.Address
-	Value  *big.Int
-	Data   []byte
-}
+type executorCall = execution.Call
 
 var executorCallsArgs = executorCallArguments()
 

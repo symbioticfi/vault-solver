@@ -2449,6 +2449,11 @@
                   "type": "string",
                   "pattern": "^0x(?:[a-fA-F0-9]{2})*$"
                 },
+                "morphoOrder": {
+                  "description": "Marks an order that repays a Morpho loan, filled in the MorphoReactor: abi.encode(Order, Signature authorization), where Order is what encodedOrder.swapperSignature signs.",
+                  "type": "string",
+                  "pattern": "^0x(?:[a-fA-F0-9]{2})*$"
+                },
                 "protocolSignature": {
                   "type": "string",
                   "pattern": "^0x(?:[a-fA-F0-9]{2})*$"

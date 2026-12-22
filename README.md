@@ -117,10 +117,16 @@ Native mode defaults to an Executor that executes its swap arrays automatically.
 For a generic Executor that only runs calls in `executorData`, set `explicitSwapCalls: true`.
 Enabling this on an automatic Executor would run each swap twice. Merkle mode
 already encodes recipe calls and rejects this option.
+Set `morphoExecutor`, your `LiquidLaneMorphoExecutor`, in either mode to also fill orders that repay a Morpho loan
+with its collateral. It needs the same caller EOA and the same adapter or recipe grants as the `Executor`.
+It requires `loanBufferBps`: loan quotes stay that far below what the sale brings, and the fill pays all of it.
+The difference covers interest and small price drops, without which a full repayment reverts. Direct swaps and
+Merkle recipes name their exact output, so for them it covers drops only until the fill is planned.
+The borrower gets what the loan does not need.
 Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
 the available capacity. Strategy quote declines include their reason in the solver logs.
-External mode also fails startup unless that executor has direct `owner`/`marketMaker`/`isFiller`
+External mode also fails startup unless that executor, and `morphoExecutor` if set, has direct `owner`/`marketMaker`/`isFiller`
 authorization on every configured adapter; the fatal startup log includes the executor, configured adapters,
 and underlying authorization error.
 

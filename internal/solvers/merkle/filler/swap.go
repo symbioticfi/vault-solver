@@ -167,7 +167,7 @@ func (e *Engine) prepareSwap(ctx context.Context, swap Swap, listed []discounts.
 			return nil, errors.Errorf("%w: order or discount expires within %s: submission deadline in %s", class, e.MinValidity, left.Round(time.Millisecond))
 		}
 		return &Intent{
-			OrderID: swap.OrderID, Data: built.Data, Deadline: deadline,
+			OrderID: swap.OrderID, To: e.Workflow.Filler, Data: built.Data, Deadline: deadline,
 			Spend: e.Spend(swap.TokenOut, swap.Expiry.Unix(), built.Legs...),
 		}, nil
 	}

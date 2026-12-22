@@ -26,14 +26,16 @@ type OrdersResponseOrdersInner struct {
 	Swapper     string         `json:"swapper" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
 	TxHash      NullableString `json:"txHash" validate:"nullableRegexp=^0x(?:[a-fA-F0-9]{2})*$"`
 	// Base-10 uint256 string from 0 through 115792089237316195423570985008687907853269984665640564039457584007913129639935; leading zeroes are accepted.
-	Nonce                string                                         `json:"nonce" validate:"regexp=^\\d+$"`
-	Input                CreateOrderRequestQuoteAggregatedOutputsInner  `json:"input"`
-	Outputs              []OrdersResponseOrdersInnerOutputsInner        `json:"outputs"`
-	SettledAmounts       []OrdersResponseOrdersInnerSettledAmountsInner `json:"settledAmounts"`
-	EncodedOrder         *string                                        `json:"encodedOrder,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	ProtocolSignature    *string                                        `json:"protocolSignature,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
-	Deadline             *int64                                         `json:"deadline,omitempty"`
-	Filler               *string                                        `json:"filler,omitempty" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
+	Nonce          string                                         `json:"nonce" validate:"regexp=^\\d+$"`
+	Input          CreateOrderRequestQuoteAggregatedOutputsInner  `json:"input"`
+	Outputs        []OrdersResponseOrdersInnerOutputsInner        `json:"outputs"`
+	SettledAmounts []OrdersResponseOrdersInnerSettledAmountsInner `json:"settledAmounts"`
+	EncodedOrder   *string                                        `json:"encodedOrder,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
+	// Marks an order that repays a Morpho loan, filled in the MorphoReactor: abi.encode(Order, Signature authorization), where Order is what encodedOrder.swapperSignature signs.
+	MorphoOrder          *string `json:"morphoOrder,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
+	ProtocolSignature    *string `json:"protocolSignature,omitempty" validate:"regexp=^0x(?:[a-fA-F0-9]{2})*$"`
+	Deadline             *int64  `json:"deadline,omitempty"`
+	Filler               *string `json:"filler,omitempty" validate:"regexp=^0x[a-fA-F0-9]{40}$"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -340,6 +342,38 @@ func (o *OrdersResponseOrdersInner) SetEncodedOrder(v string) {
 	o.EncodedOrder = &v
 }
 
+// GetMorphoOrder returns the MorphoOrder field value if set, zero value otherwise.
+func (o *OrdersResponseOrdersInner) GetMorphoOrder() string {
+	if o == nil || IsNil(o.MorphoOrder) {
+		var ret string
+		return ret
+	}
+	return *o.MorphoOrder
+}
+
+// GetMorphoOrderOk returns a tuple with the MorphoOrder field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *OrdersResponseOrdersInner) GetMorphoOrderOk() (*string, bool) {
+	if o == nil || IsNil(o.MorphoOrder) {
+		return nil, false
+	}
+	return o.MorphoOrder, true
+}
+
+// HasMorphoOrder returns a boolean if a field has been set.
+func (o *OrdersResponseOrdersInner) HasMorphoOrder() bool {
+	if o != nil && !IsNil(o.MorphoOrder) {
+		return true
+	}
+
+	return false
+}
+
+// SetMorphoOrder gets a reference to the given string and assigns it to the MorphoOrder field.
+func (o *OrdersResponseOrdersInner) SetMorphoOrder(v string) {
+	o.MorphoOrder = &v
+}
+
 // GetProtocolSignature returns the ProtocolSignature field value if set, zero value otherwise.
 func (o *OrdersResponseOrdersInner) GetProtocolSignature() string {
 	if o == nil || IsNil(o.ProtocolSignature) {
@@ -459,6 +493,9 @@ func (o OrdersResponseOrdersInner) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.EncodedOrder) {
 		toSerialize["encodedOrder"] = o.EncodedOrder
 	}
+	if !IsNil(o.MorphoOrder) {
+		toSerialize["morphoOrder"] = o.MorphoOrder
+	}
 	if !IsNil(o.ProtocolSignature) {
 		toSerialize["protocolSignature"] = o.ProtocolSignature
 	}
@@ -505,6 +542,7 @@ func (o *OrdersResponseOrdersInner) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "outputs")
 		delete(additionalProperties, "settledAmounts")
 		delete(additionalProperties, "encodedOrder")
+		delete(additionalProperties, "morphoOrder")
 		delete(additionalProperties, "protocolSignature")
 		delete(additionalProperties, "deadline")
 		delete(additionalProperties, "filler")

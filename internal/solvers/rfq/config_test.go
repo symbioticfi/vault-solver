@@ -173,6 +173,8 @@ pollIntervalMs: 1500
 quoteTimeoutMs: 700
 orderLimit: 5
 reactor: "0x0000000000000000000000000000000000000030"
+morphoExecutor: "0x0000000000000000000000000000000000000078"
+loanBufferBps: 5
 `+oneAdapter)
 	if err != nil {
 		t.Fatalf("parseConfig: %v", err)
@@ -183,6 +185,12 @@ reactor: "0x0000000000000000000000000000000000000030"
 	}
 	if cfg.Reactor == [20]byte{} {
 		t.Fatalf("reactor not parsed")
+	}
+	if want := common.HexToAddress("0x78"); cfg.MorphoExecutor != want || cfg.merkleConfig().MorphoExecutor != want {
+		t.Fatalf("morphoExecutor not parsed")
+	}
+	if cfg.LoanBufferBps != 5 {
+		t.Fatalf("loanBufferBps = %d, want 5", cfg.LoanBufferBps)
 	}
 }
 
@@ -238,6 +246,9 @@ backendUrl: https://x
 backendSharedSecretEnv: S
 executor: "not-an-address"
 `,
+		"bad morphoExecutor":                    minimalConfig + oneAdapter + "morphoExecutor: \"0x\"\n",
+		"loanBufferBps without morphoExecutor":  minimalConfig + oneAdapter + "loanBufferBps: 5\n",
+		"morphoExecutor without loanBufferBps":  minimalConfig + oneAdapter + "morphoExecutor: \"0x0000000000000000000000000000000000000078\"\n",
 		"external mode requires adapters":       minimalConfig + "solverMode: external\n",
 		"removed discountsEnabled key rejected": minimalConfig + "discountsEnabled: true\n",
 	}

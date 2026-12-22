@@ -10,6 +10,7 @@ import (
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/execution"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 )
 
 var (
@@ -95,6 +96,28 @@ func encodeFill(
 		return nil, errors.Errorf("encode fill: %w", err)
 	}
 	return data, nil
+}
+
+// encodeLoanFill makes every call explicit: MorphoReactor neither funds the adapters nor swaps.
+func encodeLoanFill(
+	loan *morpho.Order,
+	selected *fillPlan,
+	swaps []executor.IReactorSwapInput,
+	discountSwaps []executor.IReactorDiscountSwapInput,
+) ([]byte, error) {
+	calls := make([]executorCall, 0, 2*len(selected.Legs))
+	for _, leg := range selected.Legs {
+		funding, err := execution.Transfer(selected.TokenIn, leg.Adapter, leg.AmountIn)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, funding)
+	}
+	swapCalls, err := nativeSwapCalls(swaps, discountSwaps)
+	if err != nil {
+		return nil, err
+	}
+	return loan.PackFill(append(calls, swapCalls...))
 }
 
 func nativeSwapCalls(swaps []executor.IReactorSwapInput, discountSwaps []executor.IReactorDiscountSwapInput) ([]executorCall, error) {

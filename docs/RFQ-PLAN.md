@@ -27,6 +27,10 @@ push path; orders are found exclusively by polling the backend.
   and discounted input. Both modes pass the same funding arrays and use ordinary
   `fill`. Merkle mode always encodes recipe calls and rejects this flag when enabled.
   Each input carries its funding **adapter** address. The Executor has one full `fill` entrypoint.
+  An order with a `morphoOrder` repays a Morpho loan: after checking it against the priced order, the solver
+  calls `morphoExecutor.execute`, whose explicit calls fund each adapter or connector and swap. It pays all the
+  sale brings, which is above the award by about `loanBufferBps`. A webhook fill plan must therefore return its
+  full output, not only `requiredAmountOut`.
 - **State** — in-memory only: `orders` (state machine) and `attempts`.
 
 The `/quote` request inventory (`adapters[]`) still matches the TS `solverQuoteRequestSchema`, but the
@@ -582,7 +586,7 @@ refresh uses (`paused`, `getMaxAssets`, `getMaxRate`) — each adapter's `vault`
   `amountIn × price × 10^outDec / (1e18 × 10^inDec)`, then the discount floors again (the signed discount
   of a discount swap, or the adapter `minDiscount` bounding a direct swap). An overstated direct
   payout reverts in the adapter. An overstated signed-discount payout can leave the Executor short
-  of the output the Reactor must transfer. RFQ has no `priceBufferBps`. Every
+  of the output the Reactor must transfer. RFQ has no `priceBufferBps`, only `loanBufferBps` for loans. Every
   `adapters[]` entry therefore carries `discount` instead of a rate: the signed discount on discount-backed
   entries and the adapter `minDiscount` on direct ones; fill-time discount inventory takes the signed
   discount from `/discounts`. Native fill planning reads the oracle price and the order-sized

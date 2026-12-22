@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/transaction"
+	morphoreactor "github.com/symbioticfi/vault-solver/api/bindings/morpho/reactor"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/reactor"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
@@ -21,6 +22,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 	"gopkg.in/yaml.v3"
 )
@@ -40,8 +42,9 @@ type orderBackend interface {
 type Solver struct {
 	*filler.Engine
 
-	backend     orderBackend
-	tokenPolicy tokenpolicy.Policy
+	backend        orderBackend
+	morphoExecutor common.Address
+	tokenPolicy    tokenpolicy.Policy
 	// observeOrderPoll reports the same successful refresh that keeps quotes available.
 	observeOrderPoll func(time.Time)
 	lastAwardRefresh atomic.Pointer[time.Time]
@@ -76,8 +79,8 @@ func New(cfg Config, deps solver.Deps, observeOrderPoll func(time.Time)) (*Solve
 	if err != nil {
 		return nil, err
 	}
-	engine.Workflow.Reverts = connector.RevertDecoder(&executor.ExecutorMetaData, &reactor.ReactorMetaData)
-	return &Solver{Engine: engine, backend: newBackendClient(cfg.BackendURL), tokenPolicy: cfg.TokenPolicy, observeOrderPoll: observeOrderPoll}, nil
+	engine.Workflow.Reverts = connector.RevertDecoder(&executor.ExecutorMetaData, &reactor.ReactorMetaData, &morphoreactor.IMorphoReactorMetaData)
+	return &Solver{Engine: engine, backend: newBackendClient(cfg.BackendURL), morphoExecutor: cfg.MorphoExecutor, tokenPolicy: cfg.TokenPolicy, observeOrderPoll: observeOrderPoll}, nil
 }
 
 func (*Solver) Name() string                    { return Name }
@@ -107,6 +110,14 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 	token, required, err := orderTerms(order, s.Workflow.Filler)
 	if err != nil {
 		return nil, err
+	}
+	workflow := *s.Workflow
+	var loan *morpho.Order
+	if row.MorphoOrder != nil {
+		if loan, err = morpho.ParseOrder(*row.MorphoOrder, order, required, s.morphoExecutor); err != nil {
+			return nil, err
+		}
+		workflow.Filler = s.morphoExecutor
 	}
 	if !s.tokenPolicy.Allows(order.Request.TokenIn) {
 		return nil, errors.Errorf("token policy disallows input token %s", order.Request.TokenIn.Hex())
@@ -138,7 +149,7 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 			}
 			return nil, s.Spends.ReserveQueued(row.OrderId, connector.Spend{Amounts: amounts, Deadline: expiry.Unix()})
 		}
-		built, err := buildFill(ctx, s.Workflow, order, signature, legs, s.backend)
+		built, err := buildFill(ctx, &workflow, order, signature, loan, legs, s.backend)
 		if err != nil {
 			return nil, err
 		}
@@ -147,7 +158,7 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 			return nil, errors.New(observed.MissedDeadline(expiry, built.ValidUntil))
 		}
 		return &filler.Intent{
-			OrderID: row.OrderId, Data: built.Calldata, Deadline: deadline,
+			OrderID: row.OrderId, To: workflow.Filler, Data: built.Calldata, Deadline: deadline,
 			Spend: s.Spend(token, order.Request.Deadline.Int64(), built.Legs...),
 		}, nil
 	}
