@@ -17,6 +17,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	merklerfq "github.com/symbioticfi/vault-solver/internal/solvers/merkle/rfq"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"gopkg.in/yaml.v3"
 
@@ -66,6 +67,9 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 	}
 
 	chainID := deps.Chain.ChainID().Int64()
+	if cfg.LoanBufferBps > 0 && chainID != morpho.ChainID {
+		return nil, errors.Errorf("%s: loanBufferBps is supported on chain %d only, not on chain %d", Name, morpho.ChainID, chainID)
+	}
 	log := deps.Log.WithName(Name)
 	st := newStore(time.Now)
 	rdr := newReader(deps.Chain, log, cfg.LiquidityLens)
@@ -85,6 +89,10 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		cfg, chainID, st, rdr, deps.TxManager, deps.TxManager.Available, quoteStrategy, log,
 	)
 	quotes.resolveRoute = rdr.cachedQuoteRoute
+	if cfg.LoanBufferBps > 0 && !cfg.QuoteOnly {
+		exec.loans, exec.simulator = morpho.New(deps.Chain, deps.Signer, cfg.Reactor), deps.Chain
+	}
+	sell := exec.sellForLoan
 	exec.metrics = metrics
 	if metrics != nil {
 		exec.orderPollObserver = metrics.orderPollObserver
@@ -99,8 +107,8 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		if err != nil {
 			return nil, err
 		}
-		quotes.reservations = func(_ string, inventory []solverInventory) liquidlane.CapacityReservations {
-			return merkle.Reservations(inventory)
+		quotes.reservations = func(excluded string, inventory []solverInventory) liquidlane.CapacityReservations {
+			return merkle.Spends.ReservationsExcluding(inventory, excluded)
 		}
 		quotes.requireFullCoverage = true
 		if cfg.QuoteOnly {
@@ -119,6 +127,7 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		server: &server{
 			sharedSecret: secret,
 			quotes:       quotes,
+			sell:         sell,
 			quoteTimeout: cfg.QuoteTimeout,
 			metrics:      metrics,
 			links:        links,
@@ -157,6 +166,7 @@ func buildServices(
 		whitelist:        whitelist,
 		tokenPolicy:      cfg.TokenPolicy,
 		minAmountsIn:     cfg.MinAmountsIn,
+		loanBufferBps:    cfg.LoanBufferBps,
 		strategy:         quoteStrategy,
 		strategyName:     cfg.Strategy.Name,
 		log:              log,

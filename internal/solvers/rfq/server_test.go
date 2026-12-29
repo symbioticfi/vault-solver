@@ -111,6 +111,22 @@ func TestServer_InternalQuotesRequireNoSharedSecret(t *testing.T) {
 	}
 }
 
+func TestServer_LoanQuoteKeepsBuffer(t *testing.T) {
+	srv, body := testServer(), validQuoteBody()
+	srv.quotes.loanBufferBps = 5
+	for _, tc := range []struct {
+		loan bool
+		want string
+	}{{false, "1000000"}, {true, "999500"}} {
+		body.Loan = tc.loan
+		rr := do(t, srv.handler(), http.MethodPost, "/quote", testSecret, body)
+		var resp quoteResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || resp.AmountOut != tc.want {
+			t.Fatalf("loan=%t: amountOut = %s, %v, want %s", tc.loan, resp.AmountOut, err, tc.want)
+		}
+	}
+}
+
 func TestServer_QuoteOK(t *testing.T) {
 	rr := do(t, testServer().handler(), http.MethodPost, "/quote", testSecret, validQuoteBody())
 	if rr.Code != http.StatusOK {

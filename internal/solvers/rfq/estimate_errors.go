@@ -7,6 +7,7 @@ import (
 	"github.com/go-errors/errors"
 
 	"github.com/symbioticfi/vault-solver/api/bindings/liquidlane/connector"
+	"github.com/symbioticfi/vault-solver/api/bindings/morpho/bundles"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/reactor"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane"
@@ -25,10 +26,11 @@ const (
 	estimateRevertFatal     estimateRevertKind = "fatal"
 )
 
-// revertDecoder names every revert RFQ calls can surface: Reactor, Executor and connector errors,
+// revertDecoder names every revert RFQ calls can surface: Reactor, Executor, connector and loan sale errors,
 // the LiquidLane core contracts, Error(string) and Panic.
 var revertDecoder = liquidlane.RevertDecoder(
-	&reactor.ReactorMetaData, &executor.ExecutorMetaData, &connector.LiquidLaneConnectorMetaData)
+	&reactor.ReactorMetaData, &executor.ExecutorMetaData, &connector.LiquidLaneConnectorMetaData,
+	&bundles.ZeroExLeverageBundlesV1MetaData)
 
 // classifyEstimateRevert uses the vendored contracts' generated decoders. Exact ABI lengths stop
 // malformed data from being treated as terminal proof; generated UnpackError requires four bytes.

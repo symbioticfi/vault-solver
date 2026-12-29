@@ -106,6 +106,7 @@ type store struct {
 	// subtracts it. Writes happen under mu so an entry never outlives its order record.
 	reservations liquidlane.CapacityLedger
 	orders       map[string]*orderRecord // by orderId
+	holds        map[string]time.Time    // when reservations without an order end: signed loan sales
 	attempts     map[string]int          // by orderId
 	now          func() time.Time
 }
@@ -113,13 +114,14 @@ type store struct {
 func newStore(now func() time.Time) *store {
 	return &store{
 		orders:   make(map[string]*orderRecord),
+		holds:    make(map[string]time.Time),
 		attempts: make(map[string]int),
 		now:      now,
 	}
 }
 
 // sweep evicts stale entries so the in-memory maps don't grow without bound over a long run:
-// terminal orders (with their attempt counts) untouched for longer than terminalOrderTTL.
+// terminal orders (with their attempt counts) untouched for longer than terminalOrderTTL, and expired holds.
 func (s *store) sweep() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,6 +130,12 @@ func (s *store) sweep() {
 		if !rec.Status.active() && now.Sub(rec.UpdatedAt) > terminalOrderTTL {
 			delete(s.orders, id)
 			delete(s.attempts, id)
+			s.reservations.Delete(id)
+		}
+	}
+	for id, until := range s.holds {
+		if !now.Before(until) {
+			delete(s.holds, id)
 			s.reservations.Delete(id)
 		}
 	}
@@ -406,6 +414,25 @@ func (s *store) reserve(orderID string, reservations liquidlane.CapacityReservat
 	return nil
 }
 
+// setHold reserves liquidity for a sale that no order tracks.
+func (s *store) setHold(id string, reservations liquidlane.CapacityReservations, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.reservations.Set(id, reservations) {
+		return errors.Errorf("reservations %v are not valid", reservations)
+	}
+	s.holds[id] = until
+	return nil
+}
+
+// releaseHold drops the hold of a sale that was not signed.
+func (s *store) releaseHold(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.holds, id)
+	s.reservations.Delete(id)
+}
+
 // reserved reports whether an order already holds a reservation.
 func (s *store) reserved(orderID string) bool {
 	return s.reservations.Has(orderID)
@@ -423,6 +450,9 @@ func (s *store) pendingReservations(excludedOrderID string, inventory []solverIn
 	return s.reservations.SnapshotIf(func(orderID string, capacityID liquidlane.CapacityID) bool {
 		if orderID == excludedOrderID {
 			return false
+		}
+		if until, ok := s.holds[orderID]; ok {
+			return s.now().Before(until)
 		}
 		rec := s.orders[orderID]
 		if rec == nil || rec.IncludedAt == 0 {

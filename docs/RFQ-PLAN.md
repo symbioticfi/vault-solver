@@ -27,6 +27,13 @@ push path; orders are found exclusively by polling the backend.
   and discounted input. Both modes pass the same funding arrays and use ordinary
   `fill`. Merkle mode always encodes recipe calls and rejects this flag when enabled.
   Each input carries its funding **adapter** address. The Executor has one full `fill` entrypoint.
+- **Loan sales** — `POST /loan-sale` (same shared secret as `/quote`) signs a sale that a Morpho borrower sends itself.
+  There is no backend order: `internal/solvers/rfq/morpho` drafts the solver's own order, the ordinary fill planning runs on it, and the
+  fill is wrapped in 0x AllowanceHolder calldata for Morpho's `ZeroExLeverageBundlesV1`, which frees the collateral and takes the proceeds.
+  The caller EOA signs two calls for `Executor.executeWithSignature`: take the collateral through AllowanceHolder, then run the fill in
+  the Reactor. Neither runs without the other, and the Reactor's nonce stops a replay.
+  The borrower's whole call is simulated before the response. Liquidity is held until the sale expires (at most 60 seconds), in
+  `store.holds` for native fills and as a `Hold` in the Merkle spend ledger; every signed sale has its own hold.
 - **State** — in-memory only: `orders` (state machine) and `attempts`.
 
 The `/quote` request inventory (`adapters[]`) still matches the TS `solverQuoteRequestSchema`, but the

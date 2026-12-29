@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -12,9 +13,10 @@ import (
 	"github.com/go-errors/errors"
 
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 )
 
-// sharedSecretHeader authenticates the backend peer on /quote.
+// sharedSecretHeader authenticates the backend peer on /quote and /loan-sale.
 const sharedSecretHeader = "x-rfq-shared-secret" //nolint:gosec // header NAME, not a credential.
 
 // badRequestError marks a client (4xx) error so the HTTP layer can distinguish it from an upstream
@@ -31,6 +33,9 @@ func (e *badRequestError) Unwrap() error { return e.err }
 type server struct {
 	sharedSecret string
 	quotes       *quoteService
+	sell         func(context.Context, morpho.Request) (*morpho.Sale, error)
+	salesMu      sync.Mutex
+	sales        map[string]liveSale      // by quote id
 	quoteTimeout time.Duration            // zero leaves the request context unbounded
 	metrics      *rfqMetrics              // nil disables instrumentation (e.g. in tests)
 	links        *observability.SpanLinks // shared with executionService; nil disables quote→fill links
@@ -74,6 +79,11 @@ func (s *server) handler() http.Handler {
 		OperationID: "quote", Method: http.MethodPost, Path: "/quote", Summary: "Request a filler quote",
 		Description: "Returns a solver quote, or 204 when the filler cannot quote the request.",
 	}, s.handleQuote)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "loanSale", Method: http.MethodPost, Path: "/loan-sale", Summary: "Sign a sale that repays a Morpho loan",
+		Description: "Returns the swap calldata for Morpho's leverage bundles, or 409 with the reason when the sale cannot run now.",
+	}, s.handleLoanSale)
 
 	// Middleware chain (outer → inner): server span, body cap, access log + request-id, metrics,
 	// panic recovery. The span is outermost so every inner layer runs under the backend's trace.

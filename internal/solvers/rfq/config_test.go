@@ -173,12 +173,13 @@ pollIntervalMs: 1500
 quoteTimeoutMs: 700
 orderLimit: 5
 reactor: "0x0000000000000000000000000000000000000030"
+loanBufferBps: 25
 `+oneAdapter)
 	if err != nil {
 		t.Fatalf("parseConfig: %v", err)
 	}
 	if cfg.ListenAddr != ":9000" ||
-		cfg.PollInterval != 1500*time.Millisecond || cfg.QuoteTimeout != 700*time.Millisecond || cfg.OrderLimit != 5 {
+		cfg.PollInterval != 1500*time.Millisecond || cfg.QuoteTimeout != 700*time.Millisecond || cfg.OrderLimit != 5 || cfg.LoanBufferBps != 25 {
 		t.Fatalf("overrides not applied: %+v", cfg)
 	}
 	if cfg.Reactor == [20]byte{} {
@@ -224,6 +225,7 @@ adapters:
 }
 
 func TestParseConfig_Errors(t *testing.T) {
+	const reactorLine = "reactor: \"0x0000000000000000000000000000000000000030\"\n"
 	cases := map[string]string{ //nolint:gosec // G101 false positive: YAML test fixtures, not credentials.
 		"missing backendUrl": `
 backendSharedSecretEnv: S
@@ -240,6 +242,9 @@ executor: "not-an-address"
 `,
 		"external mode requires adapters":       minimalConfig + "solverMode: external\n",
 		"removed discountsEnabled key rejected": minimalConfig + "discountsEnabled: true\n",
+		"loanBufferBps zero":                    minimalConfig + reactorLine + "loanBufferBps: 0\n",
+		"loanBufferBps takes everything":        minimalConfig + reactorLine + "loanBufferBps: 10000\n",
+		"loanBufferBps without reactor":         minimalConfig + "loanBufferBps: 25\n",
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
