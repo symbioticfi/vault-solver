@@ -83,6 +83,7 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
             AccessManager:openzeppelin/accessmanager \
             LiquidLaneAdapter:liquidlane/adapter LiquidLaneConnector:liquidlane/connector \
             Executor:rfq/executor Reactor:rfq/reactor \
+            AllowanceHolder:zeroex/allowanceholder ZeroExLeverageBundlesV1:morpho/bundles \
             LiquidLaneLifiExecutor:lifi/executor LiquidLaneUniswapXExecutor:uniswapx/executor \
             ILifiInputSettler:lifi/inputsettler \
             IAdapterFactory:adapterfactory UniversalDelegator:delegator IVaultV2:vaultv2 IERC4626:erc4626 \
@@ -111,6 +112,10 @@ BINDINGS_V2 := ThreeFAdapter:3f/adapter IRequest:3f/request \
 # so it's in BINDINGS_V2 but not ABIS. The chain.Multicall transport packs/unpacks aggregate3 and does its
 # own eth_call. getCurrentBlockTimestamp is sourced from
 # https://github.com/mds1/multicall3/blob/main/src/Multicall3.sol for time-sensitive latest reads.
+# The RFQ loan sales call two third-party mainnet contracts, hand-vendored to the entries the solver uses:
+#   AllowanceHolder       {exec, transferFrom}: https://github.com/0xProject/0x-settler, 0x0000000000001fF3684f28c67538d4D072C22734.
+#   ZeroExLeverageBundlesV1 {Close, Delever} and its errors: https://github.com/morpho-org/bundles,
+#                         0x6E9Ad40D9340B6115354b219eB77e438B9F48D60.
 # The 3F Base route's external contracts are deployed by third parties, so no local Foundry build has
 # them. Each ABI is hand-vendored to only the entries the solver uses, copied from the verified source:
 #   OptimismPortal        {depositTransaction, TransactionDeposited}: Sourcify, chain 1, OptimismPortal2
