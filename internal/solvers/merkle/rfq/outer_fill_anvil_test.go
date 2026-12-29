@@ -95,7 +95,7 @@ func TestAnvilConnectorOuterFillCanonicalBoundaries(t *testing.T) {
 			if name == "unauthorized EOA" {
 				f.workflow.Signer = common.HexToAddress("0x8888")
 			}
-			built, err := buildFill(t.Context(), f.workflow, f.order, f.protocolSignature, []filler.Leg{{Source: f.selected}}, f.backend)
+			built, err := buildFill(t.Context(), f.workflow, f.order, f.protocolSignature, nil, []filler.Leg{{Source: f.selected}}, f.backend)
 			data := built.Calldata
 			if name == "manager revoked" {
 				if err == nil || !strings.Contains(err.Error(), "immediate") || f.reader.outerCalls != 0 {

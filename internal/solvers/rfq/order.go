@@ -123,9 +123,9 @@ func nativeSwapCalls(swaps []executor.IReactorSwapInput, discountSwaps []executo
 }
 
 // directSwaps maps a strategy's direct (non-discount) legs to the Executor's SwapInputs: each carries
-// its adapter and the per-adapter Swap tuple. The executor itself is the swap recipient (it forwards
-// outputs to the Reactor). Mirrors the swapInputs build in execution.ts (#submitOrder).
-func directSwaps(selected *fillPlan, tokenIn, executorAddr common.Address) []executor.IReactorSwapInput {
+// its adapter and the per-adapter Swap tuple. The recipient of a fill is the executor itself (it forwards
+// outputs to the Reactor), and of a loan sale the bundles. Mirrors the swapInputs build in execution.ts (#submitOrder).
+func directSwaps(selected *fillPlan, tokenIn, recipient common.Address) []executor.IReactorSwapInput {
 	swaps := make([]executor.IReactorSwapInput, 0, len(selected.Legs))
 	for _, leg := range selected.Legs {
 		if leg.DiscountID != nil {
@@ -134,7 +134,7 @@ func directSwaps(selected *fillPlan, tokenIn, executorAddr common.Address) []exe
 		swaps = append(swaps, executor.IReactorSwapInput{
 			Adapter: leg.Adapter,
 			Swap: executor.ILiquidLaneAdapterSwap{
-				Recipient: executorAddr,
+				Recipient: recipient,
 				TokenIn:   tokenIn,
 				AmountIn:  new(big.Int).Set(leg.AmountIn),
 				AmountOut: new(big.Int).Set(leg.AmountOut),

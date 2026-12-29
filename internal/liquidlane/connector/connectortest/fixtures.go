@@ -40,11 +40,12 @@ func DiscountFixture() *discounts.Resolved {
 	}
 }
 
-// SignatureTemplate packs a connector swap whose permission mask frees only both signatures.
+// SignatureTemplate packs a connector swap whose permission mask frees only the recipient and both signatures, as curators do.
 func SignatureTemplate(swap binding.ILiquidLaneConnectorDiscountSwap, signature []byte, recipient common.Address, amount *big.Int) (data, mask []byte) {
 	data = connectorBinding.PackSwap(swap, signature, recipient, amount)
 	mask = make([]byte, len(data))
 	for _, field := range []struct{ start, length int }{
+		{80, common.AddressLength},
 		{420, len(swap.SignerSignature)},
 		{452 + (len(swap.SignerSignature)+31)/32*32, len(signature)},
 	} {

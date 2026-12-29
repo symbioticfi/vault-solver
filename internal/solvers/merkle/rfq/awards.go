@@ -80,13 +80,13 @@ func (s *Solver) pollAwardBatchWithin(ctx context.Context, limit int, promote bo
 	s.lastOpen = open
 	s.Spends.PruneQueued(open)
 	maps.DeleteFunc(s.skipped, func(pass awardPass, _ string) bool { return !open[pass.orderID] })
-	if len(queued) == 0 {
-		return nil, s.markAwardRefresh(refresh, polledAt)
-	}
-
+	// Also without awards: it retires the holds of expired loan sales.
 	observed, err := s.Observe(refresh)
 	if err != nil {
 		return nil, err
+	}
+	if len(queued) == 0 {
+		return nil, s.markAwardRefresh(refresh, polledAt)
 	}
 	var listed *discounts.List
 	var refreshErr error

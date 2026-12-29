@@ -5,11 +5,13 @@ import (
 	"math/big"
 	"time"
 
+	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/connector"
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 )
 
 type discountResolver interface {
@@ -25,7 +27,8 @@ type builtFill struct {
 
 // buildFill wraps the prepared recipe calls in the RFQ Executor fill. Reactor delivers the
 // awarded input to each connector through discountSwapInputs; executorData carries the recipes.
-func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, legs []filler.Leg, backend discountResolver) (builtFill, error) {
+// sale is nil for an award; otherwise it signs the order and wraps the same fill in the borrower's call.
+func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, sale *morpho.Sale, legs []filler.Leg, backend discountResolver) (builtFill, error) {
 	token, required, err := orderTerms(order, w.Filler)
 	if err != nil {
 		return builtFill{}, err
@@ -41,7 +44,11 @@ func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReact
 			return builtFill{}, errors.Errorf("connector leg %s input %v is not positive", leg.Venue.Hex(), amountIn)
 		}
 		totalIn.Add(totalIn, amountIn)
-		requests = append(requests, leg.Request(order.Request.TokenIn, amountIn, token))
+		request := leg.Request(order.Request.TokenIn, amountIn, token)
+		if sale != nil {
+			request.Recipient = morpho.BundlesAddress
+		}
+		requests = append(requests, request)
 	}
 	if totalIn.Cmp(order.Request.AmountIn) != 0 {
 		return builtFill{}, errors.Errorf("connector leg inputs sum to %s, not the signed order input %s", totalIn, order.Request.AmountIn)
@@ -51,11 +58,11 @@ func buildFill(ctx context.Context, w *connector.Workflow, order executor.IReact
 		return builtFill{}, err
 	}
 	return connector.BuildSettlement(ctx, prepared, func(prepared []connector.Prepared) (builtFill, error) {
-		return validateConnectorFill(ctx, w, order, protocolSig, requests, prepared, required)
+		return validateConnectorFill(ctx, w, order, protocolSig, sale, requests, prepared, required)
 	})
 }
 
-func validateConnectorFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, requests []connector.Request, prepared []connector.Prepared, required *big.Int) (builtFill, error) {
+func validateConnectorFill(ctx context.Context, w *connector.Workflow, order executor.IReactorOrder, protocolSig []byte, sale *morpho.Sale, requests []connector.Request, prepared []connector.Prepared, required *big.Int) (builtFill, error) {
 	calls := make([]executorCall, 0, len(prepared))
 	discountInputs := make([]executor.IReactorDiscountSwapInput, 0, len(prepared))
 	totalOut := new(big.Int)
@@ -83,12 +90,20 @@ func validateConnectorFill(ctx context.Context, w *connector.Workflow, order exe
 	if err != nil {
 		return builtFill{}, errors.Errorf("encode recipe calls: %w", err)
 	}
-	calldata, err := executorBinding.TryPackFill(order, protocolSig, nil, discountInputs, data)
+	encode := func(order executor.IReactorOrder, protocolSig []byte) ([]byte, error) {
+		return executorBinding.TryPackFill(order, protocolSig, nil, discountInputs, data)
+	}
+	outer := ethereum.CallMsg{From: w.Signer, To: &w.Filler}
+	if sale != nil {
+		outer, err = sale.Sign(totalOut, validUntil, encode)
+	} else {
+		outer.Data, err = encode(order, protocolSig)
+	}
 	if err != nil {
 		return builtFill{}, errors.Errorf("encode recipe fill: %w", err)
 	}
-	if err := w.Validate(ctx, calldata, prepared...); err != nil {
+	if err := w.ValidateCall(ctx, outer, prepared...); err != nil {
 		return builtFill{}, errors.Errorf("validate outer RFQ recipe fill: %w", err)
 	}
-	return builtFill{Calldata: calldata, ValidUntil: validUntil, Legs: prepared}, nil
+	return builtFill{Calldata: outer.Data, ValidUntil: validUntil, Legs: prepared}, nil
 }

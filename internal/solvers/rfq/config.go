@@ -25,6 +25,7 @@ type rawConfig struct {
 	QuoteOnly              bool               `yaml:"quoteOnly"`
 	Executor               string             `yaml:"executor"`
 	ExplicitSwapCalls      bool               `yaml:"explicitSwapCalls"`
+	LoanBufferBps          *int               `yaml:"loanBufferBps"`
 	Reactor                string             `yaml:"reactor"`
 	LiquidityLens          string             `yaml:"liquidityLens"`
 	PollIntervalMs         int                `yaml:"pollIntervalMs"`
@@ -65,7 +66,10 @@ type Config struct {
 	Executor common.Address
 	// ExplicitSwapCalls adds adapter calls for native Executors that only run executorData.
 	ExplicitSwapCalls bool
-	// Reactor is the RFQ Reactor (used at execution time); optional.
+	// LoanBufferBps lowers quotes for loans below what the sale brings: how far the price can fall until the borrower's
+	// transaction, and room for interest. Setting it turns loans on; zero declines them.
+	LoanBufferBps int
+	// Reactor is the RFQ Reactor (used at execution time); optional without LoanBufferBps.
 	Reactor common.Address
 	// LiquidityLens is the optional FrontendLiquidityLens address. When set, LiquidLane swappable headroom
 	// is read from the lens's cross-adapter deallocation-cascade estimate instead of each adapter's own
@@ -126,6 +130,8 @@ const (
 	defaultSolverMode      = solverModeExternal
 	defaultStrategyName    = "default"
 	defaultMaxNonceRetries = 3
+
+	bpsDenominator = 10_000
 )
 
 // parseConfig decodes and validates the opaque rfq solver config block.
@@ -196,6 +202,15 @@ func parseConfig(node yaml.Node) (*Config, error) {
 	if raw.Reactor != "" {
 		if cfg.Reactor, err = parse.Address(raw.Reactor, "reactor"); err != nil {
 			return nil, err
+		}
+	}
+	if raw.LoanBufferBps != nil {
+		cfg.LoanBufferBps = *raw.LoanBufferBps
+		switch {
+		case cfg.LoanBufferBps <= 0 || cfg.LoanBufferBps >= bpsDenominator:
+			return nil, errors.Errorf("loanBufferBps: must be in (0,%d), got %d", bpsDenominator, cfg.LoanBufferBps)
+		case cfg.Reactor == common.Address{}:
+			return nil, errors.New("loanBufferBps requires reactor: the solver signs its loan sales for it")
 		}
 	}
 	if raw.LiquidityLens != "" {

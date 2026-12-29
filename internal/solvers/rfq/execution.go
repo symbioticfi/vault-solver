@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/go-errors/errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/liquidlane/discounts"
 	liquidstrategies "github.com/symbioticfi/vault-solver/internal/liquidlane/strategies"
 	"github.com/symbioticfi/vault-solver/internal/observability"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/strategies/types"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 
@@ -47,6 +49,7 @@ type executable struct {
 	deadline     int64
 	filler       common.Address
 	outputs      []backendOut
+	holdUntil    time.Time // set for a loan sale, whose plan reserves a hold instead of an order's liquidity
 	// pairInScope is passive proof from this attempt's already-read candidates.
 	pairInScope bool
 }
@@ -60,6 +63,8 @@ type executionService struct {
 	tokenMetadata     *chain.Decimals
 	executor          common.Address
 	explicitSwaps     bool
+	loans             *morpho.Seller          // nil declines loan sales
+	simulator         ethereum.ContractCaller // set with loans
 	orderLimit        int
 	maxNonceRetries   int
 	pollInterval      time.Duration
@@ -616,7 +621,7 @@ func (e *executionService) buildFillCalldata(
 	defer func() { end(err) }()
 
 	swaps := directSwaps(selected, order.Request.TokenIn, e.executor)
-	discountSwaps, discountValidUntil, err := e.buildDiscountSwapInputs(buildCtx, selected, chainTime)
+	discountSwaps, discountValidUntil, err := e.buildDiscountSwapInputs(buildCtx, selected, chainTime, e.executor)
 	if err != nil {
 		// The backend swapping the adapter under a quoted leg must never be filled as-is: fail the
 		// order instead of submitting. While the backend still lists the order open, the next poll
@@ -858,7 +863,12 @@ func (e *executionService) buildFillPlan(
 	if err != nil {
 		return nil, err
 	}
-	if err := e.store.reserve(orderID, reservations); err != nil {
+	if exec.holdUntil.IsZero() {
+		err = e.store.reserve(orderID, reservations)
+	} else {
+		err = e.store.setHold(orderID, reservations, exec.holdUntil)
+	}
+	if err != nil {
 		return nil, errors.Errorf("fill: reserve capacity: %w", err)
 	}
 	return plan, nil
@@ -922,6 +932,7 @@ func (e *executionService) buildDiscountSwapInputs(
 	ctx context.Context,
 	selected *fillPlan,
 	chainTime time.Time,
+	recipient common.Address,
 ) ([]executor.IReactorDiscountSwapInput, time.Time, error) {
 	var out []executor.IReactorDiscountSwapInput
 	var validUntil time.Time
@@ -952,7 +963,7 @@ func (e *executionService) buildDiscountSwapInputs(
 		}, chainTime); err != nil {
 			return nil, time.Time{}, errors.Errorf("discount: %w", err)
 		}
-		dsi, err := toDiscountSwapInput(parsed, leg, e.executor)
+		dsi, err := toDiscountSwapInput(parsed, leg, recipient)
 		if err != nil {
 			return nil, time.Time{}, err
 		}

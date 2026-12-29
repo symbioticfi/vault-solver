@@ -28,6 +28,7 @@ type quoteRequest struct {
 	Type            string         `json:"type" enum:"EXACT_INPUT"`
 	Protocol        string         `json:"protocol" enum:"v1"`
 	NumOutputs      int            `json:"numOutputs" minimum:"1"`
+	Loan            bool           `json:"loan,omitempty" doc:"The payout repays a loan"`
 	QuoteID         string         `json:"quoteId" format:"uuid"`
 	Adapters        []quoteAdapter `json:"adapters" maxItems:"256"`
 }
@@ -228,8 +229,8 @@ func (v *quoteAdapter) parse(index int, chainID int64, tokenIn common.Address, r
 // parseUint256 parses a base-10 non-negative integer string into a big.Int.
 func parseUint256(s, field string) (*big.Int, error) {
 	n, ok := new(big.Int).SetString(s, 10)
-	if !ok || n.Sign() < 0 {
-		return nil, errors.Errorf("%s: invalid non-negative integer %q", field, s)
+	if !ok || n.Sign() < 0 || n.BitLen() > 256 {
+		return nil, errors.Errorf("%s: invalid uint256 %q", field, s)
 	}
 	return n, nil
 }

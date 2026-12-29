@@ -117,6 +117,19 @@ Native mode defaults to an Executor that executes its swap arrays automatically.
 For a generic Executor that only runs calls in `executorData`, set `explicitSwapCalls: true`.
 Enabling this on an automatic Executor would run each swap twice. Merkle mode
 already encodes recipe calls and rejects this option.
+Set `loanBufferBps` in either mode to also sell the collateral of a Morpho loan for its borrower (Ethereum mainnet only).
+The solver signs such a sale at `POST /loan-sale` and sends nothing: the borrower runs it inside one call of Morpho's
+[leverage bundles](https://github.com/morpho-org/bundles) and pays the gas. The sale is the solver's own ordinary order, which the
+Executor runs for the borrower because the caller EOA signed it. It needs `reactor`, an Executor with `executeWithSignature` (a generic one,
+so native mode also needs `explicitSwapCalls: true`), and once per solver the caller EOA's approval of the Reactor for each collateral token.
+Loan quotes stay `loanBufferBps` below what the sale brings. This is how far the price can fall between the quote and the
+borrower's transaction, together with the interest that accrues; after a larger drop the sale reverts and the borrower takes a new quote.
+The vaults pay the bundles directly, so what a discount swap brings above the quote repays the debt or goes to the borrower. A direct
+swap pays the quote only. A Merkle sale also depends on its recipe: most recipes require the exact payout of the time
+of signing, and then any price change makes the sale revert.
+A signed sale lives for at most 60 seconds and holds its own liquidity until then. A quote gives one sale, and a borrower has at most two
+live ones per solver. It is only signed when the
+borrower's whole call succeeds in a simulation.
 Native fills size and validate each leg at the adapter's
 current rounded payout. A direct leg can take remaining input with its payout capped at
 the available capacity. Strategy quote declines include their reason in the solver logs.

@@ -14,6 +14,8 @@ type Spend struct {
 	Amounts    liquidlane.CapacityReservations
 	IncludedAt uint64
 	Deadline   int64 // Original signed chain deadline.
+	// Hold marks a queued spend that no award tracks, so only its deadline releases it.
+	Hold bool
 }
 
 // Total is the fill's payment summed over its capacities.
@@ -105,18 +107,25 @@ func (l *SpendLedger) InFlight(id string) bool {
 }
 
 // PruneQueued releases awards absent from a complete open-order poll. Submitted
-// spends retain independent receipt ownership.
+// spends retain independent receipt ownership, and holds last until their deadline.
 func (l *SpendLedger) PruneQueued(open map[string]bool) {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for id := range l.queued {
-		if !open[id] {
+	for id, spend := range l.queued {
+		if !open[id] && !spend.Hold {
 			delete(l.queued, id)
 		}
 	}
+}
+
+// ReleaseHold drops the hold of a sale that was not signed.
+func (l *SpendLedger) ReleaseHold(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.queued, id)
 }
 
 // Release drops the spend of a fill that failed unsigned or reverted canonically.

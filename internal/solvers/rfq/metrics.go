@@ -242,7 +242,7 @@ func (s *statusRecorder) Write(body []byte) (int, error) {
 // routeLabel maps a path to a bounded set of route labels (known routes, else "other").
 func routeLabel(path string) string {
 	switch path {
-	case "/health", "/quote", "/openapi.json", "/openapi.yaml", "/docs":
+	case "/health", "/quote", "/loan-sale", "/openapi.json", "/openapi.yaml", "/docs":
 		return path
 	default:
 		return "other"
