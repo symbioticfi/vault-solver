@@ -59,6 +59,7 @@ type Request struct {
 	TokenIn    common.Address
 	AmountIn   *big.Int
 	TokenOut   common.Address
+	Recipient  common.Address // of the payout; the filler when empty
 }
 
 // Prepared is an authenticated recipe execution awaiting its outer settlement envelope.
@@ -264,7 +265,11 @@ func (w *Workflow) prepareLeg(ctx context.Context, request Request, member recip
 		return Prepared{}, errors.Errorf("%w: connector %s maxAssets %s below required output %s",
 			ErrInsufficientCapacity, request.Venue.Hex(), request.MaxAssets, amountOut)
 	}
-	assembled, err := assembleRoute(recipe, tree, request.Venue, request.TokenIn, w.Filler, request.AmountIn, amountOut, terms.Swap, terms.Signature)
+	recipient := request.Recipient
+	if recipient == (common.Address{}) {
+		recipient = w.Filler
+	}
+	assembled, err := assembleRoute(recipe, tree, request.Venue, request.TokenIn, recipient, request.AmountIn, amountOut, terms.Swap, terms.Signature)
 	if err != nil {
 		return Prepared{}, errors.Errorf("assemble connector recipe: %w", err)
 	}
@@ -337,11 +342,15 @@ func (w *Workflow) OracleValue(ctx context.Context, venue, token common.Address,
 	return gross, nil
 }
 
-// Validate admits the complete outer settlement transaction that carries every leg's Call.
-// The SDK authenticates each inner call against its recipe's own caller at one fresh head and
-// runs the unchanged outer simulation from the signer against the filler at that block and
-// gas budget.
+// Validate admits the signer's settlement transaction to the filler that carries every leg's Call.
 func (w *Workflow) Validate(ctx context.Context, calldata []byte, legs ...Prepared) error {
+	return w.ValidateCall(ctx, ethereum.CallMsg{From: w.Signer, To: &w.Filler, Data: calldata}, legs...)
+}
+
+// ValidateCall admits the complete outer transaction that carries every leg's Call.
+// The SDK authenticates each inner call against its recipe's own caller at one fresh head and
+// runs the unchanged outer simulation at that block and gas budget.
+func (w *Workflow) ValidateCall(ctx context.Context, outer ethereum.CallMsg, legs ...Prepared) error {
 	members := make([]recipes.PreparedRecipe, len(legs))
 	inner := make([]recipes.ExecutorCall, len(legs))
 	leaves := make([][]common.Hash, len(legs))
@@ -349,7 +358,9 @@ func (w *Workflow) Validate(ctx context.Context, calldata []byte, legs ...Prepar
 		members[i], inner[i], leaves[i] = leg.member, leg.inner, leg.leaves
 	}
 	simulate := func(ctx context.Context, request recipes.PreparedBatchSimulationRequest) error {
-		_, err := w.Chain.CallContract(ctx, ethereum.CallMsg{From: w.Signer, To: &w.Filler, Data: bytes.Clone(calldata), Gas: request.GasLimit}, request.BlockNumber)
+		call := outer
+		call.Data, call.Gas = bytes.Clone(outer.Data), request.GasLimit
+		_, err := w.Chain.CallContract(ctx, call, request.BlockNumber)
 		return err
 	}
 	return w.Explain(recipes.ValidatePreparedRoutesWithSimulation(ctx, w.Chain, members, inner, leaves, w.Filler, simulate, w.MaxGas))

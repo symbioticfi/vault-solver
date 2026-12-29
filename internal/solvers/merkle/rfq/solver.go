@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-errors/errors"
 	"github.com/symbioticfi/merkle-executor/sdk/transaction"
+	"github.com/symbioticfi/vault-solver/api/bindings/morpho/bundles"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/executor"
 	"github.com/symbioticfi/vault-solver/api/bindings/rfq/reactor"
 	"github.com/symbioticfi/vault-solver/api/rfqbackend"
@@ -21,6 +22,7 @@ import (
 	"github.com/symbioticfi/vault-solver/internal/observability"
 	"github.com/symbioticfi/vault-solver/internal/solver"
 	"github.com/symbioticfi/vault-solver/internal/solvers/merkle/filler"
+	"github.com/symbioticfi/vault-solver/internal/solvers/rfq/morpho"
 	"github.com/symbioticfi/vault-solver/internal/tokenpolicy"
 	"gopkg.in/yaml.v3"
 )
@@ -39,6 +41,9 @@ type orderBackend interface {
 // Solver feeds awarded RFQ orders to the shared Merkle fill lane.
 type Solver struct {
 	*filler.Engine
+
+	// Loans signs sales that repay a Morpho loan; nil declines them.
+	Loans *morpho.Seller
 
 	backend     orderBackend
 	tokenPolicy tokenpolicy.Policy
@@ -76,7 +81,7 @@ func New(cfg Config, deps solver.Deps, observeOrderPoll func(time.Time)) (*Solve
 	if err != nil {
 		return nil, err
 	}
-	engine.Workflow.Reverts = connector.RevertDecoder(&executor.ExecutorMetaData, &reactor.ReactorMetaData)
+	engine.Workflow.Reverts = connector.RevertDecoder(&executor.ExecutorMetaData, &reactor.ReactorMetaData, &bundles.ZeroExLeverageBundlesV1MetaData)
 	return &Solver{Engine: engine, backend: newBackendClient(cfg.BackendURL), tokenPolicy: cfg.TokenPolicy, observeOrderPoll: observeOrderPoll}, nil
 }
 
@@ -104,6 +109,11 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 	if err != nil {
 		return nil, err
 	}
+	return s.planOrder(ctx, row.OrderId, order, signature, nil, listed, observed, reserve, price)
+}
+
+// planOrder plans an award, or a loan sale when sale is set.
+func (s *Solver) planOrder(ctx context.Context, orderID string, order executor.IReactorOrder, signature []byte, sale *morpho.Sale, listed []discounts.ListItem, observed filler.Observation, reserve bool, price filler.InventoryReader) (*filler.Intent, error) {
 	token, required, err := orderTerms(order, s.Workflow.Filler)
 	if err != nil {
 		return nil, err
@@ -136,9 +146,9 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 			for _, leg := range legs {
 				amounts.Add(liquidlane.NewCapacityID(s.Workflow.ChainID.Int64(), leg.Account, token), leg.AmountOut)
 			}
-			return nil, s.Spends.ReserveQueued(row.OrderId, connector.Spend{Amounts: amounts, Deadline: expiry.Unix()})
+			return nil, s.Spends.ReserveQueued(orderID, connector.Spend{Amounts: amounts, Deadline: expiry.Unix(), Hold: sale != nil})
 		}
-		built, err := buildFill(ctx, s.Workflow, order, signature, legs, s.backend)
+		built, err := buildFill(ctx, s.Workflow, order, signature, sale, legs, s.backend)
 		if err != nil {
 			return nil, err
 		}
@@ -147,14 +157,14 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 			return nil, errors.New(observed.MissedDeadline(expiry, built.ValidUntil))
 		}
 		return &filler.Intent{
-			OrderID: row.OrderId, Data: built.Calldata, Deadline: deadline,
+			OrderID: orderID, Data: built.Calldata, Deadline: deadline,
 			Spend: s.Spend(token, order.Request.Deadline.Int64(), built.Legs...),
 		}, nil
 	}
 	grossByVenue := make(map[common.Address]*big.Int)
 	for _, route := range routes {
 		// Keep an executable single-connector fill when one can settle the award.
-		route.MaxAssets = s.Unreserved(route, token, row.OrderId)
+		route.MaxAssets = s.Unreserved(route, token, orderID)
 		if route.MaxAssets.Cmp(required) < 0 {
 			reasons = append(reasons, fmt.Sprintf("%s: unreserved %s below required %s", route.Venue.Hex(), route.MaxAssets, required))
 			continue
@@ -191,7 +201,7 @@ func (s *Solver) planAward(ctx context.Context, row rfqbackend.OrdersResponseOrd
 	if s.tokenPolicy.RequiresSingleRoute(order.Request.TokenIn) {
 		return nil, errors.Errorf("no single connector settles the award and token policy requires a single route for %s [routes: %s]", order.Request.TokenIn.Hex(), summary)
 	}
-	legs, err := s.Split(ctx, routes, order.Request.AmountIn, required, len(routes), observed, row.OrderId, price)
+	legs, err := s.Split(ctx, routes, order.Request.AmountIn, required, len(routes), observed, orderID, price)
 	if err != nil {
 		return nil, errors.Errorf("%w [routes: %s]", err, summary)
 	}

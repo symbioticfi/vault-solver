@@ -169,3 +169,18 @@ func TestSplitFillPrunesEachCapacityAgainstItsOwnSnapshot(t *testing.T) {
 		t.Fatalf("fresh capacity should release both legs: %v", got)
 	}
 }
+
+func TestHoldOutlivesTheAwardFeedUntilItsDeadline(t *testing.T) {
+	ledger := NewSpendLedger()
+	hold := testSpend()
+	hold.IncludedAt, hold.Hold = 0, true
+	if err := ledger.ReserveQueued("loan", hold); err != nil {
+		t.Fatal(err)
+	}
+	if ledger.PruneQueued(nil); !ledger.Queued("loan") {
+		t.Fatal("a poll without the sale released its hold")
+	}
+	if ledger.Expire(hold.Deadline); ledger.Queued("loan") {
+		t.Fatal("hold outlived its deadline")
+	}
+}

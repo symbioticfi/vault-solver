@@ -107,6 +107,7 @@ func factory(raw yaml.Node, deps solver.Deps) (solver.Solver, error) {
 		if err != nil {
 			return nil, err
 		}
+		merkle.Loans, sell = exec.loans, merkle.SellForLoan
 		quotes.reservations = func(excluded string, inventory []solverInventory) liquidlane.CapacityReservations {
 			return merkle.Spends.ReservationsExcluding(inventory, excluded)
 		}
